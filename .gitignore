@@ -3,6 +3,7 @@
 *.log
 build_log.txt
 *.pyc
+_flutter/
 *.swp
 .DS_Store
 .atom/
