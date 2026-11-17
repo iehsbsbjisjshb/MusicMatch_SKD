@@ -158,19 +158,31 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final token = Hive.isBoxOpen('user_prefs')
           ? (Hive.box('user_prefs').get('token') as String? ?? '')
           : '';
-      final wsPath = token.isNotEmpty
-          ? '/messaging/ws/$myUserId?token=$token'
-          : '/messaging/ws/$myUserId';
+      // Безопасный WebSocket путь: токен НЕ передается в URL параметрах (защита от утечки через серверные и прокси логи)
+      const wsPath = '/messaging/ws';
       final wsUrl = ApiConfig.toWebSocketUrl(baseUrl, wsPath);
       final uri = Uri.parse(wsUrl);
       _channel = WebSocketChannel.connect(uri);
       state = state.copyWith(isConnected: true);
+
+      // Отправляем аутентификационный handshake в первом сообщении
+      if (token.isNotEmpty) {
+        _channel!.sink.add(json.encode({'type': 'auth', 'token': token}));
+      }
 
       _channel!.stream.listen(
         (event) {
           try {
             final data = json.decode(event as String) as Map<String, dynamic>;
             final type = data['type'] as String?;
+
+            if (type == 'auth_ok') {
+              state = state.copyWith(isConnected: true);
+              return;
+            } else if (type == 'auth_error') {
+              state = state.copyWith(isConnected: false);
+              return;
+            }
 
             if (type == 'message') {
               final fromId = data['from'] as String?;
@@ -303,10 +315,14 @@ class ChatNotifier extends StateNotifier<ChatState> {
       state = state.copyWith(isLoadingUsers: true);
     }
     try {
+      final token = Hive.isBoxOpen('user_prefs')
+          ? (Hive.box('user_prefs').get('token') as String? ?? '')
+          : '';
       final dio = Dio(
         BaseOptions(
           baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 4),
+          headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
         ),
       );
       final resp = await dio.get('/chat/users', queryParameters: {'me': myUserId});
@@ -359,10 +375,14 @@ class ChatNotifier extends StateNotifier<ChatState> {
     if (_isSyncing) return;
     _isSyncing = true;
     try {
+      final token = Hive.isBoxOpen('user_prefs')
+          ? (Hive.box('user_prefs').get('token') as String? ?? '')
+          : '';
       final dio = Dio(
         BaseOptions(
           baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 4),
+          headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
         ),
       );
       final resp = await dio.get('/chat/sync', queryParameters: {'me': myUserId});
@@ -430,10 +450,14 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
     state = state.copyWith(searchQuery: trimmed, isSearching: true);
     try {
+      final token = Hive.isBoxOpen('user_prefs')
+          ? (Hive.box('user_prefs').get('token') as String? ?? '')
+          : '';
       final dio = Dio(
         BaseOptions(
           baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 5),
+          headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
         ),
       );
       final resp = await dio.get('/chat/users', queryParameters: {

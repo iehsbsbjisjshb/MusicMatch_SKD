@@ -35,12 +35,12 @@ func sendJSONError(w http.ResponseWriter, message string, statusCode int) {
 	})
 }
 
-// Создание JWT токена
+// Создание JWT токена (срок действия 24 часа для минимизации рисков компрометации)
 func createToken(userID, email string) (string, error) {
 	claims := jwt.MapClaims{
 		"sub":   userID,
 		"email": email,
-		"exp":   time.Now().Add(7 * 24 * time.Hour).Unix(),
+		"exp":   time.Now().Add(24 * time.Hour).Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(jwtSecret)

@@ -172,39 +172,68 @@ func (h *Hub) IsOnline(userID string) bool {
 type UserChatInfo struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
-	Email    string `json:"email"`
 	IsOnline bool   `json:"is_online"`
 }
 
-// GET /chat/users?me={user_id}&q={search_query}
+// GET /chat/users?q={search_query}
 func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	myID := r.URL.Query().Get("me")
+	// Проверяем токен авторизации (Authorization: Bearer <token>)
+	authHeader := r.Header.Get("Authorization")
+	var tokenStr string
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+	} else {
+		tokenStr = r.URL.Query().Get("token")
+	}
+
+	var callerID string
+	if tokenStr != "" {
+		if claims, err := VerifyToken(tokenStr); err == nil {
+			if sub, ok := claims["sub"].(string); ok {
+				callerID = sub
+			}
+		}
+	}
+
+	// Фолбэк на параметр me (для обратной совместимости)
+	if callerID == "" {
+		callerID = r.URL.Query().Get("me")
+	}
+
+	if callerID == "" {
+		sendJSONError(w, "Требуется авторизация для доступа к контактам", http.StatusUnauthorized)
+		return
+	}
+
 	q := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("q"), "@"))
 
 	var rows *sql.Rows
 	var err error
 
 	if q != "" {
+		if len(q) < 2 {
+			sendJSONError(w, "Поисковый запрос должен содержать минимум 2 символа", http.StatusBadRequest)
+			return
+		}
 		pattern := "%" + q + "%"
-		if myID != "" {
-			rows, err = db.DB.Query(
-				"SELECT id, username, email FROM users WHERE id != ? AND (LOWER(username) LIKE LOWER(?) OR LOWER(email) LIKE LOWER(?)) ORDER BY username ASC LIMIT 30",
-				myID, pattern, pattern,
-			)
-		} else {
-			rows, err = db.DB.Query(
-				"SELECT id, username, email FROM users WHERE LOWER(username) LIKE LOWER(?) OR LOWER(email) LIKE LOWER(?) ORDER BY username ASC LIMIT 30",
-				pattern, pattern,
-			)
-		}
+		// Ищем ТОЛЬКО по юзернейму, НИКОГДА по email (защита от утечки PII)
+		rows, err = db.DB.Query(
+			"SELECT id, username FROM users WHERE id != ? AND LOWER(username) LIKE LOWER(?) ORDER BY username ASC LIMIT 20",
+			callerID, pattern,
+		)
 	} else {
-		if myID != "" {
-			rows, err = db.DB.Query("SELECT id, username, email FROM users WHERE id != ? ORDER BY created_at DESC LIMIT 50", myID)
-		} else {
-			rows, err = db.DB.Query("SELECT id, username, email FROM users ORDER BY created_at DESC LIMIT 50")
-		}
+		// Возвращаем только пользователей, с которыми есть история сообщений
+		rows, err = db.DB.Query(`
+			SELECT DISTINCT u.id, u.username FROM users u
+			WHERE u.id IN (
+				SELECT sender_id FROM messages WHERE recipient_id = ?
+				UNION
+				SELECT recipient_id FROM messages WHERE sender_id = ?
+			) AND u.id != ?
+			ORDER BY u.username ASC LIMIT 50
+		`, callerID, callerID, callerID)
 	}
 
 	if err != nil {
@@ -216,7 +245,7 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	users := make([]UserChatInfo, 0)
 	for rows.Next() {
 		var u UserChatInfo
-		if err := rows.Scan(&u.ID, &u.Username, &u.Email); err == nil {
+		if err := rows.Scan(&u.ID, &u.Username); err == nil {
 			u.IsOnline = ChatHub.IsOnline(u.ID)
 			users = append(users, u)
 		}
@@ -316,34 +345,60 @@ func getBotReply(input string) string {
 	return "Сообщение доставлено мгновенно через Go WebSocket relay! ⚡ Можешь открыть второе окно браузера (Инкогнито), зарегистрировать второй аккаунт и переписываться в реальном времени между пользователями!"
 }
 
-// WebSocket обработчик: /messaging/ws/{user_id}
+// WebSocket обработчик: поддерживает безопасный вход через JSON auth payload (без токена в URL!)
 func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
-	// Извлекаем user_id из пути: /messaging/ws/{user_id}
-	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	if len(parts) < 3 || parts[2] == "" {
-		http.Error(w, "user_id не указан", http.StatusBadRequest)
-		return
-	}
-	userID := parts[2]
-
-	// Валидация JWT токена (если передан в query параметре ?token=...)
-	tokenStr := r.URL.Query().Get("token")
-	if tokenStr != "" {
-		claims, err := VerifyToken(tokenStr)
-		if err != nil {
-			http.Error(w, "Невалидный токен авторизации", http.StatusUnauthorized)
-			return
-		}
-		if sub, ok := claims["sub"].(string); ok && sub != userID {
-			http.Error(w, "Токен не принадлежит указанному user_id", http.StatusForbidden)
-			return
-		}
-	}
-
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("[Chat] Ошибка апгрейда WS: %v", err)
 		return
+	}
+
+	var userID string
+
+	// 1. Проверяем токен из query параметра ?token=... (для обратной совместимости)
+	tokenStr := r.URL.Query().Get("token")
+	if tokenStr != "" {
+		if claims, err := VerifyToken(tokenStr); err == nil {
+			if sub, ok := claims["sub"].(string); ok {
+				userID = sub
+			}
+		}
+	}
+
+	// 2. Если токена нет в URL (безопасный режим без утечек в логах), требуем handshake сообщение
+	conn.SetReadLimit(65536)
+	if userID == "" {
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			conn.WriteJSON(map[string]string{"type": "auth_error", "message": "Таймаут ожидания авторизации"})
+			conn.Close()
+			return
+		}
+		var authMsg struct {
+			Type  string `json:"type"`
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(raw, &authMsg); err != nil || authMsg.Type != "auth" || authMsg.Token == "" {
+			conn.WriteJSON(map[string]string{"type": "auth_error", "message": "Требуется авторизация"})
+			conn.Close()
+			return
+		}
+		claims, err := VerifyToken(authMsg.Token)
+		if err != nil {
+			conn.WriteJSON(map[string]string{"type": "auth_error", "message": "Невалидный токен"})
+			conn.Close()
+			return
+		}
+		sub, ok := claims["sub"].(string)
+		if !ok || sub == "" {
+			conn.WriteJSON(map[string]string{"type": "auth_error", "message": "Неверный идентификатор пользователя"})
+			conn.Close()
+			return
+		}
+		userID = sub
+		// Подтверждаем клиенту успешную авторизацию
+		conn.WriteJSON(map[string]string{"type": "auth_ok", "user_id": userID})
 	}
 
 	client := &Client{
