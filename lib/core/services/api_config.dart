@@ -51,6 +51,18 @@ class ApiConfig {
   }
 
   static String resolveBaseUrl() {
+    // 0. Проверяем query-параметр ?server=https://... в адресе страницы
+    if (kIsWeb) {
+      final paramServer = Uri.base.queryParameters['server'];
+      if (paramServer != null && paramServer.trim().isNotEmpty) {
+        final clean = cleanUrl(paramServer);
+        if (Hive.isBoxOpen('user_prefs')) {
+          Hive.box('user_prefs').put('api_base_url', clean);
+        }
+        return clean;
+      }
+    }
+
     // 1. Проверяем сохраненный пользователем URL
     if (Hive.isBoxOpen('user_prefs')) {
       final saved = Hive.box('user_prefs').get('api_base_url') as String?;
