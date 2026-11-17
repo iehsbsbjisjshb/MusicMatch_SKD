@@ -34,6 +34,17 @@ func InitDB(dataSourceName string) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 	CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+
+	CREATE TABLE IF NOT EXISTS messages (
+		id TEXT PRIMARY KEY,
+		sender_id TEXT NOT NULL,
+		recipient_id TEXT NOT NULL,
+		payload TEXT NOT NULL,
+		timestamp TEXT NOT NULL,
+		is_delivered INTEGER DEFAULT 0
+	);
+	CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, is_delivered);
+	CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(sender_id, recipient_id);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {

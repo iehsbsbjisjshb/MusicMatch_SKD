@@ -71,6 +71,7 @@ func main() {
 	mux.HandleFunc("/messaging/ws/", handlers.WebSocketHandler)
 	mux.HandleFunc("/chat/users", apiLimiter.Limit(handlers.ChatUsersHandler))
 	mux.HandleFunc("/chat/status", apiLimiter.Limit(handlers.ChatStatusHandler))
+	mux.HandleFunc("/chat/sync", apiLimiter.Limit(handlers.ChatSyncHandler))
 
 	// Matching эндпоинты
 	mux.HandleFunc("/matching/score", handlers.MatchScoreHandler)

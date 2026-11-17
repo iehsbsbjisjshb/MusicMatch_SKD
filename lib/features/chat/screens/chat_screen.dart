@@ -31,6 +31,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   int _lastMsgCount = 0;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final myUserId = ref.read(myUserIdProvider);
+      if (myUserId.isNotEmpty) {
+        ref.read(chatProvider.notifier).syncMessages(myUserId);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _messageController.dispose();
     _scrollController.dispose();

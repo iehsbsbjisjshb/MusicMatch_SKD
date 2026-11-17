@@ -53,7 +53,7 @@ func (h *Hub) Register(client *Client) {
 
 	log.Printf("[Chat] Пользователь подключен: %s (всего онлайн: %d)", client.UserID, len(h.clients))
 
-	// Доставляем ожидающие сообщения
+	// Доставляем ожидающие сообщения из памяти
 	if len(pendingMsgs) > 0 {
 		for _, msg := range pendingMsgs {
 			data, err := json.Marshal(msg)
@@ -62,6 +62,33 @@ func (h *Hub) Register(client *Client) {
 				case client.Send <- data:
 				default:
 				}
+			}
+		}
+	}
+
+	// Доставляем ожидающие сообщения из SQLite базы данных
+	if db.DB != nil {
+		rows, err := db.DB.Query(
+			"SELECT id, sender_id, recipient_id, payload, timestamp FROM messages WHERE recipient_id = ? AND is_delivered = 0 ORDER BY timestamp ASC",
+			client.UserID,
+		)
+		if err == nil {
+			var deliveredIDs []string
+			for rows.Next() {
+				var msg models.WSMessage
+				msg.Type = "message"
+				if err := rows.Scan(&msg.ID, &msg.From, &msg.To, &msg.Payload, &msg.Timestamp); err == nil {
+					data, _ := json.Marshal(msg)
+					select {
+					case client.Send <- data:
+						deliveredIDs = append(deliveredIDs, msg.ID)
+					default:
+					}
+				}
+			}
+			rows.Close()
+			for _, id := range deliveredIDs {
+				db.DB.Exec("UPDATE messages SET is_delivered = 1 WHERE id = ?", id)
 			}
 		}
 	}
@@ -89,14 +116,30 @@ func (h *Hub) SendToUser(msg models.WSMessage) {
 		return
 	}
 
+	deliveredInt := 0
 	if online {
+		deliveredInt = 1
 		select {
 		case recipient.Send <- data:
 		default:
 			h.Unregister(msg.To)
+			deliveredInt = 0
 		}
-	} else {
-		// Сохраняем ВРЕМЕННО в памяти
+	}
+
+	// Сохраняем в постоянную базу данных SQLite
+	if db.DB != nil && msg.Type == "message" && msg.ID != "" {
+		if msg.Timestamp == "" {
+			msg.Timestamp = time.Now().UTC().Format(time.RFC3339)
+		}
+		db.DB.Exec(
+			"INSERT OR REPLACE INTO messages (id, sender_id, recipient_id, payload, timestamp, is_delivered) VALUES (?, ?, ?, ?, ?, ?)",
+			msg.ID, msg.From, msg.To, msg.Payload, msg.Timestamp, deliveredInt,
+		)
+	}
+
+	if !online {
+		// Сохраняем также ВРЕМЕННО в памяти
 		h.Lock()
 		h.pending[msg.To] = append(h.pending[msg.To], msg)
 		h.Unlock()
@@ -191,6 +234,63 @@ func ChatStatusHandler(w http.ResponseWriter, r *http.Request) {
 		"user_id":   userID,
 		"is_online": isOnline,
 	})
+}
+
+type SyncMessageItem struct {
+	ID        string `json:"id"`
+	SenderID  string `json:"sender_id"`
+	ToID      string `json:"to_id"`
+	Payload   string `json:"payload"`
+	Timestamp string `json:"timestamp"`
+	Status    string `json:"status"`
+}
+
+// GET /chat/sync?me={user_id}&since={timestamp}
+func ChatSyncHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	me := r.URL.Query().Get("me")
+	if me == "" {
+		sendJSONError(w, "Параметр me обязателен", http.StatusBadRequest)
+		return
+	}
+
+	since := r.URL.Query().Get("since")
+	var rows *sql.Rows
+	var err error
+
+	if since != "" {
+		rows, err = db.DB.Query(
+			"SELECT id, sender_id, recipient_id, payload, timestamp, is_delivered FROM messages WHERE (sender_id = ? OR recipient_id = ?) AND timestamp > ? ORDER BY timestamp ASC LIMIT 300",
+			me, me, since,
+		)
+	} else {
+		rows, err = db.DB.Query(
+			"SELECT id, sender_id, recipient_id, payload, timestamp, is_delivered FROM messages WHERE (sender_id = ? OR recipient_id = ?) ORDER BY timestamp ASC LIMIT 300",
+			me, me,
+		)
+	}
+
+	if err != nil {
+		sendJSONError(w, "Ошибка синхронизации сообщений: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	list := make([]SyncMessageItem, 0)
+	for rows.Next() {
+		var item SyncMessageItem
+		var delivered int
+		if err := rows.Scan(&item.ID, &item.SenderID, &item.ToID, &item.Payload, &item.Timestamp, &delivered); err == nil {
+			if delivered == 1 {
+				item.Status = "delivered"
+			} else {
+				item.Status = "sent"
+			}
+			list = append(list, item)
+		}
+	}
+
+	json.NewEncoder(w).Encode(list)
 }
 
 func getBotReply(input string) string {

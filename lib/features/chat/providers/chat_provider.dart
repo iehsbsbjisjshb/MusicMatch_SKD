@@ -91,6 +91,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
   WebSocketChannel? _channel;
   String? _myUserId;
   Timer? _reconnectTimer;
+  Timer? _syncTimer;
+  Timer? _pingTimer;
+  bool _isSyncing = false;
 
   ChatNotifier({String? baseUrl})
       : baseUrl = baseUrl ?? ApiConfig.resolveBaseUrl(),
@@ -142,10 +145,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
   }
 
   void connect(String myUserId) {
-    if (_myUserId == myUserId && _channel != null && state.isConnected) {
+    _myUserId = myUserId;
+    _startTimers(myUserId);
+
+    if (_channel != null && state.isConnected) {
       return;
     }
-    _myUserId = myUserId;
     _reconnectTimer?.cancel();
     _channel?.sink.close();
 
@@ -215,6 +220,28 @@ class ChatNotifier extends StateNotifier<ChatState> {
     }
   }
 
+  void _startTimers(String myUserId) {
+    _syncTimer?.cancel();
+    _pingTimer?.cancel();
+
+    // 1. Пинг WebSocket каждые 20 сек — предотвращает разрыв соединения по таймауту
+    _pingTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (state.isConnected && _channel != null) {
+        try {
+          _channel!.sink.add(json.encode({'type': 'ping'}));
+        } catch (_) {}
+      }
+    });
+
+    // 2. Фоновая автосинхронизация сообщений и статусов каждые 3.5 секунды
+    _syncTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
+      if (_myUserId != null && _myUserId!.isNotEmpty) {
+        fetchUsers(_myUserId!, isBackground: true);
+        syncMessages(_myUserId!);
+      }
+    });
+  }
+
   void _scheduleReconnect() {
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(const Duration(seconds: 3), () {
@@ -235,6 +262,11 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
     state = state.copyWith(messagesByUserId: updatedMap);
     _saveMessagesForUser(fromId, updatedList);
+
+    // Если отправителя еще нет в контактах, сразу запрашиваем список пользователей
+    if (_myUserId != null && !state.availableUsers.any((u) => u.id == fromId)) {
+      fetchUsers(_myUserId!, isBackground: true);
+    }
   }
 
   void _onAckReceived({required String ackId, required MessageStatus status}) {
@@ -266,13 +298,15 @@ class ChatNotifier extends StateNotifier<ChatState> {
     }
   }
 
-  Future<void> fetchUsers(String myUserId) async {
-    state = state.copyWith(isLoadingUsers: true);
+  Future<void> fetchUsers(String myUserId, {bool isBackground = false}) async {
+    if (!isBackground) {
+      state = state.copyWith(isLoadingUsers: true);
+    }
     try {
       final dio = Dio(
         BaseOptions(
           baseUrl: baseUrl,
-          connectTimeout: const Duration(seconds: 5),
+          connectTimeout: const Duration(seconds: 4),
         ),
       );
       final resp = await dio.get('/chat/users', queryParameters: {'me': myUserId});
@@ -292,15 +326,98 @@ class ChatNotifier extends StateNotifier<ChatState> {
       );
 
       final users = [bot, ...list.where((u) => u.id != 'bot')];
+
+      // Добавляем пользователей, с которыми уже есть история сообщений
+      final knownUserIds = users.map((u) => u.id).toSet();
+      for (final peerId in state.messagesByUserId.keys) {
+        if (!knownUserIds.contains(peerId) && peerId != 'me') {
+          users.add(RegisteredChatUser(
+            id: peerId,
+            username: peerId.length > 8 ? '@${peerId.substring(0, 8)}...' : '@$peerId',
+            email: '',
+            isOnline: false,
+          ));
+        }
+      }
+
       state = state.copyWith(availableUsers: users, isLoadingUsers: false);
     } catch (_) {
-      final bot = const RegisteredChatUser(
-        id: 'bot',
-        username: 'MusicMatch Бот 🤖',
-        email: 'bot@musicmatch.app',
-        isOnline: true,
+      if (!isBackground) {
+        final bot = const RegisteredChatUser(
+          id: 'bot',
+          username: 'MusicMatch Бот 🤖',
+          email: 'bot@musicmatch.app',
+          isOnline: true,
+        );
+        state = state.copyWith(availableUsers: [bot], isLoadingUsers: false);
+      }
+    }
+  }
+
+  /// Автосинхронизация сообщений с бэкенда (вытягивает новые сообщения без участия пользователя)
+  Future<void> syncMessages(String myUserId) async {
+    if (_isSyncing) return;
+    _isSyncing = true;
+    try {
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: baseUrl,
+          connectTimeout: const Duration(seconds: 4),
+        ),
       );
-      state = state.copyWith(availableUsers: [bot], isLoadingUsers: false);
+      final resp = await dio.get('/chat/sync', queryParameters: {'me': myUserId});
+      dynamic raw = resp.data;
+      if (raw is String && raw.isNotEmpty) {
+        try { raw = json.decode(raw); } catch (_) {}
+      }
+      if (raw is List) {
+        final updatedMap = Map<String, List<ChatMessage>>.from(state.messagesByUserId);
+        bool hasChanges = false;
+
+        for (final item in raw) {
+          if (item is! Map) continue;
+          final msgId = item['id']?.toString() ?? '';
+          final senderId = item['sender_id']?.toString() ?? '';
+          final toId = item['to_id']?.toString() ?? '';
+          final payload = item['payload']?.toString() ?? '';
+          final timestampStr = item['timestamp']?.toString();
+          final timestamp = DateTime.tryParse(timestampStr ?? '') ?? DateTime.now();
+          final statusStr = item['status']?.toString();
+
+          if (msgId.isEmpty || payload.isEmpty) continue;
+
+          final isFromMe = senderId == myUserId;
+          final peerId = isFromMe ? toId : senderId;
+          if (peerId.isEmpty) continue;
+
+          final currentList = updatedMap[peerId] ?? [];
+          final existingIdx = currentList.indexWhere((m) => m.id == msgId);
+
+          if (existingIdx == -1) {
+            // Новое входящее или отправленное сообщение
+            final newMsg = ChatMessage(
+              id: msgId,
+              senderId: isFromMe ? 'me' : senderId,
+              content: payload,
+              timestamp: timestamp,
+              status: statusStr == 'delivered' ? MessageStatus.delivered : MessageStatus.sent,
+            );
+            final newList = [...currentList, newMsg];
+            newList.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+            updatedMap[peerId] = newList;
+            _saveMessagesForUser(peerId, newList);
+            hasChanges = true;
+          }
+        }
+
+        if (hasChanges) {
+          state = state.copyWith(messagesByUserId: updatedMap);
+        }
+      }
+    } catch (_) {
+      // Игнорируем временные сетевые сбои
+    } finally {
+      _isSyncing = false;
     }
   }
 
@@ -375,6 +492,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
   @override
   void dispose() {
     _reconnectTimer?.cancel();
+    _syncTimer?.cancel();
+    _pingTimer?.cancel();
     _channel?.sink.close();
     super.dispose();
   }

@@ -261,12 +261,22 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
       );
     }
 
+    // Автоматическая сортировка: диалоги с последними сообщениями всегда поднимаются наверх
+    final sortedUsers = List<RegisteredChatUser>.from(chatState.availableUsers);
+    sortedUsers.sort((a, b) {
+      final msgsA = chatState.messagesByUserId[a.id] ?? [];
+      final msgsB = chatState.messagesByUserId[b.id] ?? [];
+      final timeA = msgsA.isNotEmpty ? msgsA.last.timestamp : DateTime.fromMillisecondsSinceEpoch(0);
+      final timeB = msgsB.isNotEmpty ? msgsB.last.timestamp : DateTime.fromMillisecondsSinceEpoch(0);
+      return timeB.compareTo(timeA);
+    });
+
     return RefreshIndicator(
       onRefresh: () => ref.read(chatProvider.notifier).fetchUsers(myUserId),
       child: ListView.builder(
-        itemCount: chatState.availableUsers.length,
+        itemCount: sortedUsers.length,
         itemBuilder: (context, index) {
-          final user = chatState.availableUsers[index];
+          final user = sortedUsers[index];
           final msgs = chatState.messagesByUserId[user.id] ?? [];
           final lastMsg = msgs.isNotEmpty ? msgs.last : null;
 
