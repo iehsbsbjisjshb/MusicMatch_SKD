@@ -1,12 +1,15 @@
 #!/bin/bash
 set -e
 
-echo "=== Установка Flutter SDK для Cloudflare Pages ==="
+echo "=== Установка Flutter SDK для Cloudflare ==="
 if [ ! -d "_flutter" ]; then
   git clone https://github.com/flutter/flutter.git --depth 1 -b stable _flutter
 fi
 
 export PATH="$PATH:$(pwd)/_flutter/bin"
+
+echo "=== Проверка папок ассетов ==="
+mkdir -p assets/images assets/animations
 
 echo "=== Версия Flutter ==="
 flutter --version
@@ -22,4 +25,9 @@ else
   flutter build web --release --no-tree-shake-icons
 fi
 
-echo "=== Сборка завершена успешно! ==="
+# Подготовка SPA fallback для Cloudflare Pages и Workers
+cp build/web/index.html build/web/404.html
+cp build/web/index.html build/web/200.html
+rm -f build/web/_redirects
+
+echo "=== Сборка build/web завершена успешно! ==="
