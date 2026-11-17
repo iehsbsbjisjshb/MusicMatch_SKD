@@ -77,6 +77,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       if (mounted) context.go('/home');
     } on DioException catch (e) {
       setState(() => _error = _getErrorMessage(e.response?.data));
+    } catch (e) {
+      setState(() => _error = 'Ошибка входа: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -107,6 +109,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       if (mounted) context.go('/home');
     } on DioException catch (e) {
       setState(() => _error = _getErrorMessage(e.response?.data));
+    } catch (e) {
+      setState(() => _error = 'Ошибка регистрации: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }

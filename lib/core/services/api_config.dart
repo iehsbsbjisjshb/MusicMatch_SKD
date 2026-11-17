@@ -31,12 +31,17 @@ class ApiUrlNotifier extends StateNotifier<String> {
         ? Hive.box('user_prefs')
         : await Hive.openBox('user_prefs');
     await box.delete('api_base_url');
-    state = ApiConfig.defaultUrl;
+    final isRemote = kIsWeb &&
+        Uri.base.host.isNotEmpty &&
+        Uri.base.host != 'localhost' &&
+        Uri.base.host != '127.0.0.1';
+    state = isRemote ? ApiConfig.defaultRemoteUrl : ApiConfig.defaultUrl;
   }
 }
 
 class ApiConfig {
   static const String defaultUrl = 'http://localhost:8000';
+  static const String defaultRemoteUrl = 'https://economics-potato-citations-hardware.trycloudflare.com';
   static const String _envUrl = String.fromEnvironment('API_URL', defaultValue: '');
 
   static String cleanUrl(String url) {
@@ -80,8 +85,8 @@ class ApiConfig {
     if (kIsWeb) {
       final host = Uri.base.host;
       if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') {
-        // Если хост удаленный, но URL не задан, fallback на trycloudflare или localhost
-        return defaultUrl;
+        // На удаленном домене автоматически используем защищенный HTTPS туннель к бэкенду
+        return defaultRemoteUrl;
       }
     }
 

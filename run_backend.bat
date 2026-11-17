@@ -1,17 +1,16 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0backend_go"
 
 echo ========================================================
-echo   MusicMatch Backend (High-Performance Go Server)
+echo   MusicMatch Go Backend (:8000)
 echo ========================================================
 echo.
 
 if exist server.exe (
-    echo Запуск server.exe...
+    echo Starting server.exe...
     server.exe
 ) else (
-    echo Сборка и запуск Go сервера...
+    echo Building and starting Go backend...
     go run .
 )
 

@@ -2,6 +2,8 @@
 // СЕРВИС АВТОРИЗАЦИИ — взаимодействие с /auth API
 // ============================================================
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -73,19 +75,38 @@ class AuthService {
     );
   }
 
-  AuthUser _save(Map data) {
+  AuthUser _save(dynamic rawData) {
+    Map<String, dynamic> data;
+    if (rawData is Map) {
+      data = Map<String, dynamic>.from(rawData);
+    } else if (rawData is String && rawData.isNotEmpty) {
+      try {
+        final decoded = json.decode(rawData);
+        data = decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+      } catch (_) {
+        data = {};
+      }
+    } else {
+      data = {};
+    }
+
     final box = Hive.box('user_prefs');
-    box.put('token', data['access_token']);
-    box.put('user_id', data['user_id']);
-    box.put('username', data['username']);
-    box.put('email', data['email']);
+    final token = data['access_token']?.toString() ?? '';
+    final userId = data['user_id']?.toString() ?? '';
+    final username = data['username']?.toString() ?? '';
+    final email = data['email']?.toString() ?? '';
+
+    box.put('token', token);
+    box.put('user_id', userId);
+    box.put('username', username);
+    box.put('email', email);
     // Сохраняем user_id как my_user_id для WebSocket чата
-    box.put('my_user_id', data['user_id']);
+    box.put('my_user_id', userId);
     return AuthUser(
-      token: data['access_token'] as String,
-      userId: data['user_id'] as String,
-      username: data['username'] as String,
-      email: data['email'] as String,
+      token: token,
+      userId: userId,
+      username: username,
+      email: email,
     );
   }
 }

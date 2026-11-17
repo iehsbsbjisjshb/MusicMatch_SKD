@@ -276,8 +276,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
         ),
       );
       final resp = await dio.get('/chat/users', queryParameters: {'me': myUserId});
-      final list = (resp.data as List)
-          .map((u) => RegisteredChatUser.fromJson(u as Map<String, dynamic>))
+      dynamic raw = resp.data;
+      if (raw is String && raw.isNotEmpty) {
+        try { raw = json.decode(raw); } catch (_) {}
+      }
+      final list = (raw is List ? raw : [])
+          .map((u) => RegisteredChatUser.fromJson(Map<String, dynamic>.from(u as Map)))
           .toList();
 
       final bot = const RegisteredChatUser(
@@ -319,8 +323,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
         'me': myUserId,
         'q': trimmed,
       });
-      final list = (resp.data as List)
-          .map((u) => RegisteredChatUser.fromJson(u as Map<String, dynamic>))
+      dynamic raw = resp.data;
+      if (raw is String && raw.isNotEmpty) {
+        try { raw = json.decode(raw); } catch (_) {}
+      }
+      final list = (raw is List ? raw : [])
+          .map((u) => RegisteredChatUser.fromJson(Map<String, dynamic>.from(u as Map)))
           .toList();
 
       state = state.copyWith(searchResults: list, isSearching: false);

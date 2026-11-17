@@ -47,7 +47,7 @@ class MainScaffold extends ConsumerWidget {
         ],
       ),
       bottomNavigationBar: Container(
-        height: 52,
+        height: 56,
         decoration: const BoxDecoration(
           color: Color(0xFF12121A),
           border: Border(
@@ -56,42 +56,43 @@ class MainScaffold extends ConsumerWidget {
         ),
         child: SafeArea(
           top: false,
-          child: Align(
-            alignment: Alignment.center,
-            child: SizedBox(
-              width: 320,
-              height: 44,
-              child: Row(
-                children: [
-                  _NavItem(
-                    icon: Icons.home_outlined,
-                    selectedIcon: Icons.home,
-                    label: 'Главная',
-                    isSelected: currentIndex == 0,
-                    onTap: () => _onNavigate(context, 0),
-                  ),
-                  _NavItem(
-                    icon: Icons.search_outlined,
-                    selectedIcon: Icons.search,
-                    label: 'Поиск',
-                    isSelected: currentIndex == 1,
-                    onTap: () => _onNavigate(context, 1),
-                  ),
-                  _NavItem(
-                    icon: Icons.favorite_outline,
-                    selectedIcon: Icons.favorite,
-                    label: 'Знакомства',
-                    isSelected: currentIndex == 2,
-                    onTap: () => _onNavigate(context, 2),
-                  ),
-                  _NavItem(
-                    icon: Icons.chat_bubble_outline,
-                    selectedIcon: Icons.chat_bubble,
-                    label: 'Чаты',
-                    isSelected: currentIndex == 3,
-                    onTap: () => _onNavigate(context, 3),
-                  ),
-                ],
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    _NavItem(
+                      icon: Icons.home_outlined,
+                      selectedIcon: Icons.home,
+                      label: 'Главная',
+                      isSelected: currentIndex == 0,
+                      onTap: () => _onNavigate(context, 0),
+                    ),
+                    _NavItem(
+                      icon: Icons.search_outlined,
+                      selectedIcon: Icons.search,
+                      label: 'Поиск',
+                      isSelected: currentIndex == 1,
+                      onTap: () => _onNavigate(context, 1),
+                    ),
+                    _NavItem(
+                      icon: Icons.favorite_outline,
+                      selectedIcon: Icons.favorite,
+                      label: 'Знакомства',
+                      isSelected: currentIndex == 2,
+                      onTap: () => _onNavigate(context, 2),
+                    ),
+                    _NavItem(
+                      icon: Icons.chat_bubble_outline,
+                      selectedIcon: Icons.chat_bubble,
+                      label: 'Чаты',
+                      isSelected: currentIndex == 3,
+                      onTap: () => _onNavigate(context, 3),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

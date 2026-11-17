@@ -4,6 +4,8 @@
 // который использует ytmusicapi + MusicBrainz
 // ============================================================
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
@@ -28,6 +30,17 @@ class MusicService {
     ));
   }
 
+  Map<String, dynamic> _parseMap(dynamic data) {
+    if (data is Map) return Map<String, dynamic>.from(data);
+    if (data is String && data.isNotEmpty) {
+      try {
+        final decoded = json.decode(data);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return {};
+  }
+
   // -----------------------------------------------------------
   // Поиск треков через YouTube Music (без ключей!)
   // Бэкенд использует ytmusicapi — анонимный доступ
@@ -38,7 +51,8 @@ class MusicService {
         '/music/search',
         queryParameters: {'q': query, 'limit': 20},
       );
-      final results = response.data['results'] as List;
+      final data = _parseMap(response.data);
+      final results = (data['results'] as List?) ?? [];
       return results.map((r) => Track.fromBackendJson(r)).toList();
     } on DioException catch (e) {
       throw MusicException('Ошибка поиска: ${e.message}');
@@ -53,7 +67,8 @@ class MusicService {
       '/music/stream-url',
       queryParameters: {'video_id': youtubeId},
     );
-    return response.data['url'] as String;
+    final data = _parseMap(response.data);
+    return data['url']?.toString() ?? '';
   }
 
   // -----------------------------------------------------------
@@ -72,7 +87,8 @@ class MusicService {
       '/music/recommendations',
       queryParameters: {'mood': mood},
     );
-    final results = response.data['tracks'] as List;
+    final data = _parseMap(response.data);
+    final results = (data['tracks'] as List?) ?? [];
     return results.map((r) => Track.fromBackendJson(r)).toList();
   }
 
@@ -81,7 +97,8 @@ class MusicService {
   // -----------------------------------------------------------
   Future<List<Track>> getTrending() async {
     final response = await _dio.get('/music/trending');
-    final results = response.data['tracks'] as List;
+    final data = _parseMap(response.data);
+    final results = (data['tracks'] as List?) ?? [];
     return results.map((r) => Track.fromBackendJson(r)).toList();
   }
 
@@ -98,7 +115,8 @@ class MusicService {
         '/music/metadata',
         queryParameters: {'artist': artist, 'title': title},
       );
-      return response.data as Map<String, dynamic>;
+      final data = _parseMap(response.data);
+      return data.isNotEmpty ? data : null;
     } catch (_) {
       return null; // Метаданные опциональны
     }
@@ -113,8 +131,8 @@ class MusicService {
       queryParameters: {'video_id': track.youtubeId},
       options: Options(responseType: ResponseType.bytes),
     );
-    // Возвращаем путь к скачанному файлу
-    return response.data['file_path'] as String;
+    final data = _parseMap(response.data);
+    return data['file_path']?.toString() ?? '';
   }
 }
 
