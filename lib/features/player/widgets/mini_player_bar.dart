@@ -146,6 +146,22 @@ class MiniPlayerBar extends ConsumerWidget {
                           onPressed: () =>
                               ref.read(playerProvider.notifier).skipNext(),
                         ),
+                        const SizedBox(width: 2),
+                        IconButton(
+                          iconSize: 18,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                          icon: Icon(
+                            playerState.volume == 0
+                                ? Icons.volume_off
+                                : playerState.volume < 0.5
+                                    ? Icons.volume_down
+                                    : Icons.volume_up,
+                            color: playerState.volume == 0 ? Colors.white38 : Colors.white70,
+                          ),
+                          tooltip: 'Громкость (${(playerState.volume * 100).round()}%)',
+                          onPressed: () => _showVolumeSheet(context, ref),
+                        ),
                       ],
                     ),
                   ),
@@ -155,6 +171,86 @@ class MiniPlayerBar extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+
+  void _showVolumeSheet(BuildContext context, WidgetRef ref) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E2E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return Consumer(builder: (context, ref, _) {
+          final state = ref.watch(playerProvider);
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Громкость музыки',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      '${(state.volume * 100).round()}%',
+                      style: const TextStyle(
+                        color: Color(0xFF7C4DFF),
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    IconButton(
+                      icon: Icon(
+                        state.volume == 0
+                            ? Icons.volume_off
+                            : state.volume < 0.5
+                                ? Icons.volume_down
+                                : Icons.volume_up,
+                        color: state.volume == 0
+                            ? Colors.white38
+                            : const Color(0xFF7C4DFF),
+                      ),
+                      onPressed: () =>
+                          ref.read(playerProvider.notifier).toggleMute(),
+                    ),
+                    Expanded(
+                      child: SliderTheme(
+                        data: const SliderThemeData(
+                          trackHeight: 3,
+                          thumbShape:
+                              RoundSliderThumbShape(enabledThumbRadius: 7),
+                          thumbColor: Colors.white,
+                          activeTrackColor: Color(0xFF7C4DFF),
+                          inactiveTrackColor: Colors.white12,
+                        ),
+                        child: Slider(
+                          value: state.volume.clamp(0.0, 1.0),
+                          onChanged: (v) =>
+                              ref.read(playerProvider.notifier).setVolume(v),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        });
+      },
     );
   }
 }

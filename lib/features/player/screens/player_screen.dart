@@ -258,6 +258,61 @@ class PlayerScreen extends ConsumerWidget {
 
                 const SizedBox(height: 16),
 
+                // Регулятор громкости
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF161622),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white10),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: Icon(
+                          state.volume == 0
+                              ? Icons.volume_off
+                              : state.volume < 0.5
+                                  ? Icons.volume_down
+                                  : Icons.volume_up,
+                          color: state.volume == 0 ? Colors.white38 : const Color(0xFF7C4DFF),
+                          size: 22,
+                        ),
+                        tooltip: state.volume == 0 ? 'Включить звук' : 'Выключить звук',
+                        onPressed: () => ref.read(playerProvider.notifier).toggleMute(),
+                      ),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 3,
+                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                            thumbColor: Colors.white,
+                            activeTrackColor: const Color(0xFF7C4DFF),
+                            inactiveTrackColor: Colors.white12,
+                            overlayColor: const Color(0xFF7C4DFF).withOpacity(0.2),
+                          ),
+                          child: Slider(
+                            value: state.volume.clamp(0.0, 1.0),
+                            onChanged: (val) {
+                              ref.read(playerProvider.notifier).setVolume(val);
+                            },
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 38,
+                        child: Text(
+                          '${(state.volume * 100).round()}%',
+                          style: const TextStyle(color: Colors.white54, fontSize: 11),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
                 // Жанры трека
                 if (track.genres.isNotEmpty)
                   Wrap(

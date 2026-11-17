@@ -89,6 +89,11 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       if (dur != null) state = state.copyWith(duration: dur);
     });
 
+    // Слушаем уровень громкости
+    _player.volumeStream.listen((vol) {
+      state = state.copyWith(volume: vol);
+    });
+
     // Слушаем статус воспроизведения
     _player.playerStateStream.listen((playerState) {
       state = state.copyWith(
@@ -186,6 +191,32 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   Future<void> toggleShuffle() async {
     await _player.setShuffleModeEnabled(!state.isShuffled);
     state = state.copyWith(isShuffled: !state.isShuffled);
+  }
+
+  double _lastNonZeroVolume = 1.0;
+
+  // -----------------------------------------------------------
+  // Регулирование громкости (0.0 .. 1.0)
+  // -----------------------------------------------------------
+  Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 1.0);
+    if (clamped > 0.0) {
+      _lastNonZeroVolume = clamped;
+    }
+    await _player.setVolume(clamped);
+    state = state.copyWith(volume: clamped);
+  }
+
+  // -----------------------------------------------------------
+  // Включение / выключение звука (Mute)
+  // -----------------------------------------------------------
+  Future<void> toggleMute() async {
+    if (state.volume > 0.0) {
+      _lastNonZeroVolume = state.volume;
+      await setVolume(0.0);
+    } else {
+      await setVolume(_lastNonZeroVolume > 0.0 ? _lastNonZeroVolume : 1.0);
+    }
   }
 
   @override
