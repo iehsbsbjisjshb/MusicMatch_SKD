@@ -1,0 +1,102 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+
+	"musicmatch-backend/db"
+	"musicmatch-backend/handlers"
+	"musicmatch-backend/middleware"
+)
+
+// CORS Middleware для поддержки запросов из браузера
+func corsMiddleware(next http.Handler) http.Handler {
+	allowedOrigin := os.Getenv("ALLOWED_ORIGIN")
+	if allowedOrigin == "" {
+		allowedOrigin = "*"
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Retry-After")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	log.Println("========================================================")
+	log.Println("  MusicMatch Go Backend (Ultra-fast & Lightweight)")
+	log.Println("========================================================")
+
+	// Инициализация SQLite
+	if err := db.InitDB("musicmatch.db"); err != nil {
+		log.Fatalf("Ошибка инициализации базы данных: %v", err)
+	}
+	log.Println("База данных SQLite подключена успешно.")
+
+	mux := http.NewServeMux()
+
+	// Rate Limiters:
+	// - authLimiter: до 5 запросов сразу, затем 1 запрос в секунду (защита от брутфорса)
+	// - apiLimiter: до 60 запросов, затем 25 запросов в секунду (защита от DoS)
+	authLimiter := middleware.NewIPRateLimiter(1.0, 5.0)
+	apiLimiter := middleware.NewIPRateLimiter(25.0, 60.0)
+
+	// Health check
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{
+			"status":  "ok",
+			"version": "1.0.0-go",
+		})
+	})
+
+	// Auth эндпоинты (защищены строгим rate limiting)
+	mux.HandleFunc("/auth/register", authLimiter.Limit(handlers.RegisterHandler))
+	mux.HandleFunc("/auth/login", authLimiter.Limit(handlers.LoginHandler))
+	mux.HandleFunc("/auth/me", handlers.MeHandler)
+
+	// WebSocket Чат (E2E Relay)
+	mux.HandleFunc("/messaging/ws/", handlers.WebSocketHandler)
+	mux.HandleFunc("/chat/users", apiLimiter.Limit(handlers.ChatUsersHandler))
+	mux.HandleFunc("/chat/status", apiLimiter.Limit(handlers.ChatStatusHandler))
+
+	// Matching эндпоинты
+	mux.HandleFunc("/matching/score", handlers.MatchScoreHandler)
+	mux.HandleFunc("/matching/candidates/", handlers.MatchCandidatesHandler)
+
+	// Music эндпоинты (защищены apiLimiter)
+	mux.HandleFunc("/music/search", apiLimiter.Limit(handlers.MusicSearchHandler))
+	mux.HandleFunc("/music/stream-url", apiLimiter.Limit(handlers.MusicStreamURLHandler))
+	mux.HandleFunc("/music/recommendations", apiLimiter.Limit(handlers.MusicRecommendationsHandler))
+	mux.HandleFunc("/music/trending", apiLimiter.Limit(handlers.MusicTrendingHandler))
+	mux.HandleFunc("/music/metadata", apiLimiter.Limit(handlers.MusicMetadataHandler))
+
+	// Роутер для /music/stream/{video_id}
+	mux.HandleFunc("/music/stream/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/music/stream-url") {
+			handlers.MusicStreamURLHandler(w, r)
+			return
+		}
+		handlers.MusicStreamProxyHandler(w, r)
+	})
+
+	handler := corsMiddleware(mux)
+
+	addr := ":8000"
+	log.Printf("Сервер запущен и слушает на http://localhost%s\n", addr)
+	if err := http.ListenAndServe(addr, handler); err != nil {
+		log.Fatalf("Ошибка работы сервера: %v", err)
+	}
+}

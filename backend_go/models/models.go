@@ -1,0 +1,85 @@
+package models
+
+import "time"
+
+// User представляет пользователя в БД
+type User struct {
+	ID             string    `json:"id"`
+	Email          string    `json:"email"`
+	Username       string    `json:"username"`
+	HashedPassword string    `json:"-"`
+	PublicKey      string    `json:"public_key"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// Запросы и ответы авторизации
+type RegisterRequest struct {
+	Email     string `json:"email"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
+	PublicKey string `json:"public_key"`
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type AuthResponse struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	UserID      string `json:"user_id"`
+	Username    string `json:"username"`
+	Email       string `json:"email"`
+}
+
+// Сообщения чата
+type WSMessage struct {
+	Type      string `json:"type"`                // message, typing, ping, pong, ack, error
+	ID        string `json:"id,omitempty"`        // id сообщения
+	To        string `json:"to,omitempty"`        // получатель
+	From      string `json:"from,omitempty"`      // отправитель
+	Payload   string `json:"payload,omitempty"`   // зашифрованный E2E блоб или текст
+	Timestamp string `json:"timestamp,omitempty"` // время ISO8601
+	Status    string `json:"status,omitempty"`    // delivered, pending
+	IsTyping  bool   `json:"is_typing,omitempty"` // статус набора текста
+	Detail    string `json:"detail,omitempty"`    // детали ошибки
+}
+
+// Модели музыки
+type TrackThumbnail struct {
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+type TrackArtist struct {
+	Name string `json:"name"`
+	ID   string `json:"id,omitempty"`
+}
+
+type TrackAlbum struct {
+	Name string `json:"name"`
+	ID   string `json:"id,omitempty"`
+}
+
+type Track struct {
+	ID              string           `json:"id"`
+	Title           string           `json:"title"`
+	Artists         []TrackArtist    `json:"artists"`
+	Artist          string           `json:"artist"`
+	Album           *TrackAlbum      `json:"album,omitempty"`
+	Thumbnails      []TrackThumbnail `json:"thumbnails"`
+	ThumbnailURL    string           `json:"thumbnailUrl"`
+	VideoID         string           `json:"videoId"`
+	DurationSeconds int              `json:"duration_seconds"`
+	Genres          []string         `json:"genres"`
+}
+
+// Модели матчинга
+type UserMusicProfile struct {
+	UserID  string   `json:"user_id"`
+	Genres  []string `json:"genres"`
+	Artists []string `json:"artists"`
+	Tracks  []string `json:"tracks"`
+}

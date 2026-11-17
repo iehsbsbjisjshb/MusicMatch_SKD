@@ -1,0 +1,151 @@
+// ============================================================
+// МУЗЫКАЛЬНЫЙ СЕРВИС
+// Взаимодействует с нашим Python-бэкендом (FastAPI)
+// который использует ytmusicapi + MusicBrainz
+// ============================================================
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
+
+import '../models/track.dart';
+
+final musicServiceProvider = Provider<MusicService>((ref) => MusicService());
+
+class MusicService {
+  static const _backendUrl = 'http://localhost:8000'; // Наш FastAPI бэкенд
+  final _dio = Dio(BaseOptions(
+    baseUrl: _backendUrl,
+    connectTimeout: const Duration(seconds: 10),
+    receiveTimeout: const Duration(seconds: 30),
+  ));
+
+  // -----------------------------------------------------------
+  // Поиск треков через YouTube Music (без ключей!)
+  // Бэкенд использует ytmusicapi — анонимный доступ
+  // -----------------------------------------------------------
+  Future<List<Track>> search(String query) async {
+    try {
+      final response = await _dio.get(
+        '/music/search',
+        queryParameters: {'q': query, 'limit': 20},
+      );
+      final results = response.data['results'] as List;
+      return results.map((r) => Track.fromBackendJson(r)).toList();
+    } on DioException catch (e) {
+      throw MusicException('Ошибка поиска: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Получение URL для стриминга трека (прокси через наш сервер — без CORS!)
+  // -----------------------------------------------------------
+  Future<String> getStreamUrl(String youtubeId) async {
+    final response = await _dio.get(
+      '/music/stream-url',
+      queryParameters: {'video_id': youtubeId},
+    );
+    return response.data['url'] as String;
+  }
+
+  // -----------------------------------------------------------
+  // Прокси-URL для прямого воспроизведения (решает CORS в браузере!)
+  // Используй этот метод вместо getStreamUrl для just_audio
+  // -----------------------------------------------------------
+  String getStreamProxyUrl(String youtubeId) {
+    return '$_backendUrl/music/stream/$youtubeId';
+  }
+
+  // -----------------------------------------------------------
+  // Рекомендации на главной странице
+  // -----------------------------------------------------------
+  Future<List<Track>> getRecommendations({String? mood}) async {
+    final response = await _dio.get(
+      '/music/recommendations',
+      queryParameters: {'mood': mood},
+    );
+    final results = response.data['tracks'] as List;
+    return results.map((r) => Track.fromBackendJson(r)).toList();
+  }
+
+  // -----------------------------------------------------------
+  // Трендовые треки
+  // -----------------------------------------------------------
+  Future<List<Track>> getTrending() async {
+    final response = await _dio.get('/music/trending');
+    final results = response.data['tracks'] as List;
+    return results.map((r) => Track.fromBackendJson(r)).toList();
+  }
+
+  // -----------------------------------------------------------
+  // Метаданные из MusicBrainz — без регистрации!
+  // Лимит: 1 запрос/сек
+  // -----------------------------------------------------------
+  Future<Map<String, dynamic>?> getMusicBrainzMetadata({
+    required String artist,
+    required String title,
+  }) async {
+    try {
+      final response = await _dio.get(
+        '/music/metadata',
+        queryParameters: {'artist': artist, 'title': title},
+      );
+      return response.data as Map<String, dynamic>;
+    } catch (_) {
+      return null; // Метаданные опциональны
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Скачать трек на устройство
+  // -----------------------------------------------------------
+  Future<String> downloadTrack(Track track) async {
+    final response = await _dio.get(
+      '/music/download',
+      queryParameters: {'video_id': track.youtubeId},
+      options: Options(responseType: ResponseType.bytes),
+    );
+    // Возвращаем путь к скачанному файлу
+    return response.data['file_path'] as String;
+  }
+}
+
+// Источник аудио для just_audio
+class StreamUrlAudioSource extends StreamAudioSource {
+  final String trackId;
+  final MusicService _musicService;
+  String? _cachedUrl;
+
+  StreamUrlAudioSource(this.trackId, this._musicService);
+
+  @override
+  Future<StreamAudioResponse> request([int? start, int? end]) async {
+    _cachedUrl ??= await _musicService.getStreamUrl(trackId);
+
+    final response = await Dio().get<ResponseBody>(
+      _cachedUrl!,
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: {
+          if (start != null) 'Range': 'bytes=$start-${end ?? ''}',
+        },
+      ),
+    );
+
+    return StreamAudioResponse(
+      sourceLength: null,
+      contentLength: null,
+      offset: start ?? 0,
+      stream: response.data!.stream,
+      contentType: 'audio/mpeg',
+    );
+  }
+}
+
+class MusicException implements Exception {
+  final String message;
+  const MusicException(this.message);
+
+  @override
+  String toString() => 'MusicException: $message';
+}

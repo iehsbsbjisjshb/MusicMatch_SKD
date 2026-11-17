@@ -1,0 +1,69 @@
+name: musicmatch
+description: Music streaming + social matching app with E2E encrypted chat
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # --- Navigation ---
+  go_router: ^13.0.0
+
+  # --- State Management ---
+  flutter_riverpod: ^2.5.1
+  riverpod_annotation: ^2.3.5
+
+  # --- Audio Playback ---
+  just_audio: ^0.9.40
+  just_audio_background: ^0.0.1-beta.11
+  audio_service: ^0.18.13
+
+  # --- Networking ---
+  dio: ^5.4.3+1
+  web_socket_channel: ^2.4.5
+
+  # --- Storage ---
+  hive_flutter: ^1.1.0
+  path_provider: ^2.1.3
+  shared_preferences: ^2.2.3
+
+  # --- Cryptography (E2E) ---
+  # Signal-protocol-like Double Ratchet E2E encryption
+  cryptography: ^2.7.0
+  pointycastle: ^3.9.1
+  convert: ^3.1.1
+
+  # --- UI ---
+  cached_network_image: ^3.3.1
+  flutter_card_swiper: ^7.0.2   # Tinder-like swipe cards
+  palette_generator: ^0.3.3     # Dynamic color from album art
+  shimmer: ^3.0.0               # Loading skeleton
+  lottie: ^3.1.2                # Animations
+  gap: ^3.0.1
+
+  # --- Utils ---
+  uuid: ^4.4.0
+  collection: ^1.18.0
+  equatable: ^2.0.5
+  freezed_annotation: ^2.4.1
+  json_annotation: ^4.9.0
+  intl: ^0.19.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  build_runner: ^2.4.9
+  freezed: ^2.5.2
+  json_serializable: ^6.8.0
+  riverpod_generator: ^2.4.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+    - assets/animations/

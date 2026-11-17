@@ -1,0 +1,109 @@
+package middleware
+
+import (
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+type clientLimit struct {
+	tokens     float64
+	lastUpdate time.Time
+}
+
+// IPRateLimiter реализует алгоритм Token Bucket для ограничения запросов по IP
+type IPRateLimiter struct {
+	mu       sync.Mutex
+	clients  map[string]*clientLimit
+	rate     float64 // скорость пополнения токенов в секунду
+	capacity float64 // максимальный всплеск (burst)
+}
+
+func NewIPRateLimiter(rate float64, capacity float64) *IPRateLimiter {
+	limiter := &IPRateLimiter{
+		clients:  make(map[string]*clientLimit),
+		rate:     rate,
+		capacity: capacity,
+	}
+
+	// Очистка неактивных IP раз в 10 минут для экономии оперативной памяти
+	go func() {
+		for {
+			time.Sleep(10 * time.Minute)
+			limiter.mu.Lock()
+			now := time.Now()
+			for ip, client := range limiter.clients {
+				if now.Sub(client.lastUpdate) > 10*time.Minute {
+					delete(limiter.clients, ip)
+				}
+			}
+			limiter.mu.Unlock()
+		}
+	}()
+
+	return limiter
+}
+
+func getIP(r *http.Request) string {
+	forwarded := r.Header.Get("X-Forwarded-For")
+	if forwarded != "" {
+		parts := strings.Split(forwarded, ",")
+		return strings.TrimSpace(parts[0])
+	}
+	realIP := r.Header.Get("X-Real-IP")
+	if realIP != "" {
+		return strings.TrimSpace(realIP)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (limiter *IPRateLimiter) Allow(ip string) bool {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+
+	now := time.Now()
+	client, exists := limiter.clients[ip]
+	if !exists {
+		limiter.clients[ip] = &clientLimit{
+			tokens:     limiter.capacity - 1,
+			lastUpdate: now,
+		}
+		return true
+	}
+
+	// Пополняем токены за прошедшее время
+	elapsed := now.Sub(client.lastUpdate).Seconds()
+	client.tokens += elapsed * limiter.rate
+	if client.tokens > limiter.capacity {
+		client.tokens = limiter.capacity
+	}
+	client.lastUpdate = now
+
+	if client.tokens >= 1.0 {
+		client.tokens -= 1.0
+		return true
+	}
+
+	return false
+}
+
+// Limit возвращает HTTP HandlerFunc с проверкой лимита
+func (limiter *IPRateLimiter) Limit(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ip := getIP(r)
+		if !limiter.Allow(ip) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusTooManyRequests)
+			w.Write([]byte(`{"detail":"Слишком много запросов. Пожалуйста, подождите 5 секунд."}`))
+			return
+		}
+		next(w, r)
+	}
+}

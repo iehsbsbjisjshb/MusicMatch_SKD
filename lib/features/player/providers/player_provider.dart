@@ -1,0 +1,196 @@
+// ============================================================
+// ПРОВАЙДЕР АУДИО-ПЛЕЕРА
+// Управляет воспроизведением, очередью, громкостью
+// ============================================================
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
+
+import '../../../core/models/track.dart';
+import '../../../core/services/music_service.dart';
+
+// Состояние плеера
+class PlayerState {
+  final Track? currentTrack;
+  final List<Track> queue;
+  final bool isPlaying;
+  final bool isLoading;
+  final Duration position;
+  final Duration duration;
+  final double volume;
+  final LoopMode loopMode;
+  final bool isShuffled;
+
+  const PlayerState({
+    this.currentTrack,
+    this.queue = const [],
+    this.isPlaying = false,
+    this.isLoading = false,
+    this.position = Duration.zero,
+    this.duration = Duration.zero,
+    this.volume = 1.0,
+    this.loopMode = LoopMode.off,
+    this.isShuffled = false,
+  });
+
+  bool get hasTrack => currentTrack != null;
+
+  double get progress =>
+      duration.inMilliseconds > 0
+          ? position.inMilliseconds / duration.inMilliseconds
+          : 0.0;
+
+  PlayerState copyWith({
+    Track? currentTrack,
+    bool clearTrack = false,
+    List<Track>? queue,
+    bool? isPlaying,
+    bool? isLoading,
+    Duration? position,
+    Duration? duration,
+    double? volume,
+    LoopMode? loopMode,
+    bool? isShuffled,
+  }) {
+    return PlayerState(
+      currentTrack: clearTrack ? null : (currentTrack ?? this.currentTrack),
+      queue: queue ?? this.queue,
+      isPlaying: isPlaying ?? this.isPlaying,
+      isLoading: isLoading ?? this.isLoading,
+      position: position ?? this.position,
+      duration: duration ?? this.duration,
+      volume: volume ?? this.volume,
+      loopMode: loopMode ?? this.loopMode,
+      isShuffled: isShuffled ?? this.isShuffled,
+    );
+  }
+}
+
+final playerProvider = StateNotifierProvider<PlayerNotifier, PlayerState>(
+  (ref) => PlayerNotifier(ref.read(musicServiceProvider)),
+);
+
+class PlayerNotifier extends StateNotifier<PlayerState> {
+  final MusicService _musicService;
+  final AudioPlayer _player = AudioPlayer();
+
+  PlayerNotifier(this._musicService) : super(const PlayerState()) {
+    _initListeners();
+  }
+
+  void _initListeners() {
+    // Слушаем позицию
+    _player.positionStream.listen((pos) {
+      state = state.copyWith(position: pos);
+    });
+
+    // Слушаем длительность
+    _player.durationStream.listen((dur) {
+      if (dur != null) state = state.copyWith(duration: dur);
+    });
+
+    // Слушаем статус воспроизведения
+    _player.playerStateStream.listen((playerState) {
+      state = state.copyWith(
+        isPlaying: playerState.playing,
+        isLoading: playerState.processingState == ProcessingState.loading ||
+            playerState.processingState == ProcessingState.buffering,
+      );
+
+      // Автоматически переключаем на следующий
+      if (playerState.processingState == ProcessingState.completed) {
+        skipNext();
+      }
+    });
+  }
+
+  // -----------------------------------------------------------
+  // Воспроизвести трек
+  // -----------------------------------------------------------
+  Future<void> play(Track track, {List<Track>? queue}) async {
+    state = state.copyWith(
+      currentTrack: track,
+      isLoading: true,
+      queue: queue ?? state.queue,
+    );
+
+    try {
+      // Используем прокси-URL — решает CORS в браузере, без await!
+      final streamUrl = _musicService.getStreamProxyUrl(track.youtubeId!);
+      await _player.setUrl(streamUrl);
+      await _player.play();
+    } catch (e) {
+      state = state.copyWith(isLoading: false);
+      rethrow;
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Пауза / Воспроизведение
+  // -----------------------------------------------------------
+  Future<void> togglePlayPause() async {
+    if (_player.playing) {
+      await _player.pause();
+    } else {
+      await _player.play();
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Следующий / Предыдущий трек
+  // -----------------------------------------------------------
+  Future<void> skipNext() async {
+    final queue = state.queue;
+    final currentIndex = queue.indexOf(state.currentTrack!);
+    if (currentIndex < queue.length - 1) {
+      await play(queue[currentIndex + 1], queue: queue);
+    }
+  }
+
+  Future<void> skipPrevious() async {
+    // Если прошло больше 3 секунд — перемотать в начало
+    if (state.position.inSeconds > 3) {
+      await _player.seek(Duration.zero);
+      return;
+    }
+    final queue = state.queue;
+    final currentIndex = queue.indexOf(state.currentTrack!);
+    if (currentIndex > 0) {
+      await play(queue[currentIndex - 1], queue: queue);
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Перемотка
+  // -----------------------------------------------------------
+  Future<void> seek(Duration position) async {
+    await _player.seek(position);
+  }
+
+  // -----------------------------------------------------------
+  // Переключение режима повтора
+  // -----------------------------------------------------------
+  Future<void> cycleLoopMode() async {
+    final next = switch (state.loopMode) {
+      LoopMode.off => LoopMode.all,
+      LoopMode.all => LoopMode.one,
+      LoopMode.one => LoopMode.off,
+    };
+    await _player.setLoopMode(next);
+    state = state.copyWith(loopMode: next);
+  }
+
+  // -----------------------------------------------------------
+  // Перемешать очередь
+  // -----------------------------------------------------------
+  Future<void> toggleShuffle() async {
+    await _player.setShuffleModeEnabled(!state.isShuffled);
+    state = state.copyWith(isShuffled: !state.isShuffled);
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+}
