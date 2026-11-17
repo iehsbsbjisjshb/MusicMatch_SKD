@@ -6,7 +6,12 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
-final authServiceProvider = Provider<AuthService>((ref) => AuthService());
+import 'api_config.dart';
+
+final authServiceProvider = Provider<AuthService>((ref) {
+  final baseUrl = ref.watch(apiBaseUrlProvider);
+  return AuthService(baseUrl: baseUrl);
+});
 
 class AuthUser {
   final String userId;
@@ -23,8 +28,12 @@ class AuthUser {
 }
 
 class AuthService {
-  static const _base = 'http://localhost:8000';
-  final _dio = Dio(BaseOptions(baseUrl: _base, connectTimeout: const Duration(seconds: 10)));
+  final String baseUrl;
+  late final Dio _dio;
+
+  AuthService({String? baseUrl}) : baseUrl = baseUrl ?? ApiConfig.resolveBaseUrl() {
+    _dio = Dio(BaseOptions(baseUrl: this.baseUrl, connectTimeout: const Duration(seconds: 10)));
+  }
 
   Future<AuthUser> register({
     required String email,

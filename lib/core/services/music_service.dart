@@ -9,16 +9,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
+import 'api_config.dart';
 
-final musicServiceProvider = Provider<MusicService>((ref) => MusicService());
+final musicServiceProvider = Provider<MusicService>((ref) {
+  final baseUrl = ref.watch(apiBaseUrlProvider);
+  return MusicService(backendUrl: baseUrl);
+});
 
 class MusicService {
-  static const _backendUrl = 'http://localhost:8000'; // Наш FastAPI бэкенд
-  final _dio = Dio(BaseOptions(
-    baseUrl: _backendUrl,
-    connectTimeout: const Duration(seconds: 10),
-    receiveTimeout: const Duration(seconds: 30),
-  ));
+  final String backendUrl;
+  late final Dio _dio;
+
+  MusicService({String? backendUrl}) : backendUrl = backendUrl ?? ApiConfig.resolveBaseUrl() {
+    _dio = Dio(BaseOptions(
+      baseUrl: this.backendUrl,
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 30),
+    ));
+  }
 
   // -----------------------------------------------------------
   // Поиск треков через YouTube Music (без ключей!)
@@ -53,7 +61,7 @@ class MusicService {
   // Используй этот метод вместо getStreamUrl для just_audio
   // -----------------------------------------------------------
   String getStreamProxyUrl(String youtubeId) {
-    return '$_backendUrl/music/stream/$youtubeId';
+    return '$backendUrl/music/stream/$youtubeId';
   }
 
   // -----------------------------------------------------------

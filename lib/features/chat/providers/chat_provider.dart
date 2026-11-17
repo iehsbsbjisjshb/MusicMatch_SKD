@@ -11,6 +11,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../../core/models/user.dart';
 import '../../../core/providers/user_provider.dart';
+import '../../../core/services/api_config.dart';
 
 class RegisteredChatUser {
   final String id;
@@ -75,7 +76,8 @@ class ChatState {
 }
 
 final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>((ref) {
-  final notifier = ChatNotifier();
+  final baseUrl = ref.watch(apiBaseUrlProvider);
+  final notifier = ChatNotifier(baseUrl: baseUrl);
   final myUserId = ref.watch(myUserIdProvider);
   if (myUserId.isNotEmpty) {
     notifier.connect(myUserId);
@@ -85,11 +87,14 @@ final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>((ref) {
 });
 
 class ChatNotifier extends StateNotifier<ChatState> {
+  final String baseUrl;
   WebSocketChannel? _channel;
   String? _myUserId;
   Timer? _reconnectTimer;
 
-  ChatNotifier() : super(const ChatState()) {
+  ChatNotifier({String? baseUrl})
+      : baseUrl = baseUrl ?? ApiConfig.resolveBaseUrl(),
+        super(const ChatState()) {
     _loadHistoryFromHive();
   }
 
@@ -148,9 +153,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final token = Hive.isBoxOpen('user_prefs')
           ? (Hive.box('user_prefs').get('token') as String? ?? '')
           : '';
-      final wsUrl = token.isNotEmpty
-          ? 'ws://localhost:8000/messaging/ws/$myUserId?token=$token'
-          : 'ws://localhost:8000/messaging/ws/$myUserId';
+      final wsPath = token.isNotEmpty
+          ? '/messaging/ws/$myUserId?token=$token'
+          : '/messaging/ws/$myUserId';
+      final wsUrl = ApiConfig.toWebSocketUrl(baseUrl, wsPath);
       final uri = Uri.parse(wsUrl);
       _channel = WebSocketChannel.connect(uri);
       state = state.copyWith(isConnected: true);
@@ -265,7 +271,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     try {
       final dio = Dio(
         BaseOptions(
-          baseUrl: 'http://localhost:8000',
+          baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 5),
         ),
       );
@@ -305,7 +311,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     try {
       final dio = Dio(
         BaseOptions(
-          baseUrl: 'http://localhost:8000',
+          baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 5),
         ),
       );

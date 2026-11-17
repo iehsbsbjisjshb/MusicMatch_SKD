@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/models/track.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/widgets/server_settings_dialog.dart';
 import '../providers/player_provider.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -77,6 +78,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 const PopupMenuDivider(),
                 const PopupMenuItem<String>(
+                  value: 'server',
+                  child: Row(children: [
+                    Icon(Icons.dns_outlined, size: 16),
+                    SizedBox(width: 8),
+                    Text('Сервер API', style: TextStyle(fontSize: 13)),
+                  ]),
+                ),
+                const PopupMenuItem<String>(
                   value: 'logout',
                   child: Row(children: [
                     Icon(Icons.logout, size: 16),
@@ -86,7 +95,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ],
               onSelected: (v) {
-                if (v == 'logout') {
+                if (v == 'server') {
+                  showServerSettingsDialog(context, ref);
+                } else if (v == 'logout') {
                   ref.read(authServiceProvider).logout();
                   ref.read(authUserProvider.notifier).state = null;
                   context.go('/login');
