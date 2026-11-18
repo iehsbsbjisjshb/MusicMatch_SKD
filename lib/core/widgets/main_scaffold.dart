@@ -15,6 +15,7 @@ class MainScaffold extends ConsumerWidget {
     if (location.startsWith('/search')) return 1;
     if (location.startsWith('/discover')) return 2;
     if (location.startsWith('/chats')) return 3;
+    if (location.startsWith('/profile')) return 4;
     return 0;
   }
 
@@ -28,6 +29,8 @@ class MainScaffold extends ConsumerWidget {
         context.go('/discover');
       case 3:
         context.go('/chats');
+      case 4:
+        context.go('/profile');
     }
   }
 
@@ -90,6 +93,13 @@ class MainScaffold extends ConsumerWidget {
                       label: 'Чаты',
                       isSelected: currentIndex == 3,
                       onTap: () => _onNavigate(context, 3),
+                    ),
+                    _NavItem(
+                      icon: Icons.person_outline,
+                      selectedIcon: Icons.person,
+                      label: 'Профиль',
+                      isSelected: currentIndex == 4,
+                      onTap: () => _onNavigate(context, 4),
                     ),
                   ],
                 ),

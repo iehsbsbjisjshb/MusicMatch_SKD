@@ -8,6 +8,7 @@ import '../../features/player/screens/player_screen.dart';
 import '../../features/discover/screens/discover_screen.dart';
 import '../../features/chat/screens/chats_list_screen.dart';
 import '../../features/chat/screens/chat_screen.dart';
+import '../../features/profile/screens/profile_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
 import '../services/auth_service.dart';
 import '../widgets/main_scaffold.dart';
@@ -55,6 +56,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/chats',
             pageBuilder: (context, state) => const NoTransitionPage(child: ChatsListScreen()),
+          ),
+          GoRoute(
+            path: '/profile',
+            pageBuilder: (context, state) => const NoTransitionPage(child: ProfileScreen()),
           ),
           GoRoute(
             path: '/chat/:userId',
