@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../providers/player_provider.dart';
+import '../providers/playlists_provider.dart';
 import '../widgets/vinyl_disc_widget.dart';
 import '../../../core/widgets/liquid_glass.dart';
 
@@ -156,15 +157,21 @@ class PlayerScreen extends ConsumerWidget {
                           ],
                         ),
                       ),
-                      IconButton(
-                        icon: Icon(
-                          track.isLiked ? Icons.favorite : Icons.favorite_border,
-                          color: track.isLiked
-                              ? const Color(0xFF00E5FF)
-                              : Colors.white54,
-                          size: 24,
-                        ),
-                        onPressed: () {},
+                      Consumer(
+                        builder: (context, ref, _) {
+                          final isLiked = ref.watch(likedTracksProvider).contains(track.id);
+                          return IconButton(
+                            icon: Icon(
+                              isLiked ? Icons.favorite : Icons.favorite_border,
+                              color: isLiked ? const Color(0xFFFF2D55) : Colors.white54,
+                              size: 26,
+                            ),
+                            tooltip: isLiked ? 'Убрать из понравившихся' : 'Добавить в понравившиеся',
+                            onPressed: () {
+                              ref.read(likedTracksProvider.notifier).toggleLike(track);
+                            },
+                          );
+                        },
                       ),
                     ],
                   ),

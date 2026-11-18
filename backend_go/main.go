@@ -109,6 +109,12 @@ func main() {
 	mux.HandleFunc("/music/soundcloud-viral", apiLimiter.Limit(handlers.MusicSoundCloudViralHandler))
 	mux.HandleFunc("/music/spotify-hits", apiLimiter.Limit(handlers.MusicSpotifyHitsHandler))
 	mux.HandleFunc("/music/metadata", apiLimiter.Limit(handlers.MusicMetadataHandler))
+	mux.HandleFunc("/music/like", apiLimiter.Limit(handlers.ToggleLikeHandler))
+	mux.HandleFunc("/music/likes", apiLimiter.Limit(handlers.GetLikedTrackIDsHandler))
+
+	// Плейлисты (защищены apiLimiter)
+	mux.HandleFunc("/playlists", apiLimiter.Limit(handlers.PlaylistsHandler))
+	mux.HandleFunc("/playlists/", apiLimiter.Limit(handlers.PlaylistDetailHandler))
 
 	// Роутер для /music/stream/{video_id} (защищен apiLimiter от перегрузки процессора)
 	mux.HandleFunc("/music/stream/", apiLimiter.Limit(func(w http.ResponseWriter, r *http.Request) {

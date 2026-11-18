@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../providers/player_provider.dart';
+import '../providers/playlists_provider.dart';
 import 'vinyl_disc_widget.dart';
 import '../../../core/widgets/liquid_glass.dart';
 
@@ -89,6 +90,20 @@ class MiniPlayerBar extends ConsumerWidget {
                         ),
 
                         // Кнопки управления
+                        IconButton(
+                          iconSize: 20,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                          icon: Icon(
+                            ref.watch(likedTracksProvider).contains(track.id)
+                                ? Icons.favorite
+                                : Icons.favorite_border,
+                            color: ref.watch(likedTracksProvider).contains(track.id)
+                                ? const Color(0xFFFF2D55)
+                                : Colors.white54,
+                          ),
+                          onPressed: () => ref.read(likedTracksProvider.notifier).toggleLike(track),
+                        ),
                         IconButton(
                           iconSize: 20,
                           padding: EdgeInsets.zero,

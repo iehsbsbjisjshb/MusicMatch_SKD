@@ -11,22 +11,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
+import '../models/playlist.dart';
 import 'api_config.dart';
+import 'auth_service.dart';
 
 final musicServiceProvider = Provider<MusicService>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
-  return MusicService(backendUrl: baseUrl);
+  final authUser = ref.watch(authUserProvider);
+  return MusicService(backendUrl: baseUrl, token: authUser?.token);
 });
 
 class MusicService {
   final String backendUrl;
+  final String? token;
   late final Dio _dio;
 
-  MusicService({String? backendUrl}) : backendUrl = backendUrl ?? ApiConfig.resolveBaseUrl() {
+  MusicService({String? backendUrl, this.token}) : backendUrl = backendUrl ?? ApiConfig.resolveBaseUrl() {
     _dio = Dio(BaseOptions(
       baseUrl: this.backendUrl,
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 30),
+      headers: {
+        if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
+      },
     ));
   }
 
@@ -157,6 +164,117 @@ class MusicService {
     );
     final data = _parseMap(response.data);
     return data['file_path']?.toString() ?? '';
+  }
+
+  // -----------------------------------------------------------
+  // Получить список плейлистов пользователя
+  // -----------------------------------------------------------
+  Future<List<Playlist>> getPlaylists() async {
+    try {
+      final response = await _dio.get('/playlists');
+      final data = _parseMap(response.data);
+      final rawList = data['playlists'] as List? ?? [];
+      return rawList
+          .map((item) => Playlist.fromJson(Map<String, dynamic>.from(item as Map)))
+          .toList();
+    } on DioException catch (e) {
+      throw MusicException('Ошибка загрузки плейлистов: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Создать новый плейлист
+  // -----------------------------------------------------------
+  Future<Playlist> createPlaylist(String title, {String? description}) async {
+    try {
+      final response = await _dio.post(
+        '/playlists',
+        data: {'title': title, 'description': description ?? ''},
+      );
+      final data = _parseMap(response.data);
+      return Playlist.fromJson(data);
+    } on DioException catch (e) {
+      throw MusicException('Ошибка создания плейлиста: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Удалить плейлист
+  // -----------------------------------------------------------
+  Future<void> deletePlaylist(String playlistId) async {
+    try {
+      await _dio.delete('/playlists/$playlistId');
+    } on DioException catch (e) {
+      throw MusicException('Ошибка удаления плейлиста: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Получить детальную информацию о плейлисте и треках в нем
+  // -----------------------------------------------------------
+  Future<PlaylistDetail> getPlaylistDetails(String playlistId) async {
+    try {
+      final response = await _dio.get('/playlists/$playlistId');
+      final data = _parseMap(response.data);
+      return PlaylistDetail.fromJson(data);
+    } on DioException catch (e) {
+      throw MusicException('Ошибка получения содержимого плейлиста: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Добавить трек в плейлист
+  // -----------------------------------------------------------
+  Future<void> addTrackToPlaylist(String playlistId, Track track) async {
+    try {
+      await _dio.post(
+        '/playlists/$playlistId/tracks',
+        data: {'track': track.toJson()},
+      );
+    } on DioException catch (e) {
+      throw MusicException('Ошибка добавления трека в плейлист: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Удалить трек из плейлиста
+  // -----------------------------------------------------------
+  Future<void> removeTrackFromPlaylist(String playlistId, String trackId) async {
+    try {
+      await _dio.delete('/playlists/$playlistId/tracks/$trackId');
+    } on DioException catch (e) {
+      throw MusicException('Ошибка удаления трека из плейлиста: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Лайкнуть / убрать лайк (синхронизация с «Понравившиеся треки»)
+  // -----------------------------------------------------------
+  Future<bool> toggleLike(Track track) async {
+    try {
+      final response = await _dio.post(
+        '/music/like',
+        data: {'track': track.toJson()},
+      );
+      final data = _parseMap(response.data);
+      return data['is_liked'] as bool? ?? false;
+    } on DioException catch (e) {
+      throw MusicException('Ошибка обновления лайка: ${e.message}');
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Получить набор понравившихся треков пользователя
+  // -----------------------------------------------------------
+  Future<Set<String>> getLikedTrackIds() async {
+    try {
+      final response = await _dio.get('/music/likes');
+      final data = _parseMap(response.data);
+      final rawList = data['liked_track_ids'] as List? ?? [];
+      return rawList.map((e) => e.toString()).toSet();
+    } catch (_) {
+      return <String>{};
+    }
   }
 }
 

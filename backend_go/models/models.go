@@ -86,3 +86,54 @@ type UserMusicProfile struct {
 	Artists []string `json:"artists"`
 	Tracks  []string `json:"tracks"`
 }
+
+// Модели плейлистов и лайков
+type Playlist struct {
+	ID                string   `json:"id"`
+	UserID            string   `json:"user_id"`
+	Title             string   `json:"title"`
+	Description       string   `json:"description,omitempty"`
+	IsSystem          bool     `json:"is_system"`
+	TrackCount        int      `json:"track_count"`
+	PreviewThumbnails []string `json:"preview_thumbnails"`
+	CreatedAt         string   `json:"created_at"`
+}
+
+type PlaylistDetail struct {
+	Playlist
+	Tracks []PlaylistTrack `json:"tracks"`
+}
+
+type PlaylistTrack struct {
+	ID              string `json:"id"`
+	PlaylistID      string `json:"playlist_id"`
+	TrackID         string `json:"track_id"`
+	TrackTitle      string `json:"title"`
+	Artist          string `json:"artist"`
+	Album           string `json:"album,omitempty"`
+	ThumbnailURL    string `json:"thumbnailUrl,omitempty"`
+	DurationSeconds int    `json:"duration_seconds"`
+	YoutubeID       string `json:"videoId"`
+	Source          string `json:"source"`
+	AddedAt         string `json:"added_at"`
+	IsLiked         bool   `json:"is_liked"`
+}
+
+type CreatePlaylistRequest struct {
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+type AddTrackRequest struct {
+	Track Track `json:"track"`
+}
+
+type ToggleLikeRequest struct {
+	Track Track `json:"track"`
+}
+
+type ToggleLikeResponse struct {
+	IsLiked bool   `json:"is_liked"`
+	TrackID string `json:"track_id"`
+}
+

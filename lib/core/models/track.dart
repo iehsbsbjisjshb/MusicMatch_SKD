@@ -58,28 +58,42 @@ class Track {
     );
   }
 
-  /// Парсинг из ответа YouTube Music API / SoundCloud (через наш бэкенд)
+  /// Парсинг из ответа YouTube Music API / SoundCloud / Playlists (через наш бэкенд)
   factory Track.fromBackendJson(Map<String, dynamic> json) {
-    final rawId = (json['id'] ?? json['videoId']) as String? ?? '';
+    final rawId = (json['id'] ?? json['videoId'] ?? json['track_id']) as String? ?? '';
     final rawSource = json['source'] as String?;
     final source = rawSource ?? (rawId.startsWith('sc_') ? 'soundcloud' : 'youtube');
 
+    final title = (json['title'] ?? json['track_title']) as String? ?? 'Unknown Track';
+    final artist = (json['artists'] as List?)
+            ?.map((a) => a['name'] as String)
+            .join(', ') ??
+        json['artist'] as String? ??
+        'Unknown Artist';
+
+    final album = json['album'] is Map
+        ? json['album']['name'] as String?
+        : json['album'] as String?;
+
+    final thumb = (json['thumbnails'] as List?)?.last['url'] as String? ??
+        json['thumbnailUrl'] as String? ??
+        json['thumbnail_url'] as String?;
+
+    final isLiked = json['is_liked'] as bool? ?? json['isLiked'] as bool? ?? false;
+
     return Track(
       id: rawId,
-      title: json['title'] as String? ?? 'Unknown Track',
-      artist: (json['artists'] as List?)
-              ?.map((a) => a['name'] as String)
-              .join(', ') ??
-          json['artist'] as String? ??
-          'Unknown Artist',
-      album: json['album']?['name'] as String?,
-      thumbnailUrl: (json['thumbnails'] as List?)?.last['url'] as String? ?? json['thumbnailUrl'] as String?,
+      title: title,
+      artist: artist,
+      album: album,
+      thumbnailUrl: thumb,
       duration: Duration(
-        seconds: int.tryParse(json['duration_seconds']?.toString() ?? '0') ?? 0,
+        seconds: int.tryParse(json['duration_seconds']?.toString() ?? json['duration']?.toString() ?? '0') ?? 0,
       ),
-      youtubeId: (json['videoId'] as String?) ?? rawId,
+      youtubeId: (json['videoId'] as String?) ?? (json['youtube_id'] as String?) ?? rawId,
       musicBrainzId: json['mbid'] as String?,
       genres: (json['genres'] as List?)?.cast<String>() ?? [],
+      isLiked: isLiked,
       source: source,
     );
   }

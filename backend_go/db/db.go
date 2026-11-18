@@ -53,6 +53,33 @@ func InitDB(dataSourceName string) error {
 		expires_at INTEGER NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_stream_cache_exp ON stream_cache(expires_at);
+
+	CREATE TABLE IF NOT EXISTS playlists (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		title TEXT NOT NULL,
+		description TEXT DEFAULT '',
+		is_system INTEGER DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id);
+
+	CREATE TABLE IF NOT EXISTS playlist_tracks (
+		id TEXT PRIMARY KEY,
+		playlist_id TEXT NOT NULL,
+		track_id TEXT NOT NULL,
+		track_title TEXT NOT NULL,
+		artist TEXT NOT NULL,
+		album TEXT DEFAULT '',
+		thumbnail_url TEXT DEFAULT '',
+		duration_seconds INTEGER DEFAULT 0,
+		youtube_id TEXT DEFAULT '',
+		source TEXT DEFAULT 'youtube',
+		added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(playlist_id, track_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist ON playlist_tracks(playlist_id, added_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {
