@@ -21,15 +21,32 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  String _selectedSource = 'all';
   late Future<List<Track>> _trendingFuture;
   late Future<List<Track>> _recommendedFuture;
+  late Future<List<Track>> _soundCloudViralFuture;
 
   @override
   void initState() {
     super.initState();
+    _loadData();
+  }
+
+  void _loadData() {
     final musicService = ref.read(musicServiceProvider);
-    _trendingFuture = musicService.getTrending();
-    _recommendedFuture = musicService.getRecommendations();
+    _trendingFuture = musicService.getTrending(source: _selectedSource);
+    _recommendedFuture = musicService.getRecommendations(source: _selectedSource);
+    _soundCloudViralFuture = musicService.getSoundCloudViral();
+  }
+
+  void _onSourceChanged(String source) {
+    if (_selectedSource == source) return;
+    setState(() {
+      _selectedSource = source;
+      final musicService = ref.read(musicServiceProvider);
+      _trendingFuture = musicService.getTrending(source: _selectedSource);
+      _recommendedFuture = musicService.getRecommendations(source: _selectedSource);
+    });
   }
 
   @override
@@ -111,16 +128,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         onRefresh: () async {
           final musicService = ref.read(musicServiceProvider);
           setState(() {
-            _trendingFuture = musicService.getTrending();
-            _recommendedFuture = musicService.getRecommendations();
+            _trendingFuture = musicService.getTrending(source: _selectedSource);
+            _recommendedFuture = musicService.getRecommendations(source: _selectedSource);
+            _soundCloudViralFuture = musicService.getSoundCloudViral();
           });
         },
         child: CustomScrollView(
           slivers: [
-            // Компактный заголовок
+            // Заголовок
             const SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -142,20 +160,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
 
-            // Компактный селектор настроения
-            SliverToBoxAdapter(child: _MoodSelector()),
+            // Селектор стримингов (Все стриминги, Spotify, SoundCloud, YouTube Music)
+            SliverToBoxAdapter(
+              child: _StreamingSourceSelector(
+                selectedSource: _selectedSource,
+                onSourceChanged: _onSourceChanged,
+              ),
+            ),
 
             // Тренды
-            const SliverToBoxAdapter(
+            SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-                child: Text(
-                  '🔥 Тренды',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                  ),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Row(
+                  children: [
+                    const Text(
+                      '🔥 В тренде',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        _selectedSource == 'all'
+                            ? 'Микс стримингов'
+                            : _selectedSource == 'spotify'
+                                ? 'Spotify Top'
+                                : _selectedSource == 'soundcloud'
+                                    ? 'SoundCloud Viral'
+                                    : 'YouTube Music',
+                        style: const TextStyle(color: Colors.white70, fontSize: 10),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -170,7 +215,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     return _ErrorWidget(message: snap.error.toString());
                   }
                   return const SizedBox(
-                    height: 140,
+                    height: 148,
                     child: Center(
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
@@ -179,17 +224,64 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
 
-            // Рекомендации
-            const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: Text(
-                  '⭐ Для тебя',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
+            // SoundCloud эксклюзивы и фонк (при выборе "Все стриминги")
+            if (_selectedSource == 'all') ...[
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        '☁️ SoundCloud: Phonk & Underground',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: FutureBuilder<List<Track>>(
+                  future: _soundCloudViralFuture,
+                  builder: (context, snap) {
+                    if (snap.hasData && snap.data!.isNotEmpty) {
+                      return _HorizontalTrackList(tracks: snap.data!);
+                    }
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ],
+
+            // Смешанные рекомендации
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      _selectedSource == 'all'
+                          ? '✨ Смешанные рекомендации'
+                          : _selectedSource == 'spotify'
+                              ? '🟢 Spotify: Топ чарты'
+                              : _selectedSource == 'soundcloud'
+                                  ? '🟠 SoundCloud: Трендовое'
+                                  : '🔴 YouTube Music: Хиты',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Text(
+                      'Все треки',
+                      style: TextStyle(color: Colors.white38, fontSize: 11),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -229,6 +321,161 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 }
 
 // -----------------------------------------------------------
+// Фирменный бейдж стриминг-платформы (Spotify, SoundCloud, YouTube Music)
+// -----------------------------------------------------------
+class _PlatformBadge extends StatelessWidget {
+  final String source;
+  final bool isMini;
+
+  const _PlatformBadge({required this.source, this.isMini = false});
+
+  @override
+  Widget build(BuildContext context) {
+    Color color;
+    String label;
+    IconData icon;
+
+    if (source == 'soundcloud') {
+      color = const Color(0xFFFF5500);
+      label = 'SoundCloud';
+      icon = Icons.cloud_outlined;
+    } else if (source == 'spotify') {
+      color = const Color(0xFF1ED760);
+      label = 'Spotify';
+      icon = Icons.graphic_eq;
+    } else {
+      color = const Color(0xFFFF4444);
+      label = 'YouTube';
+      icon = Icons.play_circle_outline;
+    }
+
+    if (isMini) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: color.withValues(alpha: 0.8), width: 0.8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: color, size: 9),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 8.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+      margin: const EdgeInsets.only(right: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withValues(alpha: 0.55), width: 0.8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+// -----------------------------------------------------------
+// Селектор стримингов (Все стриминги, Spotify, SoundCloud, YouTube Music)
+// -----------------------------------------------------------
+class _StreamingSourceSelector extends StatelessWidget {
+  final String selectedSource;
+  final ValueChanged<String> onSourceChanged;
+
+  const _StreamingSourceSelector({
+    required this.selectedSource,
+    required this.onSourceChanged,
+  });
+
+  static const _sources = [
+    ('⚡', 'Все стриминги (Микс)', 'all'),
+    ('🟢', 'Spotify Hits', 'spotify'),
+    ('🟠', 'SoundCloud', 'soundcloud'),
+    ('🔴', 'YouTube Music', 'youtube'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 38,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        itemCount: _sources.length,
+        itemBuilder: (context, index) {
+          final item = _sources[index];
+          final isSelected = selectedSource == item.$3;
+
+          return GestureDetector(
+            onTap: () => onSourceChanged(item.$3),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? const Color(0xFF7C4DFF).withValues(alpha: 0.32)
+                    : Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: isSelected
+                      ? const Color(0xFF00E5FF)
+                      : Colors.white.withValues(alpha: 0.12),
+                  width: isSelected ? 1.5 : 1.0,
+                ),
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
+                        )
+                      ]
+                    : null,
+              ),
+              child: Row(
+                children: [
+                  Text(item.$1, style: const TextStyle(fontSize: 12)),
+                  const SizedBox(width: 6),
+                  Text(
+                    item.$2,
+                    style: TextStyle(
+                      color: isSelected ? Colors.white : Colors.white70,
+                      fontSize: 12,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// -----------------------------------------------------------
 // Компактный горизонтальный список треков
 // -----------------------------------------------------------
 class _HorizontalTrackList extends ConsumerWidget {
@@ -239,7 +486,7 @@ class _HorizontalTrackList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return SizedBox(
-      height: 148,
+      height: 152,
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -251,27 +498,36 @@ class _HorizontalTrackList extends ConsumerWidget {
                 .read(playerProvider.notifier)
                 .play(track, queue: tracks),
             child: Container(
-              width: 105,
+              width: 108,
               margin: const EdgeInsets.symmetric(horizontal: 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: CachedNetworkImage(
-                      imageUrl: track.thumbnailUrl ?? '',
-                      width: 105,
-                      height: 105,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, __, ___) => Container(
-                        width: 105,
-                        height: 105,
-                        color: const Color(0xFF1E1E2E),
-                        child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
-                      ),
+                    child: Stack(
+                      children: [
+                        CachedNetworkImage(
+                          imageUrl: track.thumbnailUrl ?? '',
+                          width: 108,
+                          height: 108,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => Container(
+                            width: 108,
+                            height: 108,
+                            color: const Color(0xFF1E1E2E),
+                            child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
+                          ),
+                        ),
+                        Positioned(
+                          top: 4,
+                          left: 4,
+                          child: _PlatformBadge(source: track.source, isMini: true),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 5),
                   Text(
                     track.title,
                     style: const TextStyle(
@@ -349,43 +605,7 @@ class _TrackTile extends ConsumerWidget {
       ),
       subtitle: Row(
         children: [
-          if (track.source == 'soundcloud') ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              margin: const EdgeInsets.only(right: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFF5500).withValues(alpha: 0.22),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: const Color(0xFFFF5500).withValues(alpha: 0.6), width: 0.8),
-              ),
-              child: const Text(
-                'SoundCloud',
-                style: TextStyle(
-                  color: Color(0xFFFF7733),
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ] else ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              margin: const EdgeInsets.only(right: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFF0000).withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: const Color(0xFFFF3333).withValues(alpha: 0.5), width: 0.8),
-              ),
-              child: const Text(
-                'YouTube',
-                style: TextStyle(
-                  color: Color(0xFFFF5555),
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
+          _PlatformBadge(source: track.source),
           Expanded(
             child: Text(
               track.artist,
@@ -458,84 +678,6 @@ class _TrackTile extends ConsumerWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------
-// Компактный выбор настроения
-// -----------------------------------------------------------
-class _MoodSelector extends StatefulWidget {
-  @override
-  State<_MoodSelector> createState() => _MoodSelectorState();
-}
-
-class _MoodSelectorState extends State<_MoodSelector> {
-  int _selectedMood = -1;
-  final _moods = [
-    ('😊', 'Весёлое'),
-    ('😌', 'Спокойное'),
-    ('🎉', 'Вечеринка'),
-    ('💪', 'Энергия'),
-    ('😢', 'Грустное'),
-    ('🌙', 'Ночное'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        itemCount: _moods.length,
-        itemBuilder: (context, index) {
-          final isSelected = _selectedMood == index;
-          return GestureDetector(
-            onTap: () => setState(() => _selectedMood = index),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? const Color(0xFF7C4DFF)
-                    : Colors.white.withOpacity(0.06),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isSelected
-                      ? const Color(0xFF00E5FF)
-                      : Colors.white.withOpacity(0.12),
-                  width: isSelected ? 1.4 : 1.0,
-                ),
-                boxShadow: isSelected
-                    ? [
-                        BoxShadow(
-                          color: const Color(0xFF7C4DFF).withOpacity(0.4),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        )
-                      ]
-                    : null,
-              ),
-              child: Row(
-                children: [
-                  Text(_moods[index].$1, style: const TextStyle(fontSize: 13)),
-                  const SizedBox(width: 4),
-                  Text(
-                    _moods[index].$2,
-                    style: TextStyle(
-                      color: isSelected ? Colors.white : Colors.white60,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
       ),
     );
   }

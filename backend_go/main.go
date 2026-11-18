@@ -106,6 +106,8 @@ func main() {
 	mux.HandleFunc("/music/prewarm", apiLimiter.Limit(handlers.MusicPrewarmHandler))
 	mux.HandleFunc("/music/recommendations", apiLimiter.Limit(handlers.MusicRecommendationsHandler))
 	mux.HandleFunc("/music/trending", apiLimiter.Limit(handlers.MusicTrendingHandler))
+	mux.HandleFunc("/music/soundcloud-viral", apiLimiter.Limit(handlers.MusicSoundCloudViralHandler))
+	mux.HandleFunc("/music/spotify-hits", apiLimiter.Limit(handlers.MusicSpotifyHitsHandler))
 	mux.HandleFunc("/music/metadata", apiLimiter.Limit(handlers.MusicMetadataHandler))
 
 	// Роутер для /music/stream/{video_id} (защищен apiLimiter от перегрузки процессора)

@@ -103,6 +103,24 @@ class PlayerScreen extends ConsumerWidget {
                                       ),
                                     ),
                                   ),
+                                ] else if (track.source == 'spotify') ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    margin: const EdgeInsets.only(right: 6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF1DB954).withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: const Color(0xFF1DB954).withValues(alpha: 0.6), width: 0.8),
+                                    ),
+                                    child: const Text(
+                                      'Spotify',
+                                      style: TextStyle(
+                                        color: Color(0xFF1ED760),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
                                 ] else ...[
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

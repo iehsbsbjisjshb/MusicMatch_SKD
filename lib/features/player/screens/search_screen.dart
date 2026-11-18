@@ -157,6 +157,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               ),
                             ),
                           ),
+                        ] else if (track.source == 'spotify') ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1DB954).withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: const Color(0xFF1DB954).withValues(alpha: 0.6), width: 0.8),
+                            ),
+                            child: const Text(
+                              'Spotify',
+                              style: TextStyle(
+                                color: Color(0xFF1ED760),
+                                fontSize: 9,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                         ] else ...[
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),

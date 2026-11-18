@@ -58,6 +58,10 @@ var (
 	// Дедупликация одновременных запусков yt-dlp для одного и того же видео (Singleflight)
 	inflightMu sync.Mutex
 	inflight   = make(map[string]*callGroup)
+
+	// Кеш ленты рекомендаций и трендов в RAM
+	homeFeedCache   = make(map[string][]models.Track)
+	homeFeedCacheMu sync.RWMutex
 )
 
 // InitStreamCache загружает все активные ссылки на потоки из SQLite в RAM
@@ -78,11 +82,12 @@ func InitStreamCache() {
 
 // WarmupTrending запускается в фоне при старте сервера для предварительного прогрева топ-треков
 func WarmupTrending() {
-	time.Sleep(2 * time.Second)
-	tracks, err := searchMusic("топ чарт", 10)
-	if err == nil && len(tracks) > 0 {
-		log.Printf("[Music Warmup] Начало предварительного прогрева %d треков...", len(tracks))
-		PrewarmTracks(tracks, 10)
+	time.Sleep(1 * time.Second)
+	log.Println("[Music Warmup] Начало предварительного прогрева смешанных рекомендаций...")
+	tracks, _ := getMixedRecommendations(15)
+	if len(tracks) > 0 {
+		log.Printf("[Music Warmup] Прогрев аудиопотоков для %d треков...", len(tracks))
+		PrewarmTracks(tracks, 6)
 	}
 }
 
@@ -954,50 +959,262 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	io.CopyBuffer(w, resp.Body, buf)
 }
 
-// GET /music/recommendations
-func MusicRecommendationsHandler(w http.ResponseWriter, r *http.Request) {
-	mood := r.URL.Query().Get("mood")
-	query := "популярные хиты"
-	if mood != "" {
-		queries := map[string]string{
-			"Весёлое":   "happy pop hits",
-			"Спокойное": "calm relaxing lo-fi",
-			"Вечеринка": "party dance hits",
-			"Энергия":   "workout rock",
-			"Грустное":  "sad acoustic",
-			"Ночное":    "late night chill",
+// Топ-хиты Spotify (мировые вирусные треки с тегом spotify)
+func getSpotifyTopHits(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["spotify"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
 		}
-		if q, ok := queries[mood]; ok {
-			query = q
+		return cached, nil
+	}
+
+	tracks, err := searchYouTubeMusic("Spotify Top Hits", limit)
+	if err != nil || len(tracks) == 0 {
+		tracks, err = searchYouTubeFallback("Spotify Top Hits", limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i := range tracks {
+		tracks[i].Source = "spotify"
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["spotify"] = tracks
+	homeFeedCacheMu.Unlock()
+
+	return tracks, nil
+}
+
+// Вирусные треки SoundCloud (фонк, ремиксы, эксклюзивы)
+func getSoundCloudViral(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["soundcloud"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
+		}
+		return cached, nil
+	}
+
+	tracks, err := searchSoundCloud("phonk viral remix", limit)
+	if err != nil || len(tracks) == 0 {
+		tracks, err = searchSoundCloud("top hits", limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["soundcloud"] = tracks
+	homeFeedCacheMu.Unlock()
+
+	return tracks, nil
+}
+
+// Чарты YouTube Music
+func getYouTubeTopCharts(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["youtube"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
+		}
+		return cached, nil
+	}
+
+	tracks, err := searchYouTubeMusic("топ чарт хиты", limit)
+	if err != nil || len(tracks) == 0 {
+		tracks, err = searchYouTubeFallback("мировые хиты чарт", limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i := range tracks {
+		tracks[i].Source = "youtube"
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["youtube"] = tracks
+	homeFeedCacheMu.Unlock()
+
+	return tracks, nil
+}
+
+// Смешанные рекомендации из разных стримингов (Spotify + SoundCloud + YouTube Music)
+func getMixedRecommendations(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["mixed"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
+		}
+		return cached, nil
+	}
+
+	var (
+		spTracks []models.Track
+		scTracks []models.Track
+		ytTracks []models.Track
+		wg       sync.WaitGroup
+	)
+
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		if t, err := getSpotifyTopHits(10); err == nil {
+			spTracks = t
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if t, err := getSoundCloudViral(10); err == nil {
+			scTracks = t
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if t, err := getYouTubeTopCharts(10); err == nil {
+			ytTracks = t
+		}
+	}()
+	wg.Wait()
+
+	maxLen := len(spTracks)
+	if len(scTracks) > maxLen {
+		maxLen = len(scTracks)
+	}
+	if len(ytTracks) > maxLen {
+		maxLen = len(ytTracks)
+	}
+
+	var combined []models.Track
+	for i := 0; i < maxLen; i++ {
+		if i < len(spTracks) {
+			combined = append(combined, spTracks[i])
+		}
+		if i < len(scTracks) {
+			combined = append(combined, scTracks[i])
+		}
+		if i < len(ytTracks) {
+			combined = append(combined, ytTracks[i])
 		}
 	}
 
-	tracks, err := searchMusic(query, 15)
+	if len(combined) == 0 {
+		return nil, fmt.Errorf("не удалось загрузить смешанные рекомендации")
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["mixed"] = combined
+	homeFeedCacheMu.Unlock()
+
+	if limit > 0 && len(combined) > limit {
+		combined = combined[:limit]
+	}
+	return combined, nil
+}
+
+// GET /music/recommendations?source=all|spotify|soundcloud|youtube&limit=24
+func MusicRecommendationsHandler(w http.ResponseWriter, r *http.Request) {
+	src := r.URL.Query().Get("source")
+	limit := 24
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+			limit = val
+		}
+	}
+
+	var tracks []models.Track
+	var err error
+
+	switch src {
+	case "spotify":
+		tracks, err = getSpotifyTopHits(limit)
+	case "soundcloud":
+		tracks, err = getSoundCloudViral(limit)
+	case "youtube":
+		tracks, err = getYouTubeTopCharts(limit)
+	default:
+		tracks, err = getMixedRecommendations(limit)
+	}
+
 	if err != nil {
-		log.Printf("Рекомендации: %v", err)
+		log.Printf("[Recommendations] Ошибка: %v", err)
 		tracks = []models.Track{}
 	} else {
-		// Предварительно прогреваем топ-5 рекомендаций в фоне
-		PrewarmTracks(tracks, 5)
+		PrewarmTracks(tracks, 4)
 	}
 
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"source": src,
+		"tracks": tracks,
+	})
+}
+
+// GET /music/trending?source=all|spotify|soundcloud|youtube&limit=15
+func MusicTrendingHandler(w http.ResponseWriter, r *http.Request) {
+	src := r.URL.Query().Get("source")
+	limit := 15
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+			limit = val
+		}
+	}
+
+	var tracks []models.Track
+	var err error
+
+	switch src {
+	case "spotify":
+		tracks, err = getSpotifyTopHits(limit)
+	case "soundcloud":
+		tracks, err = getSoundCloudViral(limit)
+	case "youtube":
+		tracks, err = getYouTubeTopCharts(limit)
+	default:
+		tracks, err = getMixedRecommendations(limit)
+	}
+
+	if err != nil {
+		log.Printf("[Trending] Ошибка: %v", err)
+		tracks = []models.Track{}
+	} else {
+		PrewarmTracks(tracks, 4)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"source": src,
+		"tracks": tracks,
+	})
+}
+
+// GET /music/soundcloud-viral
+func MusicSoundCloudViralHandler(w http.ResponseWriter, r *http.Request) {
+	tracks, err := getSoundCloudViral(15)
+	if err != nil {
+		tracks = []models.Track{}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"tracks": tracks,
 	})
 }
 
-// GET /music/trending
-func MusicTrendingHandler(w http.ResponseWriter, r *http.Request) {
-	tracks, err := searchMusic("топ чарт", 15)
+// GET /music/spotify-hits
+func MusicSpotifyHitsHandler(w http.ResponseWriter, r *http.Request) {
+	tracks, err := getSpotifyTopHits(15)
 	if err != nil {
-		log.Printf("Тренды: %v", err)
 		tracks = []models.Track{}
-	} else {
-		// Предварительно прогреваем топ-5 трендов в фоне
-		PrewarmTracks(tracks, 5)
 	}
-
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"tracks": tracks,

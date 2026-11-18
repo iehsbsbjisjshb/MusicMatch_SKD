@@ -91,12 +91,12 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
-  // Рекомендации на главной странице
+  // Рекомендации на главной странице (с фильтром по стримингу)
   // -----------------------------------------------------------
-  Future<List<Track>> getRecommendations({String? mood}) async {
+  Future<List<Track>> getRecommendations({String? source}) async {
     final response = await _dio.get(
       '/music/recommendations',
-      queryParameters: {'mood': mood},
+      queryParameters: source != null && source.isNotEmpty && source != 'all' ? {'source': source} : null,
     );
     final data = _parseMap(response.data);
     final results = (data['tracks'] as List?) ?? [];
@@ -104,10 +104,23 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
-  // Трендовые треки
+  // Трендовые треки (с фильтром по стримингу)
   // -----------------------------------------------------------
-  Future<List<Track>> getTrending() async {
-    final response = await _dio.get('/music/trending');
+  Future<List<Track>> getTrending({String? source}) async {
+    final response = await _dio.get(
+      '/music/trending',
+      queryParameters: source != null && source.isNotEmpty && source != 'all' ? {'source': source} : null,
+    );
+    final data = _parseMap(response.data);
+    final results = (data['tracks'] as List?) ?? [];
+    return results.map((r) => Track.fromBackendJson(r)).toList();
+  }
+
+  // -----------------------------------------------------------
+  // Вирусные треки SoundCloud (фонк, ремиксы, андеграунд)
+  // -----------------------------------------------------------
+  Future<List<Track>> getSoundCloudViral() async {
+    final response = await _dio.get('/music/soundcloud-viral');
     final data = _parseMap(response.data);
     final results = (data['tracks'] as List?) ?? [];
     return results.map((r) => Track.fromBackendJson(r)).toList();
