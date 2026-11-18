@@ -84,11 +84,19 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                           : null,
                       filled: true,
                       isDense: true,
-                      fillColor: const Color(0xFF1E1E2E),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      fillColor: Colors.white.withOpacity(0.06),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide.none,
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFF00E5FF), width: 1.2),
                       ),
                     ),
                     onChanged: (val) {
@@ -99,17 +107,17 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                 ),
               ),
 
-              // E2E баннер со статусом подключения к WebSocket
+              // E2E баннер со статусом подключения к WebSocket (Liquid Glass)
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: (chatState.isConnected ? const Color(0xFF03DAC6) : Colors.orange)
-                      .withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                  color: (chatState.isConnected ? const Color(0xFF00E5FF) : Colors.orange)
+                      .withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: (chatState.isConnected ? const Color(0xFF03DAC6) : Colors.orange)
-                        .withValues(alpha: 0.3),
+                    color: (chatState.isConnected ? const Color(0xFF00E5FF) : Colors.orange)
+                        .withOpacity(0.25),
                   ),
                 ),
                 child: Row(
@@ -117,7 +125,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                     Icon(
                       chatState.isConnected ? Icons.lock : Icons.wifi_off,
                       size: 13,
-                      color: chatState.isConnected ? const Color(0xFF03DAC6) : Colors.orange,
+                      color: chatState.isConnected ? const Color(0xFF00E5FF) : Colors.orange,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -127,7 +135,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                             : 'Подключение к Go WebSocket серверу...',
                         style: TextStyle(
                           color: chatState.isConnected
-                              ? const Color(0xFF03DAC6)
+                              ? const Color(0xFF00E5FF)
                               : Colors.orange,
                           fontSize: 10.5,
                         ),

@@ -61,9 +61,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 elevation: WidgetStateProperty.all(0),
-                backgroundColor: WidgetStateProperty.all(const Color(0xFF1E1E2E)),
+                backgroundColor: WidgetStateProperty.all(Colors.white.withOpacity(0.07)),
+                side: WidgetStateProperty.all(
+                  BorderSide(color: Colors.white.withOpacity(0.14), width: 1),
+                ),
                 shape: WidgetStateProperty.all(
-                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
                 leading: const Icon(Icons.search, size: 18, color: Colors.white54),
                 trailing: [

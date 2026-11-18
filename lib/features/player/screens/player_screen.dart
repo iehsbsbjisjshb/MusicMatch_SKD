@@ -4,11 +4,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../providers/player_provider.dart';
 import '../widgets/vinyl_disc_widget.dart';
+import '../../../core/widgets/liquid_glass.dart';
 
 class PlayerScreen extends ConsumerWidget {
   const PlayerScreen({super.key});
@@ -25,9 +25,10 @@ class PlayerScreen extends ConsumerWidget {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0F),
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
+        elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.keyboard_arrow_down, size: 32),
           onPressed: () => Navigator.of(context).pop(),
@@ -43,275 +44,288 @@ class PlayerScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Обложка трека в виде реалистичного вращающегося винилового диска
-                Hero(
-                  tag: 'track_cover_${track.id}',
-                  child: VinylDiscWidget(
-                    imageUrl: track.thumbnailUrl,
-                    isPlaying: state.isPlaying,
-                    size: 230,
+      body: LiquidBackground(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Обложка трека в виде реалистичного вращающегося винилового диска
+                  Hero(
+                    tag: 'track_cover_${track.id}',
+                    child: VinylDiscWidget(
+                      imageUrl: track.thumbnailUrl,
+                      isPlaying: state.isPlaying,
+                      size: 230,
+                    ),
                   ),
-                ),
 
-                const SizedBox(height: 18),
+                  const SizedBox(height: 18),
 
-                // Название и исполнитель
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            track.title,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            track.artist,
-                            style: const TextStyle(
-                              color: Colors.white60,
-                              fontSize: 13,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        track.isLiked ? Icons.favorite : Icons.favorite_border,
-                        color: track.isLiked
-                            ? const Color(0xFF7C4DFF)
-                            : Colors.white54,
-                        size: 24,
-                      ),
-                      onPressed: () {},
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 12),
-
-                // Прогресс-бар
-                SliderTheme(
-                  data: SliderThemeData(
-                    trackHeight: 3,
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                    thumbColor: Colors.white,
-                    activeTrackColor: const Color(0xFF7C4DFF),
-                    inactiveTrackColor: Colors.white24,
-                    overlayColor: const Color(0xFF7C4DFF).withOpacity(0.2),
-                  ),
-                  child: Slider(
-                    value: state.progress.clamp(0.0, 1.0),
-                    onChanged: (value) {
-                      final newPosition = Duration(
-                        milliseconds:
-                            (state.duration.inMilliseconds * value).round(),
-                      );
-                      ref.read(playerProvider.notifier).seek(newPosition);
-                    },
-                  ),
-                ),
-
-                // Время
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      _formatDuration(state.position),
-                      style: const TextStyle(color: Colors.white54, fontSize: 11),
-                    ),
-                    Text(
-                      _formatDuration(state.duration),
-                      style: const TextStyle(color: Colors.white54, fontSize: 11),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-
-                // Управление воспроизведением
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    // Перемешать
-                    IconButton(
-                      icon: Icon(
-                        Icons.shuffle,
-                        color: state.isShuffled
-                            ? const Color(0xFF7C4DFF)
-                            : Colors.white54,
-                        size: 20,
-                      ),
-                      onPressed: () =>
-                          ref.read(playerProvider.notifier).toggleShuffle(),
-                    ),
-
-                    // Назад
-                    IconButton(
-                      icon: const Icon(
-                        Icons.skip_previous_rounded,
-                        color: Colors.white,
-                        size: 32,
-                      ),
-                      onPressed: () =>
-                          ref.read(playerProvider.notifier).skipPrevious(),
-                    ),
-
-                    // Play/Pause
-                    GestureDetector(
-                      onTap: () =>
-                          ref.read(playerProvider.notifier).togglePlayPause(),
-                      child: Container(
-                        width: 56,
-                        height: 56,
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [Color(0xFF7C4DFF), Color(0xFF9C27B0)],
-                          ),
-                          shape: BoxShape.circle,
-                        ),
-                        child: state.isLoading
-                            ? const Padding(
-                                padding: EdgeInsets.all(16),
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : Icon(
-                                state.isPlaying ? Icons.pause : Icons.play_arrow,
-                                color: Colors.white,
-                                size: 30,
-                              ),
-                      ),
-                    ),
-
-                    // Вперёд
-                    IconButton(
-                      icon: const Icon(
-                        Icons.skip_next_rounded,
-                        color: Colors.white,
-                        size: 32,
-                      ),
-                      onPressed: () =>
-                          ref.read(playerProvider.notifier).skipNext(),
-                    ),
-
-                    // Повтор
-                    IconButton(
-                      icon: Icon(
-                        state.loopMode == LoopMode.one
-                            ? Icons.repeat_one
-                            : Icons.repeat,
-                        color: state.loopMode != LoopMode.off
-                            ? const Color(0xFF7C4DFF)
-                            : Colors.white54,
-                        size: 20,
-                      ),
-                      onPressed: () =>
-                          ref.read(playerProvider.notifier).cycleLoopMode(),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 16),
-
-                // Регулятор громкости
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF161622),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white10),
-                  ),
-                  child: Row(
+                  // Название и исполнитель
+                  Row(
                     children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              track.title,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              track.artist,
+                              style: const TextStyle(
+                                color: Colors.white60,
+                                fontSize: 13,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
                       IconButton(
                         icon: Icon(
-                          state.volume == 0
-                              ? Icons.volume_off
-                              : state.volume < 0.5
-                                  ? Icons.volume_down
-                                  : Icons.volume_up,
-                          color: state.volume == 0 ? Colors.white38 : const Color(0xFF7C4DFF),
-                          size: 22,
+                          track.isLiked ? Icons.favorite : Icons.favorite_border,
+                          color: track.isLiked
+                              ? const Color(0xFF00E5FF)
+                              : Colors.white54,
+                          size: 24,
                         ),
-                        tooltip: state.volume == 0 ? 'Включить звук' : 'Выключить звук',
-                        onPressed: () => ref.read(playerProvider.notifier).toggleMute(),
-                      ),
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 3,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                            thumbColor: Colors.white,
-                            activeTrackColor: const Color(0xFF7C4DFF),
-                            inactiveTrackColor: Colors.white12,
-                            overlayColor: const Color(0xFF7C4DFF).withOpacity(0.2),
-                          ),
-                          child: Slider(
-                            value: state.volume.clamp(0.0, 1.0),
-                            onChanged: (val) {
-                              ref.read(playerProvider.notifier).setVolume(val);
-                            },
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 38,
-                        child: Text(
-                          '${(state.volume * 100).round()}%',
-                          style: const TextStyle(color: Colors.white54, fontSize: 11),
-                          textAlign: TextAlign.center,
-                        ),
+                        onPressed: () {},
                       ),
                     ],
                   ),
-                ),
 
-                const SizedBox(height: 16),
+                  const SizedBox(height: 12),
 
-                // Жанры трека
-                if (track.genres.isNotEmpty)
-                  Wrap(
-                    spacing: 6,
-                    children: track.genres
-                        .take(3)
-                        .map(
-                          (g) => Chip(
-                            label: Text(
-                              g,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 10,
+                  // Прогресс-бар
+                  SliderTheme(
+                    data: SliderThemeData(
+                      trackHeight: 3,
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      thumbColor: Colors.white,
+                      activeTrackColor: const Color(0xFF7C4DFF),
+                      inactiveTrackColor: Colors.white24,
+                      overlayColor: const Color(0xFF7C4DFF).withOpacity(0.2),
+                    ),
+                    child: Slider(
+                      value: state.progress.clamp(0.0, 1.0),
+                      onChanged: (value) {
+                        final newPosition = Duration(
+                          milliseconds:
+                              (state.duration.inMilliseconds * value).round(),
+                        );
+                        ref.read(playerProvider.notifier).seek(newPosition);
+                      },
+                    ),
+                  ),
+
+                  // Время
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _formatDuration(state.position),
+                        style: const TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                      Text(
+                        _formatDuration(state.duration),
+                        style: const TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // Управление воспроизведением
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      // Перемешать
+                      IconButton(
+                        icon: Icon(
+                          Icons.shuffle,
+                          color: state.isShuffled
+                              ? const Color(0xFF00E5FF)
+                              : Colors.white54,
+                          size: 20,
+                        ),
+                        onPressed: () =>
+                            ref.read(playerProvider.notifier).toggleShuffle(),
+                      ),
+
+                      // Назад
+                      IconButton(
+                        icon: const Icon(
+                          Icons.skip_previous_rounded,
+                          color: Colors.white,
+                          size: 32,
+                        ),
+                        onPressed: () =>
+                            ref.read(playerProvider.notifier).skipPrevious(),
+                      ),
+
+                      // Play/Pause (Светящийся жидкий диск)
+                      GestureDetector(
+                        onTap: () =>
+                            ref.read(playerProvider.notifier).togglePlayPause(),
+                        child: Container(
+                          width: 58,
+                          height: 58,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF7C4DFF).withOpacity(0.45),
+                                blurRadius: 18,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                          child: state.isLoading
+                              ? const Padding(
+                                  padding: EdgeInsets.all(16),
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Icon(
+                                  state.isPlaying ? Icons.pause : Icons.play_arrow,
+                                  color: Colors.white,
+                                  size: 32,
+                                ),
+                        ),
+                      ),
+
+                      // Вперёд
+                      IconButton(
+                        icon: const Icon(
+                          Icons.skip_next_rounded,
+                          color: Colors.white,
+                          size: 32,
+                        ),
+                        onPressed: () =>
+                            ref.read(playerProvider.notifier).skipNext(),
+                      ),
+
+                      // Повтор
+                      IconButton(
+                        icon: Icon(
+                          state.loopMode == LoopMode.one
+                              ? Icons.repeat_one
+                              : Icons.repeat,
+                          color: state.loopMode != LoopMode.off
+                              ? const Color(0xFF00E5FF)
+                              : Colors.white54,
+                          size: 20,
+                        ),
+                        onPressed: () =>
+                            ref.read(playerProvider.notifier).cycleLoopMode(),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Регулятор громкости (Liquid Glass)
+                  LiquidGlassContainer(
+                    borderRadius: 16,
+                    blur: 16,
+                    opacity: 0.55,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            state.volume == 0
+                                ? Icons.volume_off
+                                : state.volume < 0.5
+                                    ? Icons.volume_down
+                                    : Icons.volume_up,
+                            color: state.volume == 0 ? Colors.white38 : const Color(0xFF00E5FF),
+                            size: 22,
+                          ),
+                          tooltip: state.volume == 0 ? 'Включить звук' : 'Выключить звук',
+                          onPressed: () => ref.read(playerProvider.notifier).toggleMute(),
+                        ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderThemeData(
+                              trackHeight: 3,
+                              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                              thumbColor: Colors.white,
+                              activeTrackColor: const Color(0xFF00E5FF),
+                              inactiveTrackColor: Colors.white12,
+                              overlayColor: const Color(0xFF00E5FF).withOpacity(0.2),
+                            ),
+                            child: Slider(
+                              value: state.volume.clamp(0.0, 1.0),
+                              onChanged: (val) {
+                                ref.read(playerProvider.notifier).setVolume(val);
+                              },
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 38,
+                          child: Text(
+                            '${(state.volume * 100).round()}%',
+                            style: const TextStyle(color: Colors.white54, fontSize: 11),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Жанры трека (Liquid Glass Chips)
+                  if (track.genres.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      children: track.genres
+                          .take(3)
+                          .map(
+                            (g) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.08),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.white.withOpacity(0.12)),
+                              ),
+                              child: Text(
+                                g,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
-                            backgroundColor: const Color(0xFF1E1E2E),
-                            side: BorderSide.none,
-                            padding: EdgeInsets.zero,
-                          ),
-                        )
-                        .toList(),
-                  ),
-              ],
+                          )
+                          .toList(),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

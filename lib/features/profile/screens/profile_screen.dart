@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/services/auth_service.dart';
-import '../../../core/services/api_config.dart';
+import '../../../core/widgets/liquid_glass.dart';
 
 /// Экран профиля и настроек пользователя
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -24,7 +24,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E1E2E),
+        backgroundColor: const Color(0xEE161426),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: Colors.white.withOpacity(0.15)),
+        ),
         title: const Text(
           'Выход из аккаунта',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
@@ -42,6 +46,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.redAccent,
               foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () {
               Navigator.of(ctx).pop();
@@ -65,9 +70,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final userId = user?.userId ?? '';
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F0F14),
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF161622),
+        backgroundColor: Colors.transparent,
         elevation: 0,
         title: const Text(
           'Профиль и настройки',
@@ -78,32 +83,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 540),
           child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             children: [
-              // 1. КАРТОЧКА ПРОФИЛЯ
-              Container(
+              // 1. КАРТОЧКА ПРОФИЛЯ (LIQUID GLASS)
+              LiquidGlassContainer(
+                borderRadius: 22,
+                blur: 20,
+                opacity: 0.65,
                 padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF221E36), Color(0xFF171724)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFF7C4DFF).withOpacity(0.25)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF7C4DFF).withOpacity(0.12),
-                      blurRadius: 24,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
                 child: Column(
                   children: [
                     Row(
                       children: [
-                        // Аватар
+                        // Аватар со светящимся градиентом
                         Container(
                           width: 68,
                           height: 68,
@@ -116,8 +108,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: const Color(0xFF7C4DFF).withOpacity(0.4),
-                                blurRadius: 16,
+                                color: const Color(0xFF7C4DFF).withOpacity(0.45),
+                                blurRadius: 18,
                                 spreadRadius: 2,
                               ),
                             ],
@@ -227,21 +219,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 22),
 
-              // 2. РАЗДЕЛ: НАСТРОЙКИ МУЗЫКИ И ВОСПРОИЗВЕДЕНИЯ
+              // 2. РАЗДЕЛ: НАСТРОЙКИ МУЗЫКИ И ВОСПРОИЗВЕДЕНИЯ (LIQUID GLASS)
               _SectionHeader(title: 'Музыка и плеер'),
               const SizedBox(height: 10),
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF161622),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white.withOpacity(0.06)),
-                ),
+              LiquidGlassContainer(
+                borderRadius: 18,
+                blur: 16,
+                opacity: 0.6,
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
                     SwitchListTile(
-                      activeColor: const Color(0xFF7C4DFF),
+                      activeColor: const Color(0xFF00E5FF),
                       title: const Text(
                         'Автовоспроизведение',
                         style: TextStyle(color: Colors.white, fontSize: 14),
@@ -255,7 +246,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                     const Divider(color: Colors.white10, height: 1),
                     SwitchListTile(
-                      activeColor: const Color(0xFF7C4DFF),
+                      activeColor: const Color(0xFF00E5FF),
                       title: const Text(
                         'Высокое качество аудио',
                         style: TextStyle(color: Colors.white, fontSize: 14),
@@ -271,17 +262,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 22),
 
-              // 4. РАЗДЕЛ: ЧАТ И УВЕДОМЛЕНИЯ
+              // 3. РАЗДЕЛ: ЧАТ И УВЕДОМЛЕНИЯ (LIQUID GLASS)
               _SectionHeader(title: 'Чат и синхронизация'),
               const SizedBox(height: 10),
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF161622),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white.withOpacity(0.06)),
-                ),
+              LiquidGlassContainer(
+                borderRadius: 18,
+                blur: 16,
+                opacity: 0.6,
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
                     SwitchListTile(
@@ -315,18 +305,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 22),
 
-              // 5. РАЗДЕЛ: БЕЗОПАСНОСТЬ
+              // 4. РАЗДЕЛ: БЕЗОПАСНОСТЬ (LIQUID GLASS)
               _SectionHeader(title: 'Безопасность и защита данных'),
               const SizedBox(height: 10),
-              Container(
+              LiquidGlassContainer(
+                borderRadius: 18,
+                blur: 16,
+                opacity: 0.6,
                 padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF161622),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white.withOpacity(0.06)),
-                ),
                 child: Column(
                   children: [
                     _SecurityRow(
@@ -353,27 +341,43 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
               ),
 
-              const SizedBox(height: 32),
+              const SizedBox(height: 28),
 
-              // 6. КНОПКА ВЫХОДА
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.redAccent,
-                  side: const BorderSide(color: Colors.redAccent, width: 1.2),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              // 5. КНОПКА ВЫХОДА (LIQUID GLASS)
+              LiquidGlassContainer(
+                borderRadius: 16,
+                blur: 14,
+                opacity: 0.45,
+                border: Border.all(color: Colors.redAccent.withOpacity(0.4), width: 1.2),
+                shadows: [
+                  BoxShadow(
+                    color: Colors.redAccent.withOpacity(0.15),
+                    blurRadius: 18,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+                onTap: () => _showLogoutDialog(context),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.logout, size: 18, color: Colors.redAccent),
+                    SizedBox(width: 8),
+                    Text(
+                      'Выйти из аккаунта',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.redAccent,
+                      ),
+                    ),
+                  ],
                 ),
-                icon: const Icon(Icons.logout, size: 20),
-                label: const Text(
-                  'Выйти из аккаунта',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                ),
-                onPressed: () => _showLogoutDialog(context),
               ),
 
               const SizedBox(height: 24),
 
-              // 7. ФУТЕР
+              // 6. ФУТЕР
               const Center(
                 child: Text(
                   'MusicMatch v1.0.0 • Музыкальный мессенджер',

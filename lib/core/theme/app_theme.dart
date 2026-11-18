@@ -4,10 +4,13 @@ class AppTheme {
   AppTheme._();
 
   static const _primaryColor = Color(0xFF7C4DFF); // Фиолетовый акцент
-  static const _secondaryColor = Color(0xFF03DAC6);
-  static const _bgDark = Color(0xFF0A0A0F);
-  static const _surfaceDark = Color(0xFF12121A);
-  static const _cardDark = Color(0xFF1E1E2E);
+  static const _secondaryColor = Color(0xFF00E5FF); // Неоновый циан
+  static const _surfaceDark = Color(0xFF131122);
+
+  static const glassBorderColor = Color(0x28FFFFFF); // Тонкая полупрозрачная грань
+  static const glassSurfaceColor = Color(0x66151328); // 40% матовая подложка
+  static const glassAccentGlow = Color(0x407C4DFF);
+  static const glassHighlight = Color(0x1AFFFFFF);
 
   static final ThemeData dark = ThemeData(
     useMaterial3: true,
@@ -20,10 +23,13 @@ class AppTheme {
       onPrimary: Colors.white,
       onSurface: Colors.white,
     ),
-    scaffoldBackgroundColor: _bgDark,
-    cardColor: _cardDark,
+    scaffoldBackgroundColor: Colors.transparent, // Позволяет LiquidBackground светить сквозь экран
+    cardColor: glassSurfaceColor,
+    dialogTheme: const DialogThemeData(
+      backgroundColor: Color(0xFF161426),
+    ),
     appBarTheme: const AppBarTheme(
-      backgroundColor: _bgDark,
+      backgroundColor: Colors.transparent,
       elevation: 0,
       toolbarHeight: 48,
       centerTitle: true,
@@ -42,7 +48,7 @@ class AppTheme {
     ),
     navigationBarTheme: NavigationBarThemeData(
       height: 52,
-      backgroundColor: _surfaceDark,
+      backgroundColor: Colors.transparent,
       indicatorColor: _primaryColor.withOpacity(0.2),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) {
@@ -67,12 +73,20 @@ class AppTheme {
     ),
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       filled: true,
-      fillColor: _cardDark,
+      fillColor: Colors.white.withOpacity(0.06),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide.none,
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: glassBorderColor, width: 1),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: glassBorderColor, width: 1),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: _primaryColor, width: 1.5),
       ),
       hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
     ),
@@ -80,8 +94,8 @@ class AppTheme {
       style: ElevatedButton.styleFrom(
         backgroundColor: _primaryColor,
         foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         elevation: 0,
       ),
     ),

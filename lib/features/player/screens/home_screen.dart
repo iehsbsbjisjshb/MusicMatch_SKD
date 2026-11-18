@@ -315,8 +315,15 @@ class _TrackTile extends ConsumerWidget {
       dense: true,
       visualDensity: VisualDensity.compact,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
+      tileColor: isCurrentTrack ? const Color(0xFF7C4DFF).withOpacity(0.14) : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: isCurrentTrack
+            ? BorderSide(color: const Color(0xFF7C4DFF).withOpacity(0.35))
+            : BorderSide.none,
+      ),
       leading: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         child: CachedNetworkImage(
           imageUrl: track.thumbnailUrl ?? '',
           width: 40,
@@ -325,7 +332,7 @@ class _TrackTile extends ConsumerWidget {
           errorWidget: (_, __, ___) => Container(
             width: 40,
             height: 40,
-            color: const Color(0xFF1E1E2E),
+            color: Colors.white.withOpacity(0.08),
             child: const Icon(Icons.music_note, color: Colors.white38, size: 18),
           ),
         ),
@@ -333,7 +340,7 @@ class _TrackTile extends ConsumerWidget {
       title: Text(
         track.title,
         style: TextStyle(
-          color: isCurrentTrack ? const Color(0xFF7C4DFF) : Colors.white,
+          color: isCurrentTrack ? const Color(0xFF00E5FF) : Colors.white,
           fontWeight: isCurrentTrack ? FontWeight.bold : FontWeight.w500,
           fontSize: 13,
         ),
@@ -378,9 +385,10 @@ class _TrackTile extends ConsumerWidget {
   void _showOptions(BuildContext context, Track track) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF12121A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      backgroundColor: const Color(0xEE161426),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        side: BorderSide(color: Colors.white.withOpacity(0.15)),
       ),
       builder: (_) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -450,13 +458,23 @@ class _MoodSelectorState extends State<_MoodSelector> {
               decoration: BoxDecoration(
                 color: isSelected
                     ? const Color(0xFF7C4DFF)
-                    : const Color(0xFF1E1E2E),
+                    : Colors.white.withOpacity(0.06),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
                   color: isSelected
-                      ? const Color(0xFF7C4DFF)
-                      : Colors.transparent,
+                      ? const Color(0xFF00E5FF)
+                      : Colors.white.withOpacity(0.12),
+                  width: isSelected ? 1.4 : 1.0,
                 ),
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color: const Color(0xFF7C4DFF).withOpacity(0.4),
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
+                        )
+                      ]
+                    : null,
               ),
               child: Row(
                 children: [

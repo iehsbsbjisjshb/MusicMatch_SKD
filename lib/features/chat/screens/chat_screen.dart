@@ -468,12 +468,34 @@ class _MessageBubble extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 5),
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
         decoration: BoxDecoration(
-          color: isMe ? const Color(0xFF7C4DFF) : const Color(0xFF1E1E2E),
+          color: isMe ? null : Colors.white.withOpacity(0.08),
+          gradient: isMe
+              ? const LinearGradient(
+                  colors: [Color(0xFF7C4DFF), Color(0xFF651FFF)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : null,
+          border: Border.all(
+            color: isMe
+                ? const Color(0xFF7C4DFF).withOpacity(0.4)
+                : Colors.white.withOpacity(0.12),
+            width: 1,
+          ),
+          boxShadow: isMe
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF7C4DFF).withOpacity(0.25),
+                    blurRadius: 10,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(14),
-            topRight: const Radius.circular(14),
-            bottomLeft: Radius.circular(isMe ? 14 : 4),
-            bottomRight: Radius.circular(isMe ? 4 : 14),
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft: Radius.circular(isMe ? 16 : 4),
+            bottomRight: Radius.circular(isMe ? 4 : 16),
           ),
         ),
         child: Column(
@@ -542,12 +564,17 @@ class _ChatInputBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFF12121A),
+      decoration: BoxDecoration(
+        color: const Color(0xEE121024),
+        border: Border(
+          top: BorderSide(color: Colors.white.withOpacity(0.12)),
+        ),
+      ),
       padding: EdgeInsets.fromLTRB(
-        10,
-        6,
-        10,
-        MediaQuery.of(context).viewInsets.bottom + 6,
+        12,
+        8,
+        12,
+        MediaQuery.of(context).viewInsets.bottom + 8,
       ),
       child: Row(
         children: [
@@ -561,14 +588,22 @@ class _ChatInputBar extends StatelessWidget {
                 hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
                 filled: true,
                 isDense: true,
-                fillColor: const Color(0xFF1E1E2E),
+                fillColor: Colors.white.withOpacity(0.06),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(20),
-                  borderSide: BorderSide.none,
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: const BorderSide(color: Color(0xFF00E5FF), width: 1.2),
                 ),
                 contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 9,
+                  horizontal: 16,
+                  vertical: 10,
                 ),
               ),
               maxLines: null,
@@ -580,17 +615,26 @@ class _ChatInputBar extends StatelessWidget {
           GestureDetector(
             onTap: isConnected ? onSend : null,
             child: Container(
-              width: 38,
-              height: 38,
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: isConnected
-                      ? [const Color(0xFF7C4DFF), const Color(0xFF9C27B0)]
+                      ? [const Color(0xFF7C4DFF), const Color(0xFF00E5FF)]
                       : [Colors.grey.shade700, Colors.grey.shade800],
                 ),
+                boxShadow: isConnected
+                    ? [
+                        BoxShadow(
+                          color: const Color(0xFF7C4DFF).withOpacity(0.4),
+                          blurRadius: 12,
+                          offset: const Offset(0, 2),
+                        )
+                      ]
+                    : null,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.send, color: Colors.white, size: 17),
+              child: const Icon(Icons.send, color: Colors.white, size: 18),
             ),
           ),
         ],

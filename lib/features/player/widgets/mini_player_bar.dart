@@ -4,11 +4,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
 import '../providers/player_provider.dart';
 import 'vinyl_disc_widget.dart';
+import '../../../core/widgets/liquid_glass.dart';
 
 class MiniPlayerBar extends ConsumerWidget {
   const MiniPlayerBar({super.key});
@@ -21,36 +21,32 @@ class MiniPlayerBar extends ConsumerWidget {
 
     final track = playerState.currentTrack!;
 
-    return GestureDetector(
-      onTap: () => context.push('/player'),
-      child: Container(
-        height: 52,
-        decoration: BoxDecoration(
-          color: const Color(0xFF1E1E2E),
-          border: const Border(
-            top: BorderSide(color: Colors.white10, width: 0.5),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.2),
-              blurRadius: 10,
-              offset: const Offset(0, -2),
-            ),
-          ],
-        ),
-        child: Column(
-          children: [
-            // Тонкая полоска прогресса
-            LinearProgressIndicator(
-              value: playerState.progress,
-              backgroundColor: Colors.white10,
-              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF7C4DFF)),
-              minHeight: 2,
-            ),
-            Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 600),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500),
+          child: LiquidGlassContainer(
+            height: 54,
+            borderRadius: 18,
+            blur: 20,
+            opacity: 0.82,
+            tintColor: const Color(0xFF141226),
+            padding: EdgeInsets.zero,
+            onTap: () => context.push('/player'),
+            child: Column(
+              children: [
+                // Тонкая полоска прогресса
+                ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+                  child: LinearProgressIndicator(
+                    value: playerState.progress,
+                    backgroundColor: Colors.white.withOpacity(0.06),
+                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF7C4DFF)),
+                    minHeight: 2.5,
+                  ),
+                ),
+                Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Row(
@@ -153,9 +149,9 @@ class MiniPlayerBar extends ConsumerWidget {
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

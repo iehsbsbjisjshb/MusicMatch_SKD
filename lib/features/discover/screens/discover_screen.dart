@@ -93,8 +93,11 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF1E1E2E),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: const Color(0xEE161426),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: Colors.white.withOpacity(0.15)),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -421,17 +424,28 @@ class _ActionButton extends StatelessWidget {
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: const Color(0xFF1E1E2E),
+          gradient: RadialGradient(
+            colors: [
+              Colors.white.withOpacity(0.18),
+              Colors.white.withOpacity(0.04),
+            ],
+            stops: const [0.0, 1.0],
+          ),
           shape: BoxShape.circle,
+          border: Border.all(
+            color: Colors.white.withOpacity(0.20),
+            width: 1.2,
+          ),
           boxShadow: [
             BoxShadow(
-              color: color.withOpacity(0.3),
-              blurRadius: 12,
-              spreadRadius: 2,
+              color: color.withOpacity(0.35),
+              blurRadius: 18,
+              spreadRadius: 1,
+              offset: const Offset(0, 4),
             ),
           ],
         ),
-        child: Icon(icon, color: color, size: size * 0.45),
+        child: Icon(icon, color: color, size: size * 0.48),
       ),
     );
   }
