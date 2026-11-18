@@ -274,17 +274,15 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 			callerID, pattern, pattern,
 		)
 	} else {
-		// Возвращаем пользователей, с которыми есть диалог или другие зарегистрированные пользователи для общения
+		// Возвращаем ТОЛЬКО пользователей, с которыми есть реальная история сообщений (активные диалоги)
 		rows, err = db.DB.Query(`
-			SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users
-			WHERE id != ?
-			ORDER BY (
-				CASE WHEN id IN (
-					SELECT sender_id FROM messages WHERE recipient_id = ?
-					UNION
-					SELECT recipient_id FROM messages WHERE sender_id = ?
-				) THEN 0 ELSE 1 END
-			), username ASC LIMIT 50
+			SELECT DISTINCT u.id, u.username, COALESCE(u.display_name, ''), COALESCE(u.avatar_url, ''), COALESCE(u.bio, '') FROM users u
+			WHERE u.id IN (
+				SELECT sender_id FROM messages WHERE recipient_id = ?
+				UNION
+				SELECT recipient_id FROM messages WHERE sender_id = ?
+			) AND u.id != ?
+			ORDER BY u.username ASC LIMIT 50
 		`, callerID, callerID, callerID)
 	}
 
