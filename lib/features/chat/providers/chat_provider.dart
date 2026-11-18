@@ -13,6 +13,28 @@ import '../../../core/models/user.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../core/services/api_config.dart';
 
+/// Санитизация контента сообщений для защиты от XSS, протокольных инъекций и спецсимволов
+String sanitizeMessageContent(String input) {
+  var text = input
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#x27;');
+  // Нейтрализуем опасные схемы URL
+  text = text.replaceAllMapped(
+    RegExp(r'(javascript|data|vbscript|file):', caseSensitive: false),
+    (match) => '${match[1]}_:',
+  );
+  // Удаляем непечатные управляющие символы кроме переноса строки и табуляции
+  text = text.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]'), '');
+  // Ограничиваем максимальную длину сообщения (2000 символов)
+  if (text.length > 2000) {
+    text = text.substring(0, 2000);
+  }
+  return text;
+}
+
 class RegisteredChatUser {
   final String id;
   final String username;
@@ -186,7 +208,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
             if (type == 'message') {
               final fromId = data['from'] as String?;
-              final content = data['payload'] as String? ?? '';
+              final rawContent = data['payload'] as String? ?? '';
+              final content = sanitizeMessageContent(rawContent);
               final id = data['id'] as String? ?? DateTime.now().microsecondsSinceEpoch.toString();
               final timestampStr = data['timestamp'] as String?;
               final timestamp = DateTime.tryParse(timestampStr ?? '') ?? DateTime.now();
@@ -399,7 +422,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
           final msgId = item['id']?.toString() ?? '';
           final senderId = item['sender_id']?.toString() ?? '';
           final toId = item['to_id']?.toString() ?? '';
-          final payload = item['payload']?.toString() ?? '';
+          final rawPayload = item['payload']?.toString() ?? '';
+          final payload = sanitizeMessageContent(rawPayload);
           final timestampStr = item['timestamp']?.toString();
           final timestamp = DateTime.tryParse(timestampStr ?? '') ?? DateTime.now();
           final statusStr = item['status']?.toString();
@@ -486,11 +510,14 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
 
+    final sanitized = sanitizeMessageContent(trimmed);
+    if (sanitized.isEmpty) return;
+
     final msgId = DateTime.now().microsecondsSinceEpoch.toString();
     final newMsg = ChatMessage(
       id: msgId,
       senderId: 'me',
-      content: trimmed,
+      content: sanitized,
       timestamp: DateTime.now(),
       status: state.isConnected ? MessageStatus.sent : MessageStatus.sending,
     );
@@ -508,7 +535,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
         'type': 'message',
         'id': msgId,
         'to': toUserId,
-        'payload': trimmed,
+        'payload': sanitized,
       }));
     }
   }
