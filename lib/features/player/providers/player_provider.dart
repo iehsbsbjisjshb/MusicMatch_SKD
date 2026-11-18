@@ -130,7 +130,8 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     }
 
     try {
-      final streamUrl = _musicService.getStreamProxyUrl(track.youtubeId!);
+      final audioId = (track.youtubeId != null && track.youtubeId!.isNotEmpty) ? track.youtubeId! : track.id;
+      final streamUrl = _musicService.getStreamProxyUrl(audioId);
       final setUrlFuture = _player.setUrl(streamUrl);
       // Немедленно переводим плеер в статус воспроизведения без ожидания
       _player.play();

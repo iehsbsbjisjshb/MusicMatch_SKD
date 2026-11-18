@@ -60,7 +60,25 @@ class Track {
 
   /// Парсинг из ответа YouTube Music API / SoundCloud / Playlists (через наш бэкенд)
   factory Track.fromBackendJson(Map<String, dynamic> json) {
-    final rawId = (json['id'] ?? json['videoId'] ?? json['track_id']) as String? ?? '';
+    // В плейлистах track_id содержит реальный аудио ID (напр. YouTube ID или SoundCloud urn),
+    // а json['id'] может быть UUID записи в таблице playlist_tracks.
+    final trackIdCandidate = (json['track_id'] as String?)?.trim();
+    final videoIdCandidate = (json['videoId'] as String?)?.trim() ?? (json['youtube_id'] as String?)?.trim();
+    final idCandidate = (json['id'] as String?)?.trim();
+
+    String rawId;
+    if (trackIdCandidate != null && trackIdCandidate.isNotEmpty) {
+      rawId = trackIdCandidate;
+    } else if (videoIdCandidate != null && videoIdCandidate.isNotEmpty) {
+      rawId = videoIdCandidate;
+    } else {
+      rawId = idCandidate ?? '';
+    }
+
+    final youtubeId = (videoIdCandidate != null && videoIdCandidate.isNotEmpty)
+        ? videoIdCandidate
+        : rawId;
+
     final rawSource = json['source'] as String?;
     final source = rawSource ?? (rawId.startsWith('sc_') ? 'soundcloud' : 'youtube');
 
@@ -90,7 +108,7 @@ class Track {
       duration: Duration(
         seconds: int.tryParse(json['duration_seconds']?.toString() ?? json['duration']?.toString() ?? '0') ?? 0,
       ),
-      youtubeId: (json['videoId'] as String?) ?? (json['youtube_id'] as String?) ?? rawId,
+      youtubeId: youtubeId,
       musicBrainzId: json['mbid'] as String?,
       genres: (json['genres'] as List?)?.cast<String>() ?? [],
       isLiked: isLiked,
@@ -100,12 +118,16 @@ class Track {
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        'videoId': (youtubeId != null && youtubeId!.isNotEmpty) ? youtubeId : id,
+        'youtube_id': (youtubeId != null && youtubeId!.isNotEmpty) ? youtubeId : id,
         'title': title,
         'artist': artist,
         'album': album,
         'thumbnailUrl': thumbnailUrl,
+        'thumbnail_url': thumbnailUrl,
         'duration': duration.inSeconds,
-        'youtubeId': youtubeId,
+        'duration_seconds': duration.inSeconds,
+        'youtubeId': (youtubeId != null && youtubeId!.isNotEmpty) ? youtubeId : id,
         'musicBrainzId': musicBrainzId,
         'genres': genres,
         'isLiked': isLiked,

@@ -105,6 +105,9 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("UPDATE users SET display_name = username WHERE display_name = '' OR display_name IS NULL")
 	}
 
+	// Миграция: очистка пустых youtube_id в playlist_tracks
+	_, _ = DB.Exec("UPDATE playlist_tracks SET youtube_id = track_id WHERE youtube_id = '' OR youtube_id IS NULL")
+
 	return nil
 }
 

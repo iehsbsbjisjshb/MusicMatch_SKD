@@ -8,6 +8,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
@@ -26,13 +27,34 @@ class MusicService {
   final String? token;
   late final Dio _dio;
 
-  MusicService({String? backendUrl, this.token}) : backendUrl = backendUrl ?? ApiConfig.resolveBaseUrl() {
+  MusicService({String? backendUrl, String? token})
+      : backendUrl = backendUrl ?? ApiConfig.resolveBaseUrl(),
+        token = (token != null && token.isNotEmpty)
+            ? token
+            : (Hive.isBoxOpen('user_prefs')
+                ? Hive.box('user_prefs').get('token') as String?
+                : null) {
     _dio = Dio(BaseOptions(
       baseUrl: this.backendUrl,
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 30),
       headers: {
-        if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
+        if (this.token != null && this.token!.isNotEmpty) 'Authorization': 'Bearer ${this.token}',
+      },
+    ));
+
+    _dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) {
+        if (!options.headers.containsKey('Authorization')) {
+          final t = this.token ??
+              (Hive.isBoxOpen('user_prefs')
+                  ? Hive.box('user_prefs').get('token') as String?
+                  : null);
+          if (t != null && t.isNotEmpty) {
+            options.headers['Authorization'] = 'Bearer $t';
+          }
+        }
+        return handler.next(options);
       },
     ));
   }

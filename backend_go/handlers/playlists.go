@@ -255,11 +255,16 @@ func PlaylistDetailHandler(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+			videoID := track.VideoID
+			if videoID == "" {
+				videoID = trackID
+			}
+
 			_, err = db.DB.Exec(
 				`INSERT INTO playlist_tracks (id, playlist_id, track_id, track_title, artist, album, thumbnail_url, duration_seconds, youtube_id, source, added_at)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 				 ON CONFLICT(playlist_id, track_id) DO NOTHING`,
-				ptID, playlistID, trackID, trackTitle, artist, album, thumbURL, track.DurationSeconds, track.VideoID, source,
+				ptID, playlistID, trackID, trackTitle, artist, album, thumbURL, track.DurationSeconds, videoID, source,
 			)
 			if err != nil {
 				sendJSONError(w, "Ошибка добавления трека: "+err.Error(), http.StatusInternalServerError)
@@ -330,6 +335,9 @@ func PlaylistDetailHandler(w http.ResponseWriter, r *http.Request) {
 				&t.ID, &t.PlaylistID, &t.TrackID, &t.TrackTitle, &t.Artist, &t.Album,
 				&t.ThumbnailURL, &t.DurationSeconds, &t.YoutubeID, &t.Source, &t.AddedAt,
 			); err == nil {
+				if t.YoutubeID == "" {
+					t.YoutubeID = t.TrackID
+				}
 				t.IsLiked = true // трек в плейлисте пользователя
 				tracks = append(tracks, t)
 				if len(thumbnails) < 4 && t.ThumbnailURL != "" {
@@ -458,12 +466,17 @@ func ToggleLikeHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	videoID := track.VideoID
+	if videoID == "" {
+		videoID = trackID
+	}
+
 	ptID := uuid.New().String()
 	_, insErr := db.DB.Exec(
 		`INSERT INTO playlist_tracks (id, playlist_id, track_id, track_title, artist, album, thumbnail_url, duration_seconds, youtube_id, source, added_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		 ON CONFLICT(playlist_id, track_id) DO NOTHING`,
-		ptID, favPlaylistID, trackID, track.Title, artist, album, thumbURL, track.DurationSeconds, track.VideoID, source,
+		ptID, favPlaylistID, trackID, track.Title, artist, album, thumbURL, track.DurationSeconds, videoID, source,
 	)
 	if insErr != nil {
 		sendJSONError(w, "Ошибка добавления в избранное: "+insErr.Error(), http.StatusInternalServerError)
