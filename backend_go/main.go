@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"os"
-	"regexp"
 	"strings"
 
 	"musicmatch-backend/db"
@@ -13,30 +11,8 @@ import (
 	"musicmatch-backend/middleware"
 )
 
-// Список разрешенных Origin для предотвращения несанкционированного межсайтового доступа (CORS)
-var allowedOriginPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`^https://musicmatch\.gribocekgrib810\.workers\.dev$`),
-	regexp.MustCompile(`^https://[a-zA-Z0-9-]+\.pages\.dev$`),
-	regexp.MustCompile(`^https://[a-zA-Z0-9-]+\.workers\.dev$`),
-	regexp.MustCompile(`^https://[a-zA-Z0-9-]+\.trycloudflare\.com$`),
-	regexp.MustCompile(`^http://localhost(:[0-9]+)?$`),
-	regexp.MustCompile(`^http://127\.0\.0\.1(:[0-9]+)?$`),
-}
-
 func isOriginAllowed(origin string) bool {
-	if origin == "" {
-		return false
-	}
-	custom := os.Getenv("ALLOWED_ORIGIN")
-	if custom != "" && (custom == "*" || custom == origin) {
-		return true
-	}
-	for _, pattern := range allowedOriginPatterns {
-		if pattern.MatchString(origin) {
-			return true
-		}
-	}
-	return false
+	return handlers.IsOriginAllowed(origin)
 }
 
 // Security & CORS Middleware: запрещает сторонний доступ и выставляет строгие заголовки
@@ -49,6 +25,7 @@ func securityAndCORSMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
 		w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox")
 
 		origin := r.Header.Get("Origin")
 		if isOriginAllowed(origin) {
@@ -100,18 +77,18 @@ func main() {
 	// Auth эндпоинты (защищены строгим rate limiting)
 	mux.HandleFunc("/auth/register", authLimiter.Limit(handlers.RegisterHandler))
 	mux.HandleFunc("/auth/login", authLimiter.Limit(handlers.LoginHandler))
-	mux.HandleFunc("/auth/me", handlers.MeHandler)
+	mux.HandleFunc("/auth/me", apiLimiter.Limit(handlers.MeHandler))
 
-	// WebSocket Чат (E2E Relay) - поддерживает как /messaging/ws, так и /messaging/ws/{user_id}
-	mux.HandleFunc("/messaging/ws", handlers.WebSocketHandler)
-	mux.HandleFunc("/messaging/ws/", handlers.WebSocketHandler)
+	// WebSocket Чат (E2E Relay) - защищен apiLimiter при установлении соединения
+	mux.HandleFunc("/messaging/ws", apiLimiter.Limit(handlers.WebSocketHandler))
+	mux.HandleFunc("/messaging/ws/", apiLimiter.Limit(handlers.WebSocketHandler))
 	mux.HandleFunc("/chat/users", apiLimiter.Limit(handlers.ChatUsersHandler))
 	mux.HandleFunc("/chat/status", apiLimiter.Limit(handlers.ChatStatusHandler))
 	mux.HandleFunc("/chat/sync", apiLimiter.Limit(handlers.ChatSyncHandler))
 
 	// Matching эндпоинты
-	mux.HandleFunc("/matching/score", handlers.MatchScoreHandler)
-	mux.HandleFunc("/matching/candidates/", handlers.MatchCandidatesHandler)
+	mux.HandleFunc("/matching/score", apiLimiter.Limit(handlers.MatchScoreHandler))
+	mux.HandleFunc("/matching/candidates/", apiLimiter.Limit(handlers.MatchCandidatesHandler))
 
 	// Music эндпоинты (защищены apiLimiter)
 	mux.HandleFunc("/music/search", apiLimiter.Limit(handlers.MusicSearchHandler))
@@ -120,14 +97,14 @@ func main() {
 	mux.HandleFunc("/music/trending", apiLimiter.Limit(handlers.MusicTrendingHandler))
 	mux.HandleFunc("/music/metadata", apiLimiter.Limit(handlers.MusicMetadataHandler))
 
-	// Роутер для /music/stream/{video_id}
-	mux.HandleFunc("/music/stream/", func(w http.ResponseWriter, r *http.Request) {
+	// Роутер для /music/stream/{video_id} (защищен apiLimiter от перегрузки процессора)
+	mux.HandleFunc("/music/stream/", apiLimiter.Limit(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/music/stream-url") {
 			handlers.MusicStreamURLHandler(w, r)
 			return
 		}
 		handlers.MusicStreamProxyHandler(w, r)
-	})
+	}))
 
 	handler := securityAndCORSMiddleware(mux)
 

@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"regexp"
@@ -16,6 +17,29 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
+
+// AllowedOriginPatterns defines the strict CORS whitelist for web & WS
+var AllowedOriginPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`^https://musicmatch\.gribocekgrib810\.workers\.dev$`),
+	regexp.MustCompile(`^http://localhost(:[0-9]+)?$`),
+	regexp.MustCompile(`^http://127\.0\.0\.1(:[0-9]+)?$`),
+}
+
+func IsOriginAllowed(origin string) bool {
+	if origin == "" {
+		return false
+	}
+	custom := os.Getenv("ALLOWED_ORIGIN")
+	if custom != "" && (custom == "*" || custom == origin) {
+		return true
+	}
+	for _, pattern := range AllowedOriginPatterns {
+		if pattern.MatchString(origin) {
+			return true
+		}
+	}
+	return false
+}
 
 func getJWTSecret() []byte {
 	if secret := os.Getenv("JWT_SECRET"); secret != "" {
@@ -49,6 +73,9 @@ func createToken(userID, email string) (string, error) {
 // Проверка JWT токена
 func VerifyToken(tokenString string) (jwt.MapClaims, error) {
 	token, err := jwt.Parse(tokenString, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+		}
 		return jwtSecret, nil
 	})
 	if err != nil || !token.Valid {

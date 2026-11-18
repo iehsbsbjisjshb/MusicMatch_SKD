@@ -15,27 +15,29 @@ type clientLimit struct {
 
 // IPRateLimiter реализует алгоритм Token Bucket для ограничения запросов по IP
 type IPRateLimiter struct {
-	mu       sync.Mutex
-	clients  map[string]*clientLimit
-	rate     float64 // скорость пополнения токенов в секунду
-	capacity float64 // максимальный всплеск (burst)
+	mu         sync.Mutex
+	clients    map[string]*clientLimit
+	rate       float64 // скорость пополнения токенов в секунду
+	capacity   float64 // максимальный всплеск (burst)
+	maxClients int     // верхний предел записей для защиты от DoS по памяти
 }
 
 func NewIPRateLimiter(rate float64, capacity float64) *IPRateLimiter {
 	limiter := &IPRateLimiter{
-		clients:  make(map[string]*clientLimit),
-		rate:     rate,
-		capacity: capacity,
+		clients:    make(map[string]*clientLimit),
+		rate:       rate,
+		capacity:   capacity,
+		maxClients: 10000,
 	}
 
-	// Очистка неактивных IP раз в 10 минут для экономии оперативной памяти
+	// Периодическая очистка неактивных IP раз в минуту для экономии оперативной памяти
 	go func() {
 		for {
-			time.Sleep(10 * time.Minute)
+			time.Sleep(1 * time.Minute)
 			limiter.mu.Lock()
 			now := time.Now()
 			for ip, client := range limiter.clients {
-				if now.Sub(client.lastUpdate) > 10*time.Minute {
+				if now.Sub(client.lastUpdate) > 3*time.Minute {
 					delete(limiter.clients, ip)
 				}
 			}
@@ -46,21 +48,64 @@ func NewIPRateLimiter(rate float64, capacity float64) *IPRateLimiter {
 	return limiter
 }
 
-func getIP(r *http.Request) string {
-	forwarded := r.Header.Get("X-Forwarded-For")
-	if forwarded != "" {
-		parts := strings.Split(forwarded, ",")
-		return strings.TrimSpace(parts[0])
-	}
-	realIP := r.Header.Get("X-Real-IP")
-	if realIP != "" {
-		return strings.TrimSpace(realIP)
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+func isTrustedProxy(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = remoteAddr
 	}
-	return host
+	ip := net.ParseIP(host)
+	if ip != nil {
+		return ip.IsLoopback()
+	}
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func getIP(r *http.Request) string {
+	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		remoteHost = r.RemoteAddr
+	}
+
+	// Доверяем заголовкам проксирования ТОЛЬКО если запрос пришел от доверенного loopback-прокси (Cloudflare Tunnel или локальный reverse proxy)
+	if isTrustedProxy(r.RemoteAddr) {
+		cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
+		if cfIP != "" {
+			return cfIP
+		}
+		forwarded := r.Header.Get("X-Forwarded-For")
+		if forwarded != "" {
+			parts := strings.Split(forwarded, ",")
+			clientIP := strings.TrimSpace(parts[0])
+			if clientIP != "" {
+				return clientIP
+			}
+		}
+		realIP := strings.TrimSpace(r.Header.Get("X-Real-IP"))
+		if realIP != "" {
+			return realIP
+		}
+	}
+
+	return remoteHost
+}
+
+// GetIP экспортирует безопасное извлечение IP для тестов и внешних обработчиков
+func GetIP(r *http.Request) string {
+	return getIP(r)
+}
+
+// SetMaxClients устанавливает максимальный лимит отслеживаемых IP (для тестов и тюнинга)
+func (limiter *IPRateLimiter) SetMaxClients(max int) {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	limiter.maxClients = max
+}
+
+// ClientCount возвращает количество активных IP в памяти (для тестов и мониторинга)
+func (limiter *IPRateLimiter) ClientCount() int {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	return len(limiter.clients)
 }
 
 func (limiter *IPRateLimiter) Allow(ip string) bool {
@@ -70,6 +115,22 @@ func (limiter *IPRateLimiter) Allow(ip string) bool {
 	now := time.Now()
 	client, exists := limiter.clients[ip]
 	if !exists {
+		// Ограничение памяти: при превышении maxClients удаляем устаревшие IP
+		if limiter.maxClients > 0 && len(limiter.clients) >= limiter.maxClients {
+			for k, v := range limiter.clients {
+				if now.Sub(v.lastUpdate) > 1*time.Minute {
+					delete(limiter.clients, k)
+				}
+			}
+			// Если память все еще заполнена, вытесняем случайный элемент
+			if len(limiter.clients) >= limiter.maxClients {
+				for k := range limiter.clients {
+					delete(limiter.clients, k)
+					break
+				}
+			}
+		}
+
 		limiter.clients[ip] = &clientLimit{
 			tokens:     limiter.capacity - 1,
 			lastUpdate: now,

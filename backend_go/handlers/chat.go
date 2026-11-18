@@ -18,7 +18,11 @@ import (
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
-		return true // Разрешаем CORS для WebSocket
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true // Разрешаем non-browser клиентам (мобильные, десктоп, CLI)
+		}
+		return IsOriginAllowed(origin)
 	},
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
@@ -26,16 +30,46 @@ var upgrader = websocket.Upgrader{
 
 // Client представляет активное подключение пользователя
 type Client struct {
-	UserID string
-	Conn   *websocket.Conn
-	Send   chan []byte
+	UserID   string
+	Conn     *websocket.Conn
+	Send     chan []byte
+	isClosed bool
+	mu       sync.Mutex
+}
+
+// SafeSend отправляет сообщение в канал Send, предотвращая panic: send on closed channel и зависания
+func (c *Client) SafeSend(data []byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.isClosed {
+		return false
+	}
+	select {
+	case c.Send <- data:
+		return true
+	default:
+		return false
+	}
+}
+
+// Close безопасно закрывает канал и сетевое соединение клиента
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.isClosed {
+		c.isClosed = true
+		close(c.Send)
+		if c.Conn != nil {
+			c.Conn.Close()
+		}
+	}
 }
 
 // Hub управляет всеми подключениями и ретрансляцией
 type Hub struct {
 	sync.RWMutex
 	clients map[string]*Client
-	pending map[string][]models.WSMessage // Временная очередь в памяти (макс. 24 часа)
+	pending map[string][]models.WSMessage // Временная очередь в памяти (макс. 50 на пользователя)
 }
 
 var ChatHub = &Hub{
@@ -43,9 +77,12 @@ var ChatHub = &Hub{
 	pending: make(map[string][]models.WSMessage),
 }
 
-// Подключение пользователя
+// Подключение пользователя: закрывает предыдущую сессию пользователя при реконнекте
 func (h *Hub) Register(client *Client) {
 	h.Lock()
+	if existing, ok := h.clients[client.UserID]; ok {
+		existing.Close()
+	}
 	h.clients[client.UserID] = client
 	pendingMsgs := h.pending[client.UserID]
 	delete(h.pending, client.UserID)
@@ -58,10 +95,7 @@ func (h *Hub) Register(client *Client) {
 		for _, msg := range pendingMsgs {
 			data, err := json.Marshal(msg)
 			if err == nil {
-				select {
-				case client.Send <- data:
-				default:
-				}
+				client.SafeSend(data)
 			}
 		}
 	}
@@ -79,10 +113,8 @@ func (h *Hub) Register(client *Client) {
 				msg.Type = "message"
 				if err := rows.Scan(&msg.ID, &msg.From, &msg.To, &msg.Payload, &msg.Timestamp); err == nil {
 					data, _ := json.Marshal(msg)
-					select {
-					case client.Send <- data:
+					if client.SafeSend(data) {
 						deliveredIDs = append(deliveredIDs, msg.ID)
-					default:
 					}
 				}
 			}
@@ -94,15 +126,29 @@ func (h *Hub) Register(client *Client) {
 	}
 }
 
-// Отключение пользователя
-func (h *Hub) Unregister(userID string) {
-	h.Lock()
-	if client, ok := h.clients[userID]; ok {
-		close(client.Send)
-		delete(h.clients, userID)
-		log.Printf("[Chat] Пользователь отключен: %s (всего онлайн: %d)", userID, len(h.clients))
+// Отключение пользователя: проверяет указатель клиента во избежание race condition при быстром реконнекте
+func (h *Hub) Unregister(client *Client) {
+	if client == nil {
+		return
 	}
-	h.Unlock()
+	h.Lock()
+	defer h.Unlock()
+	if current, ok := h.clients[client.UserID]; ok && current == client {
+		delete(h.clients, client.UserID)
+		client.Close()
+		log.Printf("[Chat] Пользователь отключен: %s (всего онлайн: %d)", client.UserID, len(h.clients))
+	}
+}
+
+// UnregisterUser отключает пользователя по UserID
+func (h *Hub) UnregisterUser(userID string) {
+	h.Lock()
+	defer h.Unlock()
+	if client, ok := h.clients[userID]; ok {
+		delete(h.clients, userID)
+		client.Close()
+		log.Printf("[Chat] Пользователь отключен по ID: %s (всего онлайн: %d)", userID, len(h.clients))
+	}
 }
 
 // Отправка сообщения получателю
@@ -118,46 +164,32 @@ func (h *Hub) SendToUser(msg models.WSMessage) {
 
 	deliveredInt := 0
 	if online {
-		deliveredInt = 1
-		select {
-		case recipient.Send <- data:
-		default:
-			h.Unregister(msg.To)
+		if recipient.SafeSend(data) {
+			deliveredInt = 1
+		} else {
+			h.Unregister(recipient)
 			deliveredInt = 0
 		}
 	}
 
-	// Сохраняем в постоянную базу данных SQLite
+	// Сохраняем в постоянную базу данных SQLite (ON CONFLICT(id) DO NOTHING предотвращает подделку и перезапись истории)
 	if db.DB != nil && msg.Type == "message" && msg.ID != "" {
 		if msg.Timestamp == "" {
 			msg.Timestamp = time.Now().UTC().Format(time.RFC3339)
 		}
 		db.DB.Exec(
-			"INSERT OR REPLACE INTO messages (id, sender_id, recipient_id, payload, timestamp, is_delivered) VALUES (?, ?, ?, ?, ?, ?)",
+			"INSERT INTO messages (id, sender_id, recipient_id, payload, timestamp, is_delivered) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
 			msg.ID, msg.From, msg.To, msg.Payload, msg.Timestamp, deliveredInt,
 		)
 	}
 
 	if !online {
-		// Сохраняем также ВРЕМЕННО в памяти
+		// Сохраняем также ВРЕМЕННО в памяти (максимум 50 сообщений на пользователя; без создания спящих 24h горутин)
 		h.Lock()
-		h.pending[msg.To] = append(h.pending[msg.To], msg)
+		if len(h.pending[msg.To]) < 50 {
+			h.pending[msg.To] = append(h.pending[msg.To], msg)
+		}
 		h.Unlock()
-
-		// Авто-удаление через 24 часа
-		go func(recipientID, msgID string) {
-			time.Sleep(24 * time.Hour)
-			h.Lock()
-			msgs := h.pending[recipientID]
-			filtered := make([]models.WSMessage, 0, len(msgs))
-			for _, m := range msgs {
-				if m.ID != msgID {
-					filtered = append(filtered, m)
-				}
-			}
-			h.pending[recipientID] = filtered
-			h.Unlock()
-		}(msg.To, msg.ID)
 	}
 }
 
@@ -188,39 +220,41 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 		tokenStr = r.URL.Query().Get("token")
 	}
 
-	var callerID string
-	if tokenStr != "" {
-		if claims, err := VerifyToken(tokenStr); err == nil {
-			if sub, ok := claims["sub"].(string); ok {
-				callerID = sub
-			}
-		}
-	}
-
-	// Фолбэк на параметр me (для обратной совместимости)
-	if callerID == "" {
-		callerID = r.URL.Query().Get("me")
-	}
-
-	if callerID == "" {
+	if tokenStr == "" {
 		sendJSONError(w, "Требуется авторизация для доступа к контактам", http.StatusUnauthorized)
+		return
+	}
+
+	claims, err := VerifyToken(tokenStr)
+	if err != nil {
+		sendJSONError(w, "Невалидный токен", http.StatusUnauthorized)
+		return
+	}
+
+	callerID, ok := claims["sub"].(string)
+	if !ok || callerID == "" {
+		sendJSONError(w, "Неверный идентификатор пользователя в токене", http.StatusUnauthorized)
 		return
 	}
 
 	q := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("q"), "@"))
 
 	var rows *sql.Rows
-	var err error
 
 	if q != "" {
 		if len(q) < 2 {
 			sendJSONError(w, "Поисковый запрос должен содержать минимум 2 символа", http.StatusBadRequest)
 			return
 		}
-		pattern := "%" + q + "%"
+		// Экранируем специальные символы LIKE (% и _) для защиты от wildcard-инъекций
+		escapedQ := strings.ReplaceAll(q, `\`, `\\`)
+		escapedQ = strings.ReplaceAll(escapedQ, `%`, `\%`)
+		escapedQ = strings.ReplaceAll(escapedQ, `_`, `\_`)
+		pattern := "%" + escapedQ + "%"
+
 		// Ищем ТОЛЬКО по юзернейму, НИКОГДА по email (защита от утечки PII)
 		rows, err = db.DB.Query(
-			"SELECT id, username FROM users WHERE id != ? AND LOWER(username) LIKE LOWER(?) ORDER BY username ASC LIMIT 20",
+			"SELECT id, username FROM users WHERE id != ? AND LOWER(username) LIKE LOWER(?) ESCAPE '\\' ORDER BY username ASC LIMIT 20",
 			callerID, pattern,
 		)
 	} else {
@@ -237,7 +271,8 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		sendJSONError(w, "Ошибка получения пользователей: "+err.Error(), http.StatusInternalServerError)
+		log.Printf("[Chat] Ошибка получения пользователей: %v", err)
+		sendJSONError(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -257,7 +292,31 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 // GET /chat/status?user_id={id}
 func ChatStatusHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+
+	authHeader := r.Header.Get("Authorization")
+	var tokenStr string
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+	} else {
+		tokenStr = r.URL.Query().Get("token")
+	}
+
+	if tokenStr == "" {
+		sendJSONError(w, "Требуется авторизация (отсутствует токен)", http.StatusUnauthorized)
+		return
+	}
+
+	if _, err := VerifyToken(tokenStr); err != nil {
+		sendJSONError(w, "Невалидный токен", http.StatusUnauthorized)
+		return
+	}
+
 	userID := r.URL.Query().Get("user_id")
+	if userID == "" {
+		sendJSONError(w, "Параметр user_id обязателен", http.StatusBadRequest)
+		return
+	}
+
 	isOnline := ChatHub.IsOnline(userID)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"user_id":   userID,
@@ -277,15 +336,42 @@ type SyncMessageItem struct {
 // GET /chat/sync?me={user_id}&since={timestamp}
 func ChatSyncHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	me := r.URL.Query().Get("me")
-	if me == "" {
-		sendJSONError(w, "Параметр me обязателен", http.StatusBadRequest)
+
+	authHeader := r.Header.Get("Authorization")
+	var tokenStr string
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+	} else {
+		tokenStr = r.URL.Query().Get("token")
+	}
+
+	if tokenStr == "" {
+		sendJSONError(w, "Требуется авторизация (отсутствует токен)", http.StatusUnauthorized)
 		return
 	}
 
+	claims, err := VerifyToken(tokenStr)
+	if err != nil {
+		sendJSONError(w, "Невалидный токен", http.StatusUnauthorized)
+		return
+	}
+
+	callerID, ok := claims["sub"].(string)
+	if !ok || callerID == "" {
+		sendJSONError(w, "Неверный идентификатор пользователя в токене", http.StatusUnauthorized)
+		return
+	}
+
+	// Защита от IDOR: если указан ?me=, он обязан совпадать с callerID из JWT токена
+	me := r.URL.Query().Get("me")
+	if me != "" && me != callerID {
+		sendJSONError(w, "Доступ запрещен: идентификатор пользователя не совпадает с токеном", http.StatusForbidden)
+		return
+	}
+	me = callerID
+
 	since := r.URL.Query().Get("since")
 	var rows *sql.Rows
-	var err error
 
 	if since != "" {
 		rows, err = db.DB.Query(
@@ -300,7 +386,8 @@ func ChatSyncHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		sendJSONError(w, "Ошибка синхронизации сообщений: "+err.Error(), http.StatusInternalServerError)
+		log.Printf("[Chat] Ошибка синхронизации сообщений: %v", err)
+		sendJSONError(w, "Внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -343,6 +430,54 @@ func getBotReply(input string) string {
 		return "Поп-хиты всегда поднимают настроение ✨ Загляни в блок настроения на главной странице!"
 	}
 	return "Сообщение доставлено мгновенно через Go WebSocket relay! ⚡ Можешь открыть второе окно браузера (Инкогнито), зарегистрировать второй аккаунт и переписываться в реальном времени между пользователями!"
+}
+
+// sanitizeServerPayload удаляет непечатные управляющие символы и нулевые байты
+func sanitizeServerPayload(s string) string {
+	var sb strings.Builder
+	for _, r := range s {
+		if r == '\n' || r == '\r' || r == '\t' {
+			sb.WriteRune(r)
+			continue
+		}
+		if (r >= 0 && r < 32) || (r >= 127 && r < 160) {
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// wsMessageLimiter реализует Token Bucket ограничение для каждого отдельного WebSocket соединения
+type wsMessageLimiter struct {
+	tokens     float64
+	capacity   float64
+	rate       float64
+	lastUpdate time.Time
+}
+
+func newWSMessageLimiter(rate, capacity float64) *wsMessageLimiter {
+	return &wsMessageLimiter{
+		tokens:     capacity,
+		capacity:   capacity,
+		rate:       rate,
+		lastUpdate: time.Now(),
+	}
+}
+
+func (l *wsMessageLimiter) Allow() bool {
+	now := time.Now()
+	elapsed := now.Sub(l.lastUpdate).Seconds()
+	l.tokens += elapsed * l.rate
+	if l.tokens > l.capacity {
+		l.tokens = l.capacity
+	}
+	l.lastUpdate = now
+	if l.tokens >= 1.0 {
+		l.tokens -= 1.0
+		return true
+	}
+	return false
 }
 
 // WebSocket обработчик: поддерживает безопасный вход через JSON auth payload (без токена в URL!)
@@ -409,10 +544,13 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 
 	ChatHub.Register(client)
 
+	// Ограничитель частоты сообщений: 15 сообщений/сек с всплеском до 30
+	msgLimiter := newWSMessageLimiter(15.0, 30.0)
+
 	// Горутина записи сообщений в сокет
 	go func() {
 		defer func() {
-			conn.Close()
+			client.Close()
 		}()
 		for message := range client.Send {
 			conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -424,8 +562,8 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Цикл чтения сообщений от клиента
 	defer func() {
-		ChatHub.Unregister(userID)
-		conn.Close()
+		ChatHub.Unregister(client)
+		client.Close()
 	}()
 
 	conn.SetReadLimit(65536)
@@ -447,11 +585,29 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		// Проверка частоты сообщений от данного соединения
+		if !msgLimiter.Allow() {
+			client.SafeSend([]byte(`{"type":"error","message":"Слишком много сообщений. Пожалуйста, подождите."}`))
+			continue
+		}
+
 		switch msg.Type {
 		case "message":
 			if msg.To == "" || msg.Payload == "" || msg.ID == "" {
 				continue
 			}
+
+			// Серверное ограничение длины сообщения (макс. 4000 символов)
+			if len(msg.Payload) > 4000 {
+				client.SafeSend([]byte(`{"type":"error","message":"Длина сообщения превышает лимит (макс. 4000 символов)"}`))
+				continue
+			}
+
+			cleanedPayload := sanitizeServerPayload(msg.Payload)
+			if cleanedPayload == "" {
+				continue
+			}
+			msg.Payload = cleanedPayload
 
 			timestamp := time.Now().UTC().Format(time.RFC3339)
 			isDelivered := ChatHub.IsOnline(msg.To)
@@ -478,7 +634,7 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 				Status: status,
 			}
 			ackData, _ := json.Marshal(ack)
-			client.Send <- ackData
+			client.SafeSend(ackData)
 
 			// Если сообщение боту — автоответ с задержкой
 			if msg.To == "bot" {
@@ -509,7 +665,7 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 
 		case "ping":
 			pongData, _ := json.Marshal(models.WSMessage{Type: "pong"})
-			client.Send <- pongData
+			client.SafeSend(pongData)
 		}
 	}
 }
