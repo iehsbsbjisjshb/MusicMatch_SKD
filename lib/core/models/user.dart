@@ -7,6 +7,7 @@ import 'track.dart';
 class UserProfile {
   final String id;
   final String username;
+  final String? displayName;
   final String? avatarUrl;
   final String? bio;
   final int age;
@@ -19,6 +20,7 @@ class UserProfile {
   const UserProfile({
     required this.id,
     required this.username,
+    this.displayName,
     this.avatarUrl,
     this.bio,
     this.age = 18,
@@ -29,10 +31,18 @@ class UserProfile {
     this.matchScore,
   });
 
+  String get effectiveName {
+    if (displayName != null && displayName!.trim().isNotEmpty) {
+      return displayName!.trim();
+    }
+    return username;
+  }
+
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     return UserProfile(
       id: json['id'] as String,
       username: json['username'] as String,
+      displayName: json['display_name'] as String?,
       avatarUrl: json['avatar_url'] as String?,
       bio: json['bio'] as String?,
       age: json['age'] as int? ?? 18,

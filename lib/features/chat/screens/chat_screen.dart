@@ -5,20 +5,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dio/dio.dart';
 
 import '../../../core/models/user.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../core/services/e2e_service.dart';
+import '../../../core/services/api_config.dart';
 import '../providers/chat_provider.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String userId;
   final String userName;
+  final String? userHandle;
+  final String? avatarUrl;
+  final String? bio;
 
   const ChatScreen({
     super.key,
     required this.userId,
     required this.userName,
+    this.userHandle,
+    this.avatarUrl,
+    this.bio,
   });
 
   @override
@@ -29,16 +37,57 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   int _lastMsgCount = 0;
+  late String _displayName;
+  String? _avatarUrl;
+  String? _userHandle;
+  String? _bio;
 
   @override
   void initState() {
     super.initState();
+    _displayName = widget.userName;
+    _avatarUrl = widget.avatarUrl;
+    _userHandle = widget.userHandle;
+    _bio = widget.bio;
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final myUserId = ref.read(myUserIdProvider);
       if (myUserId.isNotEmpty) {
         ref.read(chatProvider.notifier).syncMessages(myUserId);
       }
+      _fetchPeerProfile();
     });
+  }
+
+  Future<void> _fetchPeerProfile() async {
+    if (widget.userId == 'bot') return;
+    try {
+      final baseUrl = ref.read(apiBaseUrlProvider);
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: baseUrl,
+          connectTimeout: const Duration(seconds: 4),
+        ),
+      );
+      final resp = await dio.get('/profile', queryParameters: {'user_id': widget.userId});
+      if (resp.data is Map && mounted) {
+        final data = resp.data as Map;
+        setState(() {
+          if (data['display_name'] != null && (data['display_name'] as String).isNotEmpty) {
+            _displayName = data['display_name'] as String;
+          }
+          if (data['avatar_url'] != null) {
+            _avatarUrl = data['avatar_url'] as String;
+          }
+          if (data['username'] != null) {
+            _userHandle = data['username'] as String;
+          }
+          if (data['bio'] != null) {
+            _bio = data['bio'] as String;
+          }
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -88,7 +137,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       appBar: AppBar(
         titleSpacing: 0,
         title: InkWell(
-          onTap: () => _showSafetyNumberModal(context),
+          onTap: () => _showUserProfileModal(context),
           borderRadius: BorderRadius.circular(8),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
@@ -98,23 +147,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 CircleAvatar(
                   radius: 16,
                   backgroundColor: isBot ? const Color(0xFF03DAC6) : const Color(0xFF7C4DFF),
+                  backgroundImage: (!isBot && _avatarUrl != null && _avatarUrl!.isNotEmpty)
+                      ? NetworkImage(_avatarUrl!)
+                      : null,
                   child: isBot
                       ? const Icon(Icons.smart_toy_outlined, color: Colors.black, size: 18)
-                      : Text(
-                          widget.userName.isNotEmpty ? widget.userName[0].toUpperCase() : '?',
-                          style: const TextStyle(color: Colors.white, fontSize: 14),
-                        ),
+                      : ((_avatarUrl == null || _avatarUrl!.isEmpty)
+                          ? Text(
+                              _displayName.isNotEmpty ? _displayName[0].toUpperCase() : '?',
+                              style: const TextStyle(color: Colors.white, fontSize: 14),
+                            )
+                          : null),
                 ),
                 const SizedBox(width: 8),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.userName,
-                      style: const TextStyle(fontSize: 14),
+                      _displayName,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                     ),
                     Row(
                       children: [
+                        if (_userHandle != null && _userHandle!.isNotEmpty && _userHandle != _displayName) ...[
+                          Text(
+                            '@$_userHandle • ',
+                            style: const TextStyle(fontSize: 10, color: Color(0xFF00E5FF)),
+                          ),
+                        ],
                         Icon(
                           chatState.isConnected ? Icons.lock : Icons.lock_open,
                           size: 9,
@@ -281,6 +341,147 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showUserProfileModal(BuildContext context) {
+    final isBot = widget.userId == 'bot';
+    final hasAvatar = !isBot && _avatarUrl != null && _avatarUrl!.isNotEmpty;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF161626),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+
+              // Аватарка
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF00E5FF), Color(0xFF7C4DFF)],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF00E5FF).withOpacity(0.3),
+                      blurRadius: 16,
+                      spreadRadius: 2,
+                    ),
+                  ],
+                ),
+                child: CircleAvatar(
+                  radius: 42,
+                  backgroundColor: const Color(0xFF1E1E2E),
+                  backgroundImage: hasAvatar ? NetworkImage(_avatarUrl!) : null,
+                  child: !hasAvatar
+                      ? (isBot
+                          ? const Icon(Icons.smart_toy_outlined, color: Color(0xFF00E5FF), size: 40)
+                          : Text(
+                              _displayName.isNotEmpty ? _displayName[0].toUpperCase() : '?',
+                              style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold),
+                            ))
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Отображаемое имя
+              Text(
+                _displayName,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+
+              // Никнейм @handle
+              if (_userHandle != null && _userHandle!.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '@$_userHandle • Никнейм',
+                    style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                ),
+
+              // Описание профиля / Bio
+              if (_bio != null && _bio!.trim().isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.05),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white.withOpacity(0.08)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('“ ', style: TextStyle(color: Color(0xFF00E5FF), fontSize: 16, fontWeight: FontWeight.bold)),
+                      Expanded(
+                        child: Text(
+                          _bio!,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 18),
+
+              // Кнопка кода безопасности E2E
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF03DAC6),
+                  side: const BorderSide(color: Color(0xFF03DAC6), width: 1.2),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                ),
+                icon: const Icon(Icons.verified_user_outlined, size: 16),
+                label: const Text('Проверить Safety Number (E2E)'),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _showSafetyNumberModal(context);
+                },
+              ),
+              const SizedBox(height: 10),
+            ],
+          ),
         ),
       ),
     );

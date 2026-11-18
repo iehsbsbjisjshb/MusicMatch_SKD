@@ -201,11 +201,25 @@ func (h *Hub) IsOnline(userID string) bool {
 	return ok
 }
 
+// Broadcast отправляет сообщение всем активным клиентам
+func (h *Hub) Broadcast(msg models.WSMessage) {
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+	h.RLock()
+	defer h.RUnlock()
+	for _, client := range h.clients {
+		client.SafeSend(data)
+	}
+}
+
 type UserChatInfo struct {
 	ID          string `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name,omitempty"`
 	AvatarURL   string `json:"avatar_url,omitempty"`
+	Bio         string `json:"bio,omitempty"`
 	IsOnline    bool   `json:"is_online"`
 }
 
@@ -256,19 +270,21 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 
 		// Ищем по юзернейму или отображаемому имени, НИКОГДА по email (защита от утечки PII)
 		rows, err = db.DB.Query(
-			"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, '') FROM users WHERE id != ? AND (LOWER(username) LIKE LOWER(?) ESCAPE '\\' OR LOWER(display_name) LIKE LOWER(?) ESCAPE '\\') ORDER BY username ASC LIMIT 20",
+			"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id != ? AND (LOWER(username) LIKE LOWER(?) ESCAPE '\\' OR LOWER(display_name) LIKE LOWER(?) ESCAPE '\\') ORDER BY username ASC LIMIT 20",
 			callerID, pattern, pattern,
 		)
 	} else {
-		// Возвращаем только пользователей, с которыми есть история сообщений
+		// Возвращаем пользователей, с которыми есть диалог или другие зарегистрированные пользователи для общения
 		rows, err = db.DB.Query(`
-			SELECT DISTINCT u.id, u.username, COALESCE(u.display_name, ''), COALESCE(u.avatar_url, '') FROM users u
-			WHERE u.id IN (
-				SELECT sender_id FROM messages WHERE recipient_id = ?
-				UNION
-				SELECT recipient_id FROM messages WHERE sender_id = ?
-			) AND u.id != ?
-			ORDER BY u.username ASC LIMIT 50
+			SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users
+			WHERE id != ?
+			ORDER BY (
+				CASE WHEN id IN (
+					SELECT sender_id FROM messages WHERE recipient_id = ?
+					UNION
+					SELECT recipient_id FROM messages WHERE sender_id = ?
+				) THEN 0 ELSE 1 END
+			), username ASC LIMIT 50
 		`, callerID, callerID, callerID)
 	}
 
@@ -282,7 +298,7 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	users := make([]UserChatInfo, 0)
 	for rows.Next() {
 		var u UserChatInfo
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL); err == nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.Bio); err == nil {
 			if u.DisplayName == "" {
 				u.DisplayName = u.Username
 			}

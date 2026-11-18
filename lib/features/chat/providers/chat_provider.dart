@@ -38,22 +38,56 @@ String sanitizeMessageContent(String input) {
 class RegisteredChatUser {
   final String id;
   final String username;
+  final String displayName;
+  final String avatarUrl;
+  final String bio;
   final String email;
   final bool isOnline;
 
   const RegisteredChatUser({
     required this.id,
     required this.username,
+    this.displayName = '',
+    this.avatarUrl = '',
+    this.bio = '',
     required this.email,
     required this.isOnline,
   });
 
+  String get effectiveName {
+    if (displayName.trim().isNotEmpty) return displayName.trim();
+    return username;
+  }
+
   factory RegisteredChatUser.fromJson(Map<String, dynamic> json) => RegisteredChatUser(
         id: json['id'] as String? ?? '',
         username: json['username'] as String? ?? 'Пользователь',
+        displayName: json['display_name'] as String? ?? '',
+        avatarUrl: json['avatar_url'] as String? ?? '',
+        bio: json['bio'] as String? ?? '',
         email: json['email'] as String? ?? '',
         isOnline: json['is_online'] as bool? ?? false,
       );
+
+  RegisteredChatUser copyWith({
+    String? id,
+    String? username,
+    String? displayName,
+    String? avatarUrl,
+    String? bio,
+    String? email,
+    bool? isOnline,
+  }) {
+    return RegisteredChatUser(
+      id: id ?? this.id,
+      username: username ?? this.username,
+      displayName: displayName ?? this.displayName,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      bio: bio ?? this.bio,
+      email: email ?? this.email,
+      isOnline: isOnline ?? this.isOnline,
+    );
+  }
 }
 
 class ChatState {
@@ -237,6 +271,41 @@ class ChatNotifier extends StateNotifier<ChatState> {
                       : MessageStatus.sent,
                 );
               }
+            } else if (type == 'profile_updated') {
+              try {
+                final rawPayload = data['payload'] as String? ?? '{}';
+                final pData = json.decode(rawPayload) as Map<String, dynamic>;
+                final targetId = pData['user_id'] as String? ?? data['from'] as String?;
+                final newDisplayName = pData['display_name'] as String? ?? '';
+                final newAvatarUrl = pData['avatar_url'] as String? ?? '';
+                final newBio = pData['bio'] as String? ?? '';
+                if (targetId != null && targetId.isNotEmpty) {
+                  final updatedAvailable = state.availableUsers.map((u) {
+                    if (u.id == targetId) {
+                      return u.copyWith(
+                        displayName: newDisplayName,
+                        avatarUrl: newAvatarUrl,
+                        bio: newBio,
+                      );
+                    }
+                    return u;
+                  }).toList();
+                  final updatedSearch = state.searchResults?.map((u) {
+                    if (u.id == targetId) {
+                      return u.copyWith(
+                        displayName: newDisplayName,
+                        avatarUrl: newAvatarUrl,
+                        bio: newBio,
+                      );
+                    }
+                    return u;
+                  }).toList();
+                  state = state.copyWith(
+                    availableUsers: updatedAvailable,
+                    searchResults: updatedSearch,
+                  );
+                }
+              } catch (_) {}
             }
           } catch (_) {}
         },

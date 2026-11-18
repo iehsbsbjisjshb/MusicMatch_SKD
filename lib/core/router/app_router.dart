@@ -86,7 +86,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             builder: (context, state) {
               final userId = state.pathParameters['userId']!;
               final userName = state.uri.queryParameters['name'] ?? 'Unknown';
-              return ChatScreen(userId: userId, userName: userName);
+              final userHandle = state.uri.queryParameters['username'];
+              final avatarUrl = state.uri.queryParameters['avatar'];
+              final bio = state.uri.queryParameters['bio'];
+              return ChatScreen(
+                userId: userId,
+                userName: userName,
+                userHandle: userHandle,
+                avatarUrl: avatarUrl,
+                bio: bio,
+              );
             },
           ),
         ],

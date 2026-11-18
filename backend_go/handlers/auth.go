@@ -249,8 +249,48 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-// Получить себя: GET /auth/me или GET /profile
+// Получить данные текущего пользователя или любого пользователя по ID / Username: GET /auth/me или GET /profile?user_id={id}
 func MeHandler(w http.ResponseWriter, r *http.Request) {
+	// 1. Если передан user_id или id или username, возвращаем публичный профиль без требования токена
+	targetID := r.URL.Query().Get("user_id")
+	if targetID == "" {
+		targetID = r.URL.Query().Get("id")
+	}
+	targetUsername := r.URL.Query().Get("username")
+
+	if targetID != "" || targetUsername != "" {
+		var u models.User
+		var qErr error
+		if targetID != "" {
+			qErr = db.DB.QueryRow(
+				"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id = ? LIMIT 1",
+				targetID,
+			).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.Bio)
+		} else {
+			qErr = db.DB.QueryRow(
+				"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
+				strings.TrimPrefix(targetUsername, "@"),
+			).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.Bio)
+		}
+		if qErr != nil {
+			sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
+			return
+		}
+		if u.DisplayName == "" {
+			u.DisplayName = u.Username
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{
+			"user_id":      u.ID,
+			"username":     u.Username,
+			"display_name": u.DisplayName,
+			"avatar_url":   u.AvatarURL,
+			"bio":          u.Bio,
+		})
+		return
+	}
+
+	// 2. Иначе получаем свой профиль по токену
 	tokenStr := r.URL.Query().Get("token")
 	if tokenStr == "" {
 		authHeader := r.Header.Get("Authorization")
@@ -369,6 +409,21 @@ func UpdateProfileHandler(w http.ResponseWriter, r *http.Request) {
 	if user.DisplayName == "" {
 		user.DisplayName = user.Username
 	}
+
+	// Оповещаем всех клиентов через WebSocket о синхронизации профиля в реальном времени
+	syncPayload, _ := json.Marshal(map[string]interface{}{
+		"user_id":      user.ID,
+		"username":     user.Username,
+		"display_name": user.DisplayName,
+		"avatar_url":   user.AvatarURL,
+		"bio":          user.Bio,
+	})
+	ChatHub.Broadcast(models.WSMessage{
+		Type:      "profile_updated",
+		From:      user.ID,
+		Payload:   string(syncPayload),
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	})
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{

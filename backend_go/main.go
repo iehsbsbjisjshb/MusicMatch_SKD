@@ -100,6 +100,7 @@ func main() {
 
 	// Matching эндпоинты
 	mux.HandleFunc("/matching/score", apiLimiter.Limit(handlers.MatchScoreHandler))
+	mux.HandleFunc("/matching/candidates", apiLimiter.Limit(handlers.MatchCandidatesHandler))
 	mux.HandleFunc("/matching/candidates/", apiLimiter.Limit(handlers.MatchCandidatesHandler))
 
 	// Music эндпоинты (защищены apiLimiter)
