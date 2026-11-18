@@ -202,9 +202,11 @@ func (h *Hub) IsOnline(userID string) bool {
 }
 
 type UserChatInfo struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	IsOnline bool   `json:"is_online"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	IsOnline    bool   `json:"is_online"`
 }
 
 // GET /chat/users?q={search_query}
@@ -252,15 +254,15 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 		escapedQ = strings.ReplaceAll(escapedQ, `_`, `\_`)
 		pattern := "%" + escapedQ + "%"
 
-		// Ищем ТОЛЬКО по юзернейму, НИКОГДА по email (защита от утечки PII)
+		// Ищем по юзернейму или отображаемому имени, НИКОГДА по email (защита от утечки PII)
 		rows, err = db.DB.Query(
-			"SELECT id, username FROM users WHERE id != ? AND LOWER(username) LIKE LOWER(?) ESCAPE '\\' ORDER BY username ASC LIMIT 20",
-			callerID, pattern,
+			"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, '') FROM users WHERE id != ? AND (LOWER(username) LIKE LOWER(?) ESCAPE '\\' OR LOWER(display_name) LIKE LOWER(?) ESCAPE '\\') ORDER BY username ASC LIMIT 20",
+			callerID, pattern, pattern,
 		)
 	} else {
 		// Возвращаем только пользователей, с которыми есть история сообщений
 		rows, err = db.DB.Query(`
-			SELECT DISTINCT u.id, u.username FROM users u
+			SELECT DISTINCT u.id, u.username, COALESCE(u.display_name, ''), COALESCE(u.avatar_url, '') FROM users u
 			WHERE u.id IN (
 				SELECT sender_id FROM messages WHERE recipient_id = ?
 				UNION
@@ -280,7 +282,10 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	users := make([]UserChatInfo, 0)
 	for rows.Next() {
 		var u UserChatInfo
-		if err := rows.Scan(&u.ID, &u.Username); err == nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL); err == nil {
+			if u.DisplayName == "" {
+				u.DisplayName = u.Username
+			}
 			u.IsOnline = ChatHub.IsOnline(u.ID)
 			users = append(users, u)
 		}

@@ -95,6 +95,16 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("UPDATE users SET normalized_email = LOWER(email) WHERE normalized_email = '' OR normalized_email IS NULL")
 	}
 
+	// Миграция: добавляем display_name, avatar_url, bio для кастомизации профиля
+	var hasDisplayName int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='display_name'").Scan(&hasDisplayName)
+	if hasDisplayName == 0 {
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN display_name TEXT DEFAULT ''")
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT ''")
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''")
+		_, _ = DB.Exec("UPDATE users SET display_name = username WHERE display_name = '' OR display_name IS NULL")
+	}
+
 	return nil
 }
 

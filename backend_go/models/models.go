@@ -7,6 +7,9 @@ type User struct {
 	ID             string    `json:"id"`
 	Email          string    `json:"email"`
 	Username       string    `json:"username"`
+	DisplayName    string    `json:"display_name"`
+	AvatarURL      string    `json:"avatar_url"`
+	Bio            string    `json:"bio"`
 	HashedPassword string    `json:"-"`
 	PublicKey      string    `json:"public_key"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -14,12 +17,13 @@ type User struct {
 
 // Запросы и ответы авторизации
 type RegisterRequest struct {
-	Email     string `json:"email"`
-	Username  string `json:"username"`
-	Password  string `json:"password"`
-	PublicKey string `json:"public_key"`
-	Website   string `json:"website,omitempty"`  // Honeypot ловушка для ботов
-	BotTrap   string `json:"bot_trap,omitempty"` // Дополнительная ловушка
+	Email       string `json:"email"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"`
+	Password    string `json:"password"`
+	PublicKey   string `json:"public_key"`
+	Website     string `json:"website,omitempty"`  // Honeypot ловушка для ботов
+	BotTrap     string `json:"bot_trap,omitempty"` // Дополнительная ловушка
 }
 
 type LoginRequest struct {
@@ -32,7 +36,16 @@ type AuthResponse struct {
 	TokenType   string `json:"token_type"`
 	UserID      string `json:"user_id"`
 	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	AvatarURL   string `json:"avatar_url"`
+	Bio         string `json:"bio"`
 	Email       string `json:"email"`
+}
+
+type UpdateProfileRequest struct {
+	DisplayName string `json:"display_name"`
+	AvatarURL   string `json:"avatar_url"`
+	Bio         string `json:"bio"`
 }
 
 // Сообщения чата

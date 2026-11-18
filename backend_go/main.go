@@ -88,6 +88,8 @@ func main() {
 	))
 	mux.HandleFunc("/auth/login", authLimiter.Limit(handlers.LoginHandler))
 	mux.HandleFunc("/auth/me", apiLimiter.Limit(handlers.MeHandler))
+	mux.HandleFunc("/profile", apiLimiter.Limit(handlers.ProfileHandler))
+	mux.HandleFunc("/profile/update", apiLimiter.Limit(handlers.UpdateProfileHandler))
 
 	// WebSocket Чат (E2E Relay) - защищен apiLimiter при установлении соединения
 	mux.HandleFunc("/messaging/ws", apiLimiter.Limit(handlers.WebSocketHandler))

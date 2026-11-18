@@ -151,10 +151,15 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	userID := uuid.New().String()
 	now := time.Now()
 
-	// 6. Сохранение пользователя с сохранением normalized_email
+	displayName := strings.TrimSpace(req.DisplayName)
+	if displayName == "" {
+		displayName = req.Username
+	}
+
+	// 6. Сохранение пользователя с сохранением normalized_email и данных профиля
 	_, err = db.DB.Exec(
-		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at, normalized_email) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		userID, req.Email, req.Username, string(hash), req.PublicKey, now, normEmail,
+		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at, normalized_email, display_name, avatar_url, bio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '')",
+		userID, req.Email, req.Username, string(hash), req.PublicKey, now, normEmail, displayName,
 	)
 	if err != nil {
 		sendJSONError(w, "Ошибка сохранения пользователя", http.StatusInternalServerError)
@@ -172,6 +177,9 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		TokenType:   "bearer",
 		UserID:      userID,
 		Username:    req.Username,
+		DisplayName: displayName,
+		AvatarURL:   "",
+		Bio:         "",
 		Email:       req.Email,
 	}
 
@@ -197,9 +205,9 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	var user models.User
 	err := db.DB.QueryRow(
-		"SELECT id, email, username, hashed_password FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
+		"SELECT id, email, username, hashed_password, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
 		identifier, identifier,
-	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword)
+	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.DisplayName, &user.AvatarURL, &user.Bio)
 
 	if err == sql.ErrNoRows {
 		sendJSONError(w, "Неверный логин или пароль", http.StatusUnauthorized)
@@ -221,11 +229,18 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if user.DisplayName == "" {
+		user.DisplayName = user.Username
+	}
+
 	resp := models.AuthResponse{
 		AccessToken: token,
 		TokenType:   "bearer",
 		UserID:      user.ID,
 		Username:    user.Username,
+		DisplayName: user.DisplayName,
+		AvatarURL:   user.AvatarURL,
+		Bio:         user.Bio,
 		Email:       user.Email,
 	}
 
@@ -234,7 +249,7 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-// Получить себя: GET /auth/me
+// Получить себя: GET /auth/me или GET /profile
 func MeHandler(w http.ResponseWriter, r *http.Request) {
 	tokenStr := r.URL.Query().Get("token")
 	if tokenStr == "" {
@@ -259,19 +274,121 @@ func MeHandler(w http.ResponseWriter, r *http.Request) {
 
 	var user models.User
 	err = db.DB.QueryRow(
-		"SELECT id, email, username FROM users WHERE id = ? LIMIT 1",
+		"SELECT id, email, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id = ? LIMIT 1",
 		userID,
-	).Scan(&user.ID, &user.Email, &user.Username)
+	).Scan(&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.AvatarURL, &user.Bio)
 
 	if err != nil {
 		sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
 		return
 	}
 
+	if user.DisplayName == "" {
+		user.DisplayName = user.Username
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
-		"user_id":  user.ID,
-		"username": user.Username,
-		"email":    user.Email,
+		"user_id":      user.ID,
+		"username":     user.Username,
+		"display_name": user.DisplayName,
+		"avatar_url":   user.AvatarURL,
+		"bio":          user.Bio,
+		"email":        user.Email,
 	})
+}
+
+// Обновить профиль (отображаемое имя, аватарка, описание): PUT /profile или POST /profile/update
+func UpdateProfileHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut && r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+
+	tokenStr := r.URL.Query().Get("token")
+	if tokenStr == "" {
+		authHeader := r.Header.Get("Authorization")
+		if strings.HasPrefix(authHeader, "Bearer ") {
+			tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+		}
+	}
+
+	if tokenStr == "" {
+		sendJSONError(w, "Токен отсутствует", http.StatusUnauthorized)
+		return
+	}
+
+	claims, err := VerifyToken(tokenStr)
+	if err != nil {
+		sendJSONError(w, "Невалидный токен", http.StatusUnauthorized)
+		return
+	}
+
+	userID, ok := claims["sub"].(string)
+	if !ok || userID == "" {
+		sendJSONError(w, "Невалидный ID пользователя в токене", http.StatusUnauthorized)
+		return
+	}
+
+	var req models.UpdateProfileRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		sendJSONError(w, "Некорректный JSON запрос", http.StatusBadRequest)
+		return
+	}
+
+	displayName := strings.TrimSpace(req.DisplayName)
+	if len(displayName) > 50 {
+		displayName = displayName[:50]
+	}
+
+	bio := strings.TrimSpace(req.Bio)
+	if len(bio) > 500 {
+		bio = bio[:500]
+	}
+
+	avatarURL := strings.TrimSpace(req.AvatarURL)
+	if len(avatarURL) > 2000 {
+		avatarURL = avatarURL[:2000]
+	}
+
+	_, err = db.DB.Exec(
+		"UPDATE users SET display_name = ?, avatar_url = ?, bio = ? WHERE id = ?",
+		displayName, avatarURL, bio, userID,
+	)
+	if err != nil {
+		sendJSONError(w, "Ошибка обновления профиля: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var user models.User
+	_ = db.DB.QueryRow(
+		"SELECT id, email, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id = ? LIMIT 1",
+		userID,
+	).Scan(&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.AvatarURL, &user.Bio)
+
+	if user.DisplayName == "" {
+		user.DisplayName = user.Username
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"user_id":      user.ID,
+		"username":     user.Username,
+		"display_name": user.DisplayName,
+		"avatar_url":   user.AvatarURL,
+		"bio":          user.Bio,
+		"email":        user.Email,
+	})
+}
+
+// ProfileHandler диспетчеризует GET и PUT/POST на /profile
+func ProfileHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		MeHandler(w, r)
+	case http.MethodPut, http.MethodPost:
+		UpdateProfileHandler(w, r)
+	default:
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+	}
 }
