@@ -14,6 +14,7 @@ class Track {
   final String? musicBrainzId; // MBID для получения доп. метаданных
   final List<String> genres;
   final bool isLiked;
+  final String source; // 'youtube' или 'soundcloud'
 
   const Track({
     required this.id,
@@ -26,6 +27,7 @@ class Track {
     this.musicBrainzId,
     this.genres = const [],
     this.isLiked = false,
+    this.source = 'youtube',
   });
 
   Track copyWith({
@@ -39,6 +41,7 @@ class Track {
     String? musicBrainzId,
     List<String>? genres,
     bool? isLiked,
+    String? source,
   }) {
     return Track(
       id: id ?? this.id,
@@ -51,27 +54,33 @@ class Track {
       musicBrainzId: musicBrainzId ?? this.musicBrainzId,
       genres: genres ?? this.genres,
       isLiked: isLiked ?? this.isLiked,
+      source: source ?? this.source,
     );
   }
 
-  /// Парсинг из ответа YouTube Music API (через наш бэкенд)
+  /// Парсинг из ответа YouTube Music API / SoundCloud (через наш бэкенд)
   factory Track.fromBackendJson(Map<String, dynamic> json) {
+    final rawId = (json['id'] ?? json['videoId']) as String? ?? '';
+    final rawSource = json['source'] as String?;
+    final source = rawSource ?? (rawId.startsWith('sc_') ? 'soundcloud' : 'youtube');
+
     return Track(
-      id: json['id'] as String,
-      title: json['title'] as String,
+      id: rawId,
+      title: json['title'] as String? ?? 'Unknown Track',
       artist: (json['artists'] as List?)
               ?.map((a) => a['name'] as String)
               .join(', ') ??
           json['artist'] as String? ??
-          'Unknown',
+          'Unknown Artist',
       album: json['album']?['name'] as String?,
-      thumbnailUrl: (json['thumbnails'] as List?)?.last['url'] as String?,
+      thumbnailUrl: (json['thumbnails'] as List?)?.last['url'] as String? ?? json['thumbnailUrl'] as String?,
       duration: Duration(
         seconds: int.tryParse(json['duration_seconds']?.toString() ?? '0') ?? 0,
       ),
-      youtubeId: json['videoId'] as String?,
+      youtubeId: (json['videoId'] as String?) ?? rawId,
       musicBrainzId: json['mbid'] as String?,
       genres: (json['genres'] as List?)?.cast<String>() ?? [],
+      source: source,
     );
   }
 
@@ -86,6 +95,7 @@ class Track {
         'musicBrainzId': musicBrainzId,
         'genres': genres,
         'isLiked': isLiked,
+        'source': source,
       };
 
   @override

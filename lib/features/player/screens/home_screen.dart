@@ -347,11 +347,54 @@ class _TrackTile extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(
-        track.artist,
-        style: const TextStyle(color: Colors.white54, fontSize: 11),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      subtitle: Row(
+        children: [
+          if (track.source == 'soundcloud') ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF5500).withValues(alpha: 0.22),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: const Color(0xFFFF5500).withValues(alpha: 0.6), width: 0.8),
+              ),
+              child: const Text(
+                'SoundCloud',
+                style: TextStyle(
+                  color: Color(0xFFFF7733),
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ] else ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF0000).withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: const Color(0xFFFF3333).withValues(alpha: 0.5), width: 0.8),
+              ),
+              child: const Text(
+                'YouTube',
+                style: TextStyle(
+                  color: Color(0xFFFF5555),
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          Expanded(
+            child: Text(
+              track.artist,
+              style: const TextStyle(color: Colors.white54, fontSize: 11),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

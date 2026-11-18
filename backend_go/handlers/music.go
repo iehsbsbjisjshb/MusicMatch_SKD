@@ -41,7 +41,7 @@ var (
 	ytdlpPath         string
 	ytmHTTPClient     = &http.Client{Timeout: 15 * time.Second}
 	reSizeRegex       = regexp.MustCompile(`=w\d+-h\d+`)
-	validVideoIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]{5,32}$`)
+	validVideoIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_:-]{3,64}$`)
 
 	// Выделенный HTTP-клиент с пулом постоянных соединений (Keep-Alive, HTTP/2)
 	audioProxyClient = &http.Client{
@@ -321,6 +321,7 @@ func searchYouTubeMusic(query string, limit int) ([]models.Track, error) {
 				ThumbnailURL:    thumbURL,
 				DurationSeconds: durationSec,
 				Genres:          []string{},
+				Source:          "youtube",
 			})
 
 			if limit > 0 && len(tracks) >= limit {
@@ -406,6 +407,7 @@ func searchYouTubeFallback(query string, limit int) ([]models.Track, error) {
 			ThumbnailURL:    thumbURL,
 			DurationSeconds: item.Duration,
 			Genres:          []string{},
+			Source:          "youtube",
 		})
 	}
 
@@ -413,16 +415,169 @@ func searchYouTubeFallback(query string, limit int) ([]models.Track, error) {
 	return tracks, nil
 }
 
-// Главная функция поиска музыки
-func searchMusic(query string, limit int) ([]models.Track, error) {
-	// Сначала пробуем прямой поиск по YouTube Music (фильтр "Песни")
-	tracks, err := searchYouTubeMusic(query, limit)
-	if err == nil && len(tracks) > 0 {
-		return tracks, nil
+// Поиск треков через SoundCloud API (через yt-dlp scsearch)
+func searchSoundCloud(query string, limit int) ([]models.Track, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 15
 	}
 
-	log.Printf("[Music] YouTube Music API запрос вернул: %v. Используем резервный поиск...", err)
-	return searchYouTubeFallback(query, limit)
+	searchTarget := fmt.Sprintf("scsearch%d:%s", limit, query)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, ytdlpPath, searchTarget, "--dump-json", "--flat-playlist", "--no-warnings")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	var tracks []models.Track
+	scanner := bufio.NewScanner(stdout)
+	buf := make([]byte, 256*1024)
+	scanner.Buffer(buf, 2*1024*1024)
+
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		var item struct {
+			ID         interface{} `json:"id"`
+			Title      string      `json:"title"`
+			Uploader   string      `json:"uploader"`
+			Artist     string      `json:"artist"`
+			Duration   float64     `json:"duration"`
+			Thumbnails []struct {
+				URL    string `json:"url"`
+				Width  int    `json:"width"`
+				Height int    `json:"height"`
+			} `json:"thumbnails"`
+		}
+
+		if err := json.Unmarshal(line, &item); err != nil {
+			continue
+		}
+
+		rawID := strings.TrimSpace(fmt.Sprintf("%v", item.ID))
+		if rawID == "" || rawID == "<nil>" {
+			continue
+		}
+
+		trackID := "sc_" + rawID
+		artist := strings.TrimSpace(item.Artist)
+		if artist == "" {
+			artist = strings.TrimSpace(item.Uploader)
+		}
+		if artist == "" {
+			artist = "SoundCloud"
+		}
+
+		thumbURL := ""
+		var thumbs []models.TrackThumbnail
+		for _, t := range item.Thumbnails {
+			thumbs = append(thumbs, models.TrackThumbnail{
+				URL:    t.URL,
+				Width:  t.Width,
+				Height: t.Height,
+			})
+			if t.URL != "" && (thumbURL == "" || strings.Contains(t.URL, "t500x500") || strings.Contains(t.URL, "t300x300") || strings.Contains(t.URL, "large")) {
+				thumbURL = t.URL
+			}
+		}
+		if thumbURL == "" && len(thumbs) > 0 {
+			thumbURL = thumbs[len(thumbs)-1].URL
+		}
+
+		tracks = append(tracks, models.Track{
+			ID:              trackID,
+			VideoID:         trackID,
+			Title:           item.Title,
+			Artist:          artist,
+			Artists:         []models.TrackArtist{{Name: artist}},
+			Thumbnails:      thumbs,
+			ThumbnailURL:    thumbURL,
+			DurationSeconds: int(item.Duration),
+			Genres:          []string{},
+			Source:          "soundcloud",
+		})
+	}
+
+	_ = cmd.Wait()
+	return tracks, nil
+}
+
+// Главная функция поиска музыки (комбинирует YouTube Music и SoundCloud параллельно)
+func searchMusic(query string, limit int) ([]models.Track, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+
+	var (
+		ytTracks []models.Track
+		scTracks []models.Track
+		wg       sync.WaitGroup
+	)
+
+	wg.Add(2)
+
+	// Параллельный запрос к YouTube Music
+	go func() {
+		defer wg.Done()
+		tracks, err := searchYouTubeMusic(query, limit)
+		if err != nil || len(tracks) == 0 {
+			tracks, _ = searchYouTubeFallback(query, limit)
+		}
+		for i := range tracks {
+			if tracks[i].Source == "" {
+				tracks[i].Source = "youtube"
+			}
+		}
+		ytTracks = tracks
+	}()
+
+	// Параллельный запрос к SoundCloud
+	go func() {
+		defer wg.Done()
+		scLimit := limit / 2
+		if scLimit < 5 {
+			scLimit = 5
+		}
+		tracks, err := searchSoundCloud(query, scLimit)
+		if err == nil {
+			scTracks = tracks
+		} else {
+			log.Printf("[Music] Ошибка поиска SoundCloud: %v", err)
+		}
+	}()
+
+	wg.Wait()
+
+	// Чередование результатов для баланса двух платформ (1: YouTube, 2: SoundCloud, ...)
+	var combined []models.Track
+	maxLen := len(ytTracks)
+	if len(scTracks) > maxLen {
+		maxLen = len(scTracks)
+	}
+
+	for i := 0; i < maxLen; i++ {
+		if i < len(ytTracks) {
+			combined = append(combined, ytTracks[i])
+		}
+		if i < len(scTracks) {
+			combined = append(combined, scTracks[i])
+		}
+	}
+
+	if len(combined) == 0 {
+		return nil, fmt.Errorf("треки не найдены")
+	}
+
+	if limit > 0 && len(combined) > limit {
+		combined = combined[:limit]
+	}
+
+	return combined, nil
 }
 
 // PrewarmTracks асинхронно предзагружает ссылки на поток для первых N треков
@@ -483,18 +638,38 @@ func extractAudioURL(videoID string) (string, error) {
 	item, ok := streamCache[videoID]
 	streamCacheMu.RUnlock()
 	if ok && time.Now().Before(item.expiresAt) {
-		return item.url, nil
+		if strings.HasPrefix(item.url, "local:") {
+			p := strings.TrimPrefix(item.url, "local:")
+			if fi, err := os.Stat(p); err == nil && fi.Size() > 10000 {
+				return item.url, nil
+			}
+		} else {
+			return item.url, nil
+		}
 	}
 
 	// 2. Проверяем персистентный SQLite кеш (0.5 миллисекунды)
 	if dbURL, found := db.GetCachedStreamURL(videoID); found && dbURL != "" {
-		streamCacheMu.Lock()
-		streamCache[videoID] = streamCacheItem{
-			url:       dbURL,
-			expiresAt: time.Now().Add(4 * time.Hour),
+		if strings.HasPrefix(dbURL, "local:") {
+			p := strings.TrimPrefix(dbURL, "local:")
+			if fi, err := os.Stat(p); err == nil && fi.Size() > 10000 {
+				streamCacheMu.Lock()
+				streamCache[videoID] = streamCacheItem{
+					url:       dbURL,
+					expiresAt: time.Now().Add(72 * time.Hour),
+				}
+				streamCacheMu.Unlock()
+				return dbURL, nil
+			}
+		} else {
+			streamCacheMu.Lock()
+			streamCache[videoID] = streamCacheItem{
+				url:       dbURL,
+				expiresAt: time.Now().Add(4 * time.Hour),
+			}
+			streamCacheMu.Unlock()
+			return dbURL, nil
 		}
-		streamCacheMu.Unlock()
-		return dbURL, nil
 	}
 
 	// 3. Защита от дублирующих параллельных запусков yt-dlp (Singleflight)
@@ -516,7 +691,67 @@ func extractAudioURL(videoID string) (string, error) {
 		c.wg.Done()
 	}()
 
-	// 4. Оптимизированный запуск yt-dlp (быстрый аудио-формат, android client, no-playlist)
+	// 4. SoundCloud треки (загружаем и кешируем локально для мгновенного стриминга и поддержки перемотки)
+	if strings.HasPrefix(videoID, "sc_") {
+		rawID := strings.TrimPrefix(videoID, "sc_")
+		localPath := filepath.Join("audio_cache", videoID+".m4a")
+
+		// Если файл уже скачан
+		if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 {
+			resURL := "local:" + localPath
+			exp := time.Now().Add(72 * time.Hour)
+			streamCacheMu.Lock()
+			streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: exp}
+			streamCacheMu.Unlock()
+			db.SetCachedStreamURL(videoID, resURL, exp.Unix())
+			c.val = resURL
+			return resURL, nil
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+
+		scTarget := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID)
+		tmpPath := filepath.Join("audio_cache", fmt.Sprintf("tmp_%s_%d.m4a", videoID, time.Now().UnixNano()))
+
+		cmd := exec.CommandContext(ctx, ytdlpPath,
+			"--no-warnings",
+			"-f", "bestaudio/best",
+			"-o", tmpPath,
+			scTarget,
+		)
+		var errBuf bytes.Buffer
+		cmd.Stderr = &errBuf
+
+		if err := cmd.Run(); err != nil {
+			_ = os.Remove(tmpPath)
+			c.err = fmt.Errorf("ошибка загрузки SoundCloud трека: %w (%s)", err, errBuf.String())
+			return "", c.err
+		}
+
+		if fi, err := os.Stat(tmpPath); err != nil || fi.Size() < 5000 {
+			_ = os.Remove(tmpPath)
+			c.err = fmt.Errorf("не удалось сохранить аудиопоток SoundCloud")
+			return "", c.err
+		}
+
+		_ = os.Remove(localPath)
+		if err := os.Rename(tmpPath, localPath); err != nil {
+			localPath = tmpPath
+		}
+
+		resURL := "local:" + localPath
+		exp := time.Now().Add(72 * time.Hour)
+		streamCacheMu.Lock()
+		streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: exp}
+		streamCacheMu.Unlock()
+		db.SetCachedStreamURL(videoID, resURL, exp.Unix())
+
+		c.val = resURL
+		return resURL, nil
+	}
+
+	// 5. Оптимизированный запуск yt-dlp (быстрый аудио-формат, android client, no-playlist)
 	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -618,6 +853,10 @@ func MusicStreamURLHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.HasPrefix(audioURL, "local:") {
+		audioURL = fmt.Sprintf("/music/stream/%s", videoID)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
 		"url": audioURL,
@@ -649,6 +888,19 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	audioURL, err := extractAudioURL(videoID)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Ошибка получения аудио: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if strings.HasPrefix(audioURL, "local:") {
+		localPath := strings.TrimPrefix(audioURL, "local:")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+		w.Header().Set("Content-Type", "audio/mp4")
+		http.ServeFile(w, r, localPath)
 		return
 	}
 

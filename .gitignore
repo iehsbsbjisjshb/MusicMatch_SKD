@@ -70,3 +70,4 @@ __pycache__/
 *.exe
 backend_go/server.exe
 backend_go/yt-dlp.exe
+backend_go/audio_cache/
