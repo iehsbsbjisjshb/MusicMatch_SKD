@@ -122,13 +122,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.dns_outlined, size: 20, color: Colors.white60),
-            tooltip: 'Подключение к серверу',
-            onPressed: () => showServerSettingsDialog(context, ref),
-          ),
-        ],
       ),
       body: SafeArea(
         child: Center(
@@ -152,70 +145,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                     style: TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                   const SizedBox(height: 18),
-
-                  // Индикатор подключения к серверу
-                  Consumer(
-                    builder: (context, ref, _) {
-                      final serverUrl = ref.watch(apiBaseUrlProvider);
-                      final isRemoteHost = kIsWeb &&
-                          Uri.base.host.isNotEmpty &&
-                          Uri.base.host != 'localhost' &&
-                          Uri.base.host != '127.0.0.1';
-                      final isLocalUrl =
-                          serverUrl.contains('localhost') || serverUrl.contains('127.0.0.1');
-                      final needsConfig = isRemoteHost && isLocalUrl;
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: needsConfig
-                              ? Colors.amber.shade900.withValues(alpha: 0.25)
-                              : const Color(0xFF7C4DFF).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: needsConfig
-                                ? Colors.amber.shade400
-                                : const Color(0xFF7C4DFF).withValues(alpha: 0.3),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              needsConfig ? Icons.warning_amber_rounded : Icons.cloud_done_outlined,
-                              size: 16,
-                              color: needsConfig ? Colors.amber.shade300 : const Color(0xFF03DAC6),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                needsConfig
-                                    ? 'Укажите адрес бэкенда для входа'
-                                    : 'Сервер: $serverUrl',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: needsConfig ? Colors.amber.shade200 : Colors.white70,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => showServerSettingsDialog(context, ref),
-                              child: Text(
-                                needsConfig ? 'Настроить' : 'Сменить',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Color(0xFF03DAC6),
-                                  fontWeight: FontWeight.bold,
-                                  decoration: TextDecoration.underline,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
 
                   // Вкладки
                   Container(

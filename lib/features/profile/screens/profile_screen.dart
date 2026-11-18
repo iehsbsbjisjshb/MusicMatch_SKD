@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/api_config.dart';
-import '../../../core/widgets/server_settings_dialog.dart';
 
 /// Экран профиля и настроек пользователя
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -60,7 +59,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider);
-    final serverUrl = ref.watch(apiBaseUrlProvider);
 
     final username = user?.username.isNotEmpty == true ? user!.username : 'Музыкант';
     final email = user?.email.isNotEmpty == true ? user!.email : 'user@musicmatch.io';
@@ -75,13 +73,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           'Профиль и настройки',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Настройки сервера',
-            icon: const Icon(Icons.dns_outlined, color: Color(0xFF7C4DFF)),
-            onPressed: () => showServerSettingsDialog(context, ref),
-          ),
-        ],
       ),
       body: Center(
         child: ConstrainedBox(
@@ -238,38 +229,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
               const SizedBox(height: 24),
 
-              // 2. РАЗДЕЛ: СЕРВЕР И ПОДКЛЮЧЕНИЕ
-              _SectionHeader(title: 'Подключение к бэкенду'),
-              const SizedBox(height: 10),
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF161622),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white.withOpacity(0.06)),
-                ),
-                child: ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: Color(0xFF261D42),
-                    child: Icon(Icons.cloud_done, color: Color(0xFF7C4DFF)),
-                  ),
-                  title: const Text(
-                    'Активный сервер',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-                  ),
-                  subtitle: Text(
-                    serverUrl,
-                    style: const TextStyle(color: Colors.white60, fontSize: 12),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.white38),
-                  onTap: () => showServerSettingsDialog(context, ref),
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              // 3. РАЗДЕЛ: НАСТРОЙКИ МУЗЫКИ И ВОСПРОИЗВЕДЕНИЯ
+              // 2. РАЗДЕЛ: НАСТРОЙКИ МУЗЫКИ И ВОСПРОИЗВЕДЕНИЯ
               _SectionHeader(title: 'Музыка и плеер'),
               const SizedBox(height: 10),
               Container(

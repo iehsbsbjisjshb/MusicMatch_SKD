@@ -18,10 +18,6 @@ class ApiUrlNotifier extends StateNotifier<String> {
   Future<void> setUrl(String newUrl) async {
     final clean = ApiConfig.cleanUrl(newUrl);
     if (clean.isNotEmpty) {
-      final box = Hive.isBoxOpen('user_prefs')
-          ? Hive.box('user_prefs')
-          : await Hive.openBox('user_prefs');
-      await box.put('api_base_url', clean);
       state = clean;
     }
   }
@@ -56,36 +52,28 @@ class ApiConfig {
   }
 
   static String resolveBaseUrl() {
-    // 0. Проверяем query-параметр ?server=https://... в адресе страницы
+    // Автоматическая очистка устаревших сохраненных адресов туннелей из кэша браузера
+    if (kIsWeb && Hive.isBoxOpen('user_prefs')) {
+      Hive.box('user_prefs').delete('api_base_url');
+    }
+
+    // 0. Опциональный query-параметр ?server= (для отладки)
     if (kIsWeb) {
       final paramServer = Uri.base.queryParameters['server'];
       if (paramServer != null && paramServer.trim().isNotEmpty) {
-        final clean = cleanUrl(paramServer);
-        if (Hive.isBoxOpen('user_prefs')) {
-          Hive.box('user_prefs').put('api_base_url', clean);
-        }
-        return clean;
+        return cleanUrl(paramServer);
       }
     }
 
-    // 1. Проверяем сохраненный пользователем URL
-    if (Hive.isBoxOpen('user_prefs')) {
-      final saved = Hive.box('user_prefs').get('api_base_url') as String?;
-      if (saved != null && saved.trim().isNotEmpty) {
-        return cleanUrl(saved);
-      }
-    }
-
-    // 2. Проверяем аргумент сборки --dart-define=API_URL=...
+    // 1. Проверяем аргумент сборки --dart-define=API_URL=...
     if (_envUrl.isNotEmpty) {
       return cleanUrl(_envUrl);
     }
 
-    // 3. Если запущено на удаленном домене (например, Cloudflare Pages), проверяем хост
+    // 2. На удаленном веб-домене (Cloudflare Workers/Pages) всегда автоматически подключаем активный бэкенд
     if (kIsWeb) {
       final host = Uri.base.host;
       if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') {
-        // На удаленном домене автоматически используем защищенный HTTPS туннель к бэкенду
         return defaultRemoteUrl;
       }
     }
