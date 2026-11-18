@@ -18,6 +18,8 @@ type RegisterRequest struct {
 	Username  string `json:"username"`
 	Password  string `json:"password"`
 	PublicKey string `json:"public_key"`
+	Website   string `json:"website,omitempty"`  // Honeypot ловушка для ботов
+	BotTrap   string `json:"bot_trap,omitempty"` // Дополнительная ловушка
 }
 
 type LoginRequest struct {

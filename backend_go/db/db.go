@@ -51,5 +51,14 @@ func InitDB(dataSourceName string) error {
 		return fmt.Errorf("ошибка создания таблиц: %w", err)
 	}
 
+	// Миграция: добавляем колонку normalized_email для защиты от накрутки через email-алиасы
+	var hasNormalizedEmail int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='normalized_email'").Scan(&hasNormalizedEmail)
+	if hasNormalizedEmail == 0 {
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN normalized_email TEXT DEFAULT ''")
+		_, _ = DB.Exec("CREATE INDEX IF NOT EXISTS idx_users_normalized_email ON users(normalized_email)")
+		_, _ = DB.Exec("UPDATE users SET normalized_email = LOWER(email) WHERE normalized_email = '' OR normalized_email IS NULL")
+	}
+
 	return nil
 }

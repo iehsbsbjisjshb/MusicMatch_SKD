@@ -85,6 +85,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   }
 
   Future<void> _doRegister() async {
+    final cleanEmail = _regEmail.text.trim().toLowerCase();
+    if (cleanEmail.isEmpty) {
+      setState(() => _error = 'Введите email адрес');
+      return;
+    }
+    if (!RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$').hasMatch(cleanEmail)) {
+      setState(() => _error = 'Введите корректный email адрес');
+      return;
+    }
     final cleanUsername = _regName.text.trim().replaceAll('@', '');
     if (cleanUsername.length < 3 || cleanUsername.length > 20) {
       setState(() => _error = 'Юзернейм должен быть от 3 до 20 символов');
@@ -94,6 +103,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       setState(() => _error = 'Юзернейм может содержать только латинские буквы, цифры и _');
       return;
     }
+    if (RegExp(r'^[0-9]+$').hasMatch(cleanUsername)) {
+      setState(() => _error = 'Юзернейм должен содержать хотя бы одну букву');
+      return;
+    }
+    if (_regPass.text.length < 6) {
+      setState(() => _error = 'Пароль должен быть не менее 6 символов');
+      return;
+    }
+    if (_regPass.text.toLowerCase() == cleanUsername.toLowerCase()) {
+      setState(() => _error = 'Пароль не должен совпадать с юзернеймом');
+      return;
+    }
     if (_regPass.text != _regPass2.text) {
       setState(() => _error = 'Пароли не совпадают');
       return;
@@ -101,7 +122,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     setState(() { _loading = true; _error = null; });
     try {
       final user = await ref.read(authServiceProvider).register(
-        email: _regEmail.text.trim(),
+        email: cleanEmail,
         username: cleanUsername,
         password: _regPass.text,
       );

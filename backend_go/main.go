@@ -60,8 +60,10 @@ func main() {
 	mux := http.NewServeMux()
 
 	// Rate Limiters:
+	// - registerLimiter: максимум 3 регистрации подряд, затем 1 регистрация в 5 минут (защита от накрутки аккаунтов)
 	// - authLimiter: до 5 запросов сразу, затем 1 запрос в секунду (защита от брутфорса)
 	// - apiLimiter: до 60 запросов, затем 25 запросов в секунду (защита от DoS)
+	registerLimiter := middleware.NewIPRateLimiter(1.0/300.0, 3.0)
 	authLimiter := middleware.NewIPRateLimiter(1.0, 5.0)
 	apiLimiter := middleware.NewIPRateLimiter(25.0, 60.0)
 
@@ -75,7 +77,11 @@ func main() {
 	})
 
 	// Auth эндпоинты (защищены строгим rate limiting)
-	mux.HandleFunc("/auth/register", authLimiter.Limit(handlers.RegisterHandler))
+	mux.HandleFunc("/auth/register", registerLimiter.CustomLimit(
+		"Слишком много регистраций с вашего IP-адреса. В целях защиты от накрутки аккаунтов повторите попытку через 5 минут.",
+		300,
+		handlers.RegisterHandler,
+	))
 	mux.HandleFunc("/auth/login", authLimiter.Limit(handlers.LoginHandler))
 	mux.HandleFunc("/auth/me", apiLimiter.Limit(handlers.MeHandler))
 

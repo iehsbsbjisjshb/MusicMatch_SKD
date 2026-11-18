@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -163,6 +165,23 @@ func (limiter *IPRateLimiter) Limit(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Retry-After", "5")
 			w.WriteHeader(http.StatusTooManyRequests)
 			w.Write([]byte(`{"detail":"Слишком много запросов. Пожалуйста, подождите 5 секунд."}`))
+			return
+		}
+		next(w, r)
+	}
+}
+
+// CustomLimit возвращает HTTP HandlerFunc с настраиваемым сообщением и таймаутом
+func (limiter *IPRateLimiter) CustomLimit(message string, retryAfterSeconds int, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ip := getIP(r)
+		if !limiter.Allow(ip) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfterSeconds))
+			w.WriteHeader(http.StatusTooManyRequests)
+			json.NewEncoder(w).Encode(map[string]string{
+				"detail": message,
+			})
 			return
 		}
 		next(w, r)

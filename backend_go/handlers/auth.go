@@ -100,40 +100,48 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
+	// 1. Проверка honeypot-ловушки (если скрытые поля заполнены — это бот)
+	if IsBotTrapTriggered(req) {
+		sendJSONError(w, "Регистрация отклонена автоматической системой антиспам защиты", http.StatusBadRequest)
+		return
+	}
+
+	// 2. Валидация и нормализация email (отсечение временных почт и алиас-трюков)
+	normEmail, cleanEmail, err := ValidateAndNormalizeEmail(req.Email)
+	if err != nil {
+		sendJSONError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	req.Email = cleanEmail
 	req.Username = strings.TrimPrefix(strings.TrimSpace(req.Username), "@")
 
-	if req.Email == "" || req.Username == "" {
-		sendJSONError(w, "Email и юзернейм обязательны", http.StatusBadRequest)
+	// 3. Валидация юзернейма и пароля (отсечение числовых автогенераторов и слабых паролей)
+	if err := ValidateRegistrationCredentials(req.Username, req.Password); err != nil {
+		sendJSONError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	// Валидация юзернейма: 3-20 символов, только латинские буквы, цифры и подчеркивание
-	usernameRegex := regexp.MustCompile(`^[a-zA-Z0-9_]{3,20}$`)
-	if !usernameRegex.MatchString(req.Username) {
-		sendJSONError(w, "Юзернейм должен быть от 3 до 20 символов (только латинские буквы, цифры и _)", http.StatusBadRequest)
-		return
-	}
-
-	if len(req.Password) < 6 {
-		sendJSONError(w, "Пароль должен быть не менее 6 символов", http.StatusBadRequest)
-		return
-	}
-
-	// Проверка уникальности email и username (регистронезависимо)
+	// 4. Проверка уникальности email, нормализованного email (защита от Gmail dot/plus tricks) и username
 	var existingID string
-	err := db.DB.QueryRow("SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1", req.Email).Scan(&existingID)
+	err = db.DB.QueryRow(
+		"SELECT id FROM users WHERE normalized_email = ? OR LOWER(email) = LOWER(?) LIMIT 1",
+		normEmail, req.Email,
+	).Scan(&existingID)
 	if err == nil {
-		sendJSONError(w, "Этот email уже зарегистрирован", http.StatusBadRequest)
+		sendJSONError(w, "Этот email адрес (или его алиас) уже зарегистрирован", http.StatusBadRequest)
 		return
 	}
-	err = db.DB.QueryRow("SELECT id FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1", req.Username).Scan(&existingID)
+
+	err = db.DB.QueryRow(
+		"SELECT id FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
+		req.Username,
+	).Scan(&existingID)
 	if err == nil {
 		sendJSONError(w, "Юзернейм @"+req.Username+" уже занят", http.StatusBadRequest)
 		return
 	}
 
-	// Хеширование пароля
+	// 5. Хеширование пароля
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		sendJSONError(w, "Ошибка хеширования пароля", http.StatusInternalServerError)
@@ -143,9 +151,10 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	userID := uuid.New().String()
 	now := time.Now()
 
+	// 6. Сохранение пользователя с сохранением normalized_email
 	_, err = db.DB.Exec(
-		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		userID, req.Email, req.Username, string(hash), req.PublicKey, now,
+		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at, normalized_email) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		userID, req.Email, req.Username, string(hash), req.PublicKey, now, normEmail,
 	)
 	if err != nil {
 		sendJSONError(w, "Ошибка сохранения пользователя", http.StatusInternalServerError)
