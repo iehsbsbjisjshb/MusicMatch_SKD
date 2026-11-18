@@ -8,6 +8,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
 import '../providers/player_provider.dart';
+import 'vinyl_disc_widget.dart';
 
 class MiniPlayerBar extends ConsumerWidget {
   const MiniPlayerBar({super.key});
@@ -54,25 +55,11 @@ class MiniPlayerBar extends ConsumerWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Row(
                       children: [
-                        // Обложка трека
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: CachedNetworkImage(
-                            imageUrl: track.thumbnailUrl ?? '',
-                            width: 36,
-                            height: 36,
-                            fit: BoxFit.cover,
-                            errorWidget: (_, __, ___) => Container(
-                              width: 36,
-                              height: 36,
-                              color: const Color(0xFF2D2D42),
-                              child: const Icon(
-                                Icons.music_note,
-                                color: Colors.white38,
-                                size: 18,
-                              ),
-                            ),
-                          ),
+                        // Обложка трека в виде вращающегося винилового мини-диска
+                        VinylDiscWidget(
+                          imageUrl: track.thumbnailUrl,
+                          isPlaying: playerState.isPlaying,
+                          size: 38,
                         ),
                         const SizedBox(width: 10),
 

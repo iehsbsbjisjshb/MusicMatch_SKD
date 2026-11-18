@@ -8,6 +8,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../providers/player_provider.dart';
+import '../widgets/vinyl_disc_widget.dart';
 
 class PlayerScreen extends ConsumerWidget {
   const PlayerScreen({super.key});
@@ -50,38 +51,13 @@ class PlayerScreen extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Обложка (адаптивная, максимум 220px)
+                // Обложка трека в виде реалистичного вращающегося винилового диска
                 Hero(
                   tag: 'track_cover_${track.id}',
-                  child: Container(
-                    width: 220,
-                    height: 220,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF7C4DFF).withOpacity(0.25),
-                          blurRadius: 28,
-                          spreadRadius: 4,
-                          offset: const Offset(0, 12),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: CachedNetworkImage(
-                        imageUrl: track.thumbnailUrl ?? '',
-                        fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => Container(
-                          color: const Color(0xFF1E1E2E),
-                          child: const Icon(
-                            Icons.music_note,
-                            size: 60,
-                            color: Colors.white24,
-                          ),
-                        ),
-                      ),
-                    ),
+                  child: VinylDiscWidget(
+                    imageUrl: track.thumbnailUrl,
+                    isPlaying: state.isPlaying,
+                    size: 230,
                   ),
                 ),
 
