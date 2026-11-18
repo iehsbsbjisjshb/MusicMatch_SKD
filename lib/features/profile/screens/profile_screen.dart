@@ -79,12 +79,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           IconButton(
             tooltip: 'Настройки сервера',
             icon: const Icon(Icons.dns_outlined, color: Color(0xFF7C4DFF)),
-            onPressed: () {
-              showDialog(
-                context: context,
-                builder: (_) => const ServerSettingsDialog(),
-              );
-            },
+            onPressed: () => showServerSettingsDialog(context, ref),
           ),
         ],
       ),
@@ -268,12 +263,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.white38),
-                  onTap: () {
-                    showDialog(
-                      context: context,
-                      builder: (_) => const ServerSettingsDialog(),
-                    );
-                  },
+                  onTap: () => showServerSettingsDialog(context, ref),
                 ),
               ),
 
