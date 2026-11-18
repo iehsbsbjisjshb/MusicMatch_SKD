@@ -57,6 +57,10 @@ func main() {
 	}
 	log.Println("База данных SQLite подключена успешно.")
 
+	// Инициализация кеша аудиопотоков и фоновый прогрев топ-треков
+	handlers.InitStreamCache()
+	go handlers.WarmupTrending()
+
 	mux := http.NewServeMux()
 
 	// Rate Limiters:
@@ -99,6 +103,7 @@ func main() {
 	// Music эндпоинты (защищены apiLimiter)
 	mux.HandleFunc("/music/search", apiLimiter.Limit(handlers.MusicSearchHandler))
 	mux.HandleFunc("/music/stream-url", apiLimiter.Limit(handlers.MusicStreamURLHandler))
+	mux.HandleFunc("/music/prewarm", apiLimiter.Limit(handlers.MusicPrewarmHandler))
 	mux.HandleFunc("/music/recommendations", apiLimiter.Limit(handlers.MusicRecommendationsHandler))
 	mux.HandleFunc("/music/trending", apiLimiter.Limit(handlers.MusicTrendingHandler))
 	mux.HandleFunc("/music/metadata", apiLimiter.Limit(handlers.MusicMetadataHandler))

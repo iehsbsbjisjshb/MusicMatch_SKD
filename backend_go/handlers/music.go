@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"musicmatch-backend/db"
 	"musicmatch-backend/models"
 )
 
@@ -28,6 +29,12 @@ type streamCacheItem struct {
 	expiresAt time.Time
 }
 
+type callGroup struct {
+	wg  sync.WaitGroup
+	val string
+	err error
+}
+
 var (
 	streamCache       = make(map[string]streamCacheItem)
 	streamCacheMu     sync.RWMutex
@@ -35,7 +42,49 @@ var (
 	ytmHTTPClient     = &http.Client{Timeout: 15 * time.Second}
 	reSizeRegex       = regexp.MustCompile(`=w\d+-h\d+`)
 	validVideoIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]{5,32}$`)
+
+	// Выделенный HTTP-клиент с пулом постоянных соединений (Keep-Alive, HTTP/2)
+	audioProxyClient = &http.Client{
+		Timeout: 120 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        100,
+			MaxIdleConnsPerHost: 20,
+			IdleConnTimeout:     90 * time.Second,
+			DisableCompression:  true,
+			ForceAttemptHTTP2:   true,
+		},
+	}
+
+	// Дедупликация одновременных запусков yt-dlp для одного и того же видео (Singleflight)
+	inflightMu sync.Mutex
+	inflight   = make(map[string]*callGroup)
 )
+
+// InitStreamCache загружает все активные ссылки на потоки из SQLite в RAM
+func InitStreamCache() {
+	now := time.Now().Unix()
+	dbItems := db.LoadValidStreamCache(now)
+	streamCacheMu.Lock()
+	for id, item := range dbItems {
+		streamCache[id] = streamCacheItem{
+			url:       item.URL,
+			expiresAt: time.Unix(item.ExpiresAt, 0),
+		}
+	}
+	loaded := len(dbItems)
+	streamCacheMu.Unlock()
+	log.Printf("[Music Cache] Загружено %d валидных потоковых ссылок из SQLite", loaded)
+}
+
+// WarmupTrending запускается в фоне при старте сервера для предварительного прогрева топ-треков
+func WarmupTrending() {
+	time.Sleep(2 * time.Second)
+	tracks, err := searchMusic("топ чарт", 10)
+	if err == nil && len(tracks) > 0 {
+		log.Printf("[Music Warmup] Начало предварительного прогрева %d треков...", len(tracks))
+		PrewarmTracks(tracks, 10)
+	}
+}
 
 func init() {
 	// Ищем yt-dlp.exe в текущей папке или в PATH
@@ -376,31 +425,116 @@ func searchMusic(query string, limit int) ([]models.Track, error) {
 	return searchYouTubeFallback(query, limit)
 }
 
-// Извлечение прямой ссылки на аудиопоток через yt-dlp
+// PrewarmTracks асинхронно предзагружает ссылки на поток для первых N треков
+func PrewarmTracks(tracks []models.Track, max int) {
+	if len(tracks) == 0 {
+		return
+	}
+	go func() {
+		count := 0
+		for _, t := range tracks {
+			if count >= max {
+				break
+			}
+			id := strings.TrimSpace(t.VideoID)
+			if id == "" {
+				id = strings.TrimSpace(t.ID)
+			}
+			if id == "" || !validVideoIDRegex.MatchString(id) {
+				continue
+			}
+
+			// Проверяем RAM кеш
+			streamCacheMu.RLock()
+			item, ok := streamCache[id]
+			streamCacheMu.RUnlock()
+			if ok && time.Now().Before(item.expiresAt) {
+				continue
+			}
+
+			// Проверяем SQLite кеш
+			if dbURL, found := db.GetCachedStreamURL(id); found && dbURL != "" {
+				streamCacheMu.Lock()
+				streamCache[id] = streamCacheItem{
+					url:       dbURL,
+					expiresAt: time.Now().Add(4 * time.Hour),
+				}
+				streamCacheMu.Unlock()
+				continue
+			}
+
+			// Извлекаем в фоне
+			if _, err := extractAudioURL(id); err == nil {
+				count++
+			}
+		}
+	}()
+}
+
+// Извлечение прямой ссылки на аудиопоток с двухуровневым кешем (RAM + SQLite) и Singleflight
 func extractAudioURL(videoID string) (string, error) {
 	videoID = strings.TrimSpace(videoID)
 	if !validVideoIDRegex.MatchString(videoID) {
 		return "", fmt.Errorf("недопустимый формат идентификатора трека")
 	}
 
+	// 1. Проверяем сверхбыстрый RAM кеш (0 миллисекунд)
 	streamCacheMu.RLock()
 	item, ok := streamCache[videoID]
 	streamCacheMu.RUnlock()
-
 	if ok && time.Now().Before(item.expiresAt) {
 		return item.url, nil
 	}
 
+	// 2. Проверяем персистентный SQLite кеш (0.5 миллисекунды)
+	if dbURL, found := db.GetCachedStreamURL(videoID); found && dbURL != "" {
+		streamCacheMu.Lock()
+		streamCache[videoID] = streamCacheItem{
+			url:       dbURL,
+			expiresAt: time.Now().Add(4 * time.Hour),
+		}
+		streamCacheMu.Unlock()
+		return dbURL, nil
+	}
+
+	// 3. Защита от дублирующих параллельных запусков yt-dlp (Singleflight)
+	inflightMu.Lock()
+	if c, inProgress := inflight[videoID]; inProgress {
+		inflightMu.Unlock()
+		c.wg.Wait()
+		return c.val, c.err
+	}
+	c := &callGroup{}
+	c.wg.Add(1)
+	inflight[videoID] = c
+	inflightMu.Unlock()
+
+	defer func() {
+		inflightMu.Lock()
+		delete(inflight, videoID)
+		inflightMu.Unlock()
+		c.wg.Done()
+	}()
+
+	// 4. Оптимизированный запуск yt-dlp (быстрый аудио-формат, android client, no-playlist)
 	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, ytdlpPath, "-f", "bestaudio/best", "-g", videoURL)
+	cmd := exec.CommandContext(ctx, ytdlpPath,
+		"--no-playlist",
+		"--no-warnings",
+		"-f", "140/251/ba/b",
+		"--extractor-args", "youtube:player_client=android",
+		"-g",
+		videoURL,
+	)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("ошибка yt-dlp: %w", err)
+		c.err = fmt.Errorf("ошибка yt-dlp: %w", err)
+		return "", c.err
 	}
 
 	directURL := strings.TrimSpace(out.String())
@@ -410,16 +544,24 @@ func extractAudioURL(videoID string) (string, error) {
 	}
 
 	if directURL == "" {
-		return "", fmt.Errorf("ссылка на аудио не найдена")
+		c.err = fmt.Errorf("ссылка на аудио не найдена")
+		return "", c.err
 	}
 
+	exp := time.Now().Add(5 * time.Hour)
+
+	// Сохраняем в RAM кеш
 	streamCacheMu.Lock()
 	streamCache[videoID] = streamCacheItem{
 		url:       directURL,
-		expiresAt: time.Now().Add(2 * time.Hour),
+		expiresAt: exp,
 	}
 	streamCacheMu.Unlock()
 
+	// Сохраняем в SQLite кеш (для мгновенного старта после перезапусков)
+	db.SetCachedStreamURL(videoID, directURL, exp.Unix())
+
+	c.val = directURL
 	return directURL, nil
 }
 
@@ -447,6 +589,9 @@ func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"detail": fmt.Sprintf("Ошибка поиска: %s", err.Error())})
 		return
 	}
+
+	// Сразу в фоне прогреваем первые 3 трека из результатов поиска
+	PrewarmTracks(tracks, 3)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -479,6 +624,19 @@ func MusicStreamURLHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GET /music/prewarm?video_id=...
+func MusicPrewarmHandler(w http.ResponseWriter, r *http.Request) {
+	videoID := r.URL.Query().Get("video_id")
+	if videoID != "" && validVideoIDRegex.MatchString(videoID) {
+		go func(id string) {
+			_, _ = extractAudioURL(id)
+		}(videoID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]bool{"queued": true})
+}
+
 // GET /music/stream/{video_id}
 func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -503,10 +661,9 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; MusicMatch/1.0)")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := audioProxyClient.Do(req)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Ошибка прокси: %v", err), http.StatusBadGateway)
 		return
@@ -515,13 +672,15 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Range")
+	w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
+	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
 	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "public, max-age=14400, immutable")
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	} else {
-		w.Header().Set("Content-Type", "audio/webm")
+		w.Header().Set("Content-Type", "audio/mp4")
 	}
 
 	if cr := resp.Header.Get("Content-Range"); cr != "" {
@@ -532,7 +691,15 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+
+	// Немедленный сброс заголовков в сокет, чтобы плеер мгновенно начал декодирование
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+
+	// Потоковая передача данных с эффективным буфером 64 КБ
+	buf := make([]byte, 64*1024)
+	io.CopyBuffer(w, resp.Body, buf)
 }
 
 // GET /music/recommendations
@@ -557,6 +724,9 @@ func MusicRecommendationsHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("Рекомендации: %v", err)
 		tracks = []models.Track{}
+	} else {
+		// Предварительно прогреваем топ-5 рекомендаций в фоне
+		PrewarmTracks(tracks, 5)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -571,6 +741,9 @@ func MusicTrendingHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("Тренды: %v", err)
 		tracks = []models.Track{}
+	} else {
+		// Предварительно прогреваем топ-5 трендов в фоне
+		PrewarmTracks(tracks, 5)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

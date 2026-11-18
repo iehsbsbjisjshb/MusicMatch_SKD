@@ -113,17 +113,28 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // Воспроизвести трек
   // -----------------------------------------------------------
   Future<void> play(Track track, {List<Track>? queue}) async {
+    final effectiveQueue = queue ?? state.queue;
     state = state.copyWith(
       currentTrack: track,
       isLoading: true,
-      queue: queue ?? state.queue,
+      queue: effectiveQueue,
     );
 
+    // Сразу в фоне прогреваем следующий трек в очереди для мгновенного перехода
+    final currentIndex = effectiveQueue.indexOf(track);
+    if (currentIndex >= 0 && currentIndex < effectiveQueue.length - 1) {
+      final nextTrack = effectiveQueue[currentIndex + 1];
+      if (nextTrack.youtubeId != null && nextTrack.youtubeId!.isNotEmpty) {
+        _musicService.prewarm(nextTrack.youtubeId!);
+      }
+    }
+
     try {
-      // Используем прокси-URL — решает CORS в браузере, без await!
       final streamUrl = _musicService.getStreamProxyUrl(track.youtubeId!);
-      await _player.setUrl(streamUrl);
-      await _player.play();
+      final setUrlFuture = _player.setUrl(streamUrl);
+      // Немедленно переводим плеер в статус воспроизведения без ожидания
+      _player.play();
+      await setUrlFuture;
     } catch (e) {
       state = state.copyWith(isLoading: false);
       rethrow;

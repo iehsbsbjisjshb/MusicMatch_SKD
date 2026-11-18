@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -45,6 +46,13 @@ func InitDB(dataSourceName string) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, is_delivered);
 	CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(sender_id, recipient_id);
+
+	CREATE TABLE IF NOT EXISTS stream_cache (
+		video_id TEXT PRIMARY KEY,
+		direct_url TEXT NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_stream_cache_exp ON stream_cache(expires_at);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {
@@ -61,4 +69,65 @@ func InitDB(dataSourceName string) error {
 	}
 
 	return nil
+}
+
+// GetCachedStreamURL возвращает прямой URL аудиопотока из БД, если он ещё не истёк
+func GetCachedStreamURL(videoID string) (string, bool) {
+	if DB == nil {
+		return "", false
+	}
+	now := time.Now().Unix()
+	var url string
+	var expiresAt int64
+	err := DB.QueryRow("SELECT direct_url, expires_at FROM stream_cache WHERE video_id = ?", videoID).Scan(&url, &expiresAt)
+	if err != nil {
+		return "", false
+	}
+	if expiresAt <= now {
+		// Истёкший кеш
+		return "", false
+	}
+	return url, true
+}
+
+// SetCachedStreamURL сохраняет прямой URL в БД
+func SetCachedStreamURL(videoID, directURL string, expiresAt int64) {
+	if DB == nil || videoID == "" || directURL == "" {
+		return
+	}
+	_, _ = DB.Exec(
+		"INSERT INTO stream_cache (video_id, direct_url, expires_at) VALUES (?, ?, ?) ON CONFLICT(video_id) DO UPDATE SET direct_url = excluded.direct_url, expires_at = excluded.expires_at",
+		videoID, directURL, expiresAt,
+	)
+}
+
+// LoadValidStreamCache загружает все активные кешированные ссылки в память при старте
+func LoadValidStreamCache(now int64) map[string]struct {
+	URL       string
+	ExpiresAt int64
+} {
+	result := make(map[string]struct {
+		URL       string
+		ExpiresAt int64
+	})
+	if DB == nil {
+		return result
+	}
+	rows, err := DB.Query("SELECT video_id, direct_url, expires_at FROM stream_cache WHERE expires_at > ?", now)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id, url string
+		var exp int64
+		if err := rows.Scan(&id, &url, &exp); err == nil {
+			result[id] = struct {
+				URL       string
+				ExpiresAt int64
+			}{URL: url, ExpiresAt: exp}
+		}
+	}
+	return result
 }

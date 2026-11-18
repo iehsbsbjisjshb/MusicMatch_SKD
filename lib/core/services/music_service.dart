@@ -80,6 +80,17 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
+  // Предварительный прогрев потока трека на бэкенде (для мгновенного старта)
+  // -----------------------------------------------------------
+  void prewarm(String youtubeId) {
+    if (youtubeId.trim().isEmpty) return;
+    _dio.get('/music/prewarm', queryParameters: {'video_id': youtubeId}).catchError((_) {
+      // Игнорируем сетевые ошибки фонового прогрева
+      return Response(requestOptions: RequestOptions(path: ''));
+    });
+  }
+
+  // -----------------------------------------------------------
   // Рекомендации на главной странице
   // -----------------------------------------------------------
   Future<List<Track>> getRecommendations({String? mood}) async {
