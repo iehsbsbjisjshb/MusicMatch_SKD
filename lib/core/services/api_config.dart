@@ -41,7 +41,7 @@ class ApiUrlNotifier extends StateNotifier<String> {
 
 class ApiConfig {
   static const String defaultUrl = 'http://localhost:8000';
-  static const String defaultRemoteUrl = 'https://economics-potato-citations-hardware.trycloudflare.com';
+  static const String defaultRemoteUrl = 'https://trucks-notification-mason-measuring.trycloudflare.com';
   static const String _envUrl = String.fromEnvironment('API_URL', defaultValue: '');
 
   static String cleanUrl(String url) {
