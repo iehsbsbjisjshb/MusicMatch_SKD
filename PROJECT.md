@@ -29,7 +29,7 @@
 ## Milestones
 | # | Name | Scope | Dependencies | Status |
 |---|---|---|---|---|
-| 1 | Comprehensive Security Audit, Hardening & Report | Fix all R1-R4 vulnerabilities in Go backend, Flutter client, and web headers; add Go security tests; dynamically verify; generate SECURITY_AUDIT_REPORT.md | Survey complete | IN_PROGRESS |
+| 1 | Comprehensive Security Audit, Hardening & Report | Fix all R1-R4 vulnerabilities in Go backend, Flutter client, and web headers; add Go security tests; dynamically verify; generate SECURITY_AUDIT_REPORT.md | Survey complete | DONE |
 
 ## Code Layout
 - `backend_go/handlers/chat.go`: WebSocket handler, upgrader, hub, /chat/sync, /chat/users, /chat/status
