@@ -1,0 +1,103 @@
+import 'package:flutter/material.dart';
+
+class AppTheme {
+  AppTheme._();
+
+  static const _primaryColor = Color(0xFF7C4DFF); // Фиолетовый акцент
+  static const _secondaryColor = Color(0xFF00E5FF); // Неоновый циан
+  static const _surfaceDark = Color(0xFF131122);
+
+  static const glassBorderColor = Color(0x28FFFFFF); // Тонкая полупрозрачная грань
+  static const glassSurfaceColor = Color(0x66151328); // 40% матовая подложка
+  static const glassAccentGlow = Color(0x407C4DFF);
+  static const glassHighlight = Color(0x1AFFFFFF);
+
+  static final ThemeData dark = ThemeData(
+    useMaterial3: true,
+    visualDensity: VisualDensity.compact,
+    brightness: Brightness.dark,
+    colorScheme: const ColorScheme.dark(
+      primary: _primaryColor,
+      secondary: _secondaryColor,
+      surface: _surfaceDark,
+      onPrimary: Colors.white,
+      onSurface: Colors.white,
+    ),
+    scaffoldBackgroundColor: Colors.transparent, // Позволяет LiquidBackground светить сквозь экран
+    cardColor: glassSurfaceColor,
+    dialogTheme: const DialogThemeData(
+      backgroundColor: Color(0xFF161426),
+    ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      toolbarHeight: 48,
+      centerTitle: true,
+      titleTextStyle: TextStyle(
+        color: Colors.white,
+        fontSize: 16,
+        fontWeight: FontWeight.bold,
+        letterSpacing: 0.3,
+      ),
+      iconTheme: IconThemeData(color: Colors.white, size: 20),
+    ),
+    listTileTheme: const ListTileThemeData(
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 0),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      height: 52,
+      backgroundColor: Colors.transparent,
+      indicatorColor: _primaryColor.withOpacity(0.2),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600);
+        }
+        return const TextStyle(color: Colors.white38, fontSize: 11);
+      }),
+      iconTheme: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return const IconThemeData(color: _primaryColor, size: 20);
+        }
+        return const IconThemeData(color: Colors.white54, size: 20);
+      }),
+    ),
+    textTheme: const TextTheme(
+      headlineLarge: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+      headlineMedium: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+      titleLarge: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+      bodyLarge: TextStyle(color: Colors.white, fontSize: 13),
+      bodyMedium: TextStyle(color: Colors.white70, fontSize: 12),
+      labelSmall: TextStyle(color: Colors.white38, fontSize: 10),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      filled: true,
+      fillColor: Colors.white.withOpacity(0.06),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: glassBorderColor, width: 1),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: glassBorderColor, width: 1),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: _primaryColor, width: 1.5),
+      ),
+      hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: _primaryColor,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        elevation: 0,
+      ),
+    ),
+  );
+}

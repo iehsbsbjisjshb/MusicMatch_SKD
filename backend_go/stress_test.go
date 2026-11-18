@@ -1,0 +1,43 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestMusicEndpointsStress(t *testing.T) {
+	const concurrentRequests = 50
+	const urlSearch = "http://localhost:8000/music/search?q=test"
+	const urlStream = "http://localhost:8000/music/stream-url?v=test_id"
+
+	var wg sync.WaitGroup
+	wg.Add(concurrentRequests * 2)
+
+	start := time.Now()
+	for i := 0; i < concurrentRequests; i++ {
+		go func() {
+			defer wg.Done()
+			resp, err := http.Get(urlSearch)
+			if err != nil {
+				t.Errorf("Search request failed: %v", err)
+				return
+			}
+			resp.Body.Close()
+		}()
+		go func() {
+			defer wg.Done()
+			resp, err := http.Get(urlStream)
+			if err != nil {
+				t.Errorf("Stream request failed: %v", err)
+				return
+			}
+			resp.Body.Close()
+		}()
+	}
+	wg.Wait()
+	duration := time.Since(start)
+	fmt.Printf("Finished %d concurrent requests in %v\n", concurrentRequests*2, duration)
+}

@@ -1,0 +1,1306 @@
+package handlers
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"musicmatch-backend/db"
+	"musicmatch-backend/models"
+)
+
+// Кеш для прямых ссылок на аудиопотоки
+type streamCacheItem struct {
+	url       string
+	expiresAt time.Time
+}
+
+type callGroup struct {
+	wg  sync.WaitGroup
+	val string
+	err error
+}
+
+var (
+	streamCache       = make(map[string]streamCacheItem)
+	streamCacheMu     sync.RWMutex
+	ytdlpPath         string
+	ytmHTTPClient     = &http.Client{Timeout: 15 * time.Second}
+	reSizeRegex       = regexp.MustCompile(`=w\d+-h\d+`)
+	validVideoIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_:-]{3,64}$`)
+
+	// Выделенный HTTP-клиент с пулом постоянных соединений (Keep-Alive, HTTP/2)
+	audioProxyClient = &http.Client{
+		Timeout: 120 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        100,
+			MaxIdleConnsPerHost: 20,
+			IdleConnTimeout:     90 * time.Second,
+			DisableCompression:  true,
+			ForceAttemptHTTP2:   true,
+		},
+	}
+
+	// Дедупликация одновременных запусков yt-dlp для одного и того же видео (Singleflight)
+	inflightMu sync.Mutex
+	inflight   = make(map[string]*callGroup)
+
+	// Кеш ленты рекомендаций и трендов в RAM
+	homeFeedCache   = make(map[string][]models.Track)
+	homeFeedCacheMu sync.RWMutex
+)
+
+// InitStreamCache загружает все активные ссылки на потоки из SQLite в RAM
+func InitStreamCache() {
+	now := time.Now().Unix()
+	dbItems := db.LoadValidStreamCache(now)
+	streamCacheMu.Lock()
+	for id, item := range dbItems {
+		streamCache[id] = streamCacheItem{
+			url:       item.URL,
+			expiresAt: time.Unix(item.ExpiresAt, 0),
+		}
+	}
+	loaded := len(dbItems)
+	streamCacheMu.Unlock()
+	log.Printf("[Music Cache] Загружено %d валидных потоковых ссылок из SQLite", loaded)
+}
+
+// WarmupTrending запускается в фоне при старте сервера для предварительного прогрева топ-треков
+func WarmupTrending() {
+	time.Sleep(1 * time.Second)
+	log.Println("[Music Warmup] Начало предварительного прогрева смешанных рекомендаций...")
+	tracks, _ := getMixedRecommendations(15)
+	if len(tracks) > 0 {
+		log.Printf("[Music Warmup] Прогрев аудиопотоков для %d треков...", len(tracks))
+		PrewarmTracks(tracks, 6)
+	}
+}
+
+func init() {
+	// Ищем yt-dlp.exe в текущей папке или в PATH
+	exeDir, err := os.Executable()
+	if err == nil {
+		localPath := filepath.Join(filepath.Dir(exeDir), "yt-dlp.exe")
+		if _, err := os.Stat(localPath); err == nil {
+			ytdlpPath = localPath
+			return
+		}
+	}
+
+	if _, err := os.Stat("yt-dlp.exe"); err == nil {
+		ytdlpPath = "yt-dlp.exe"
+		return
+	}
+
+	if p, err := exec.LookPath("yt-dlp"); err == nil {
+		ytdlpPath = p
+	} else {
+		ytdlpPath = "yt-dlp.exe"
+	}
+}
+
+// Парсинг строки длительности "3:45" или "1:02:30" в секунды
+func parseDurationString(s string) int {
+	s = strings.TrimSpace(s)
+	parts := strings.Split(s, ":")
+	if len(parts) == 2 {
+		m, _ := strconv.Atoi(parts[0])
+		sec, _ := strconv.Atoi(parts[1])
+		return m*60 + sec
+	} else if len(parts) == 3 {
+		h, _ := strconv.Atoi(parts[0])
+		m, _ := strconv.Atoi(parts[1])
+		sec, _ := strconv.Atoi(parts[2])
+		return h*3600 + m*60 + sec
+	}
+	return 0
+}
+
+// Поиск треков СПЕЦИАЛЬНО через YouTube Music API (фильтр: Songs / Песни)
+func searchYouTubeMusic(query string, limit int) ([]models.Track, error) {
+	reqBody := map[string]interface{}{
+		"context": map[string]interface{}{
+			"client": map[string]interface{}{
+				"clientName":    "WEB_REMIX",
+				"clientVersion": "1.20240101.01.00",
+				"hl":            "ru",
+				"gl":            "RU",
+			},
+		},
+		"query":  query,
+		"params": "EgWKAQIIAWoKEAUQAxAEEAkQBQ==", // Протобуф фильтра "Песни" (Songs) в YouTube Music
+	}
+
+	jsonBytes, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", "https://music.youtube.com/youtubei/v1/search", bytes.NewReader(jsonBytes))
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+	req.Header.Set("Referer", "https://music.youtube.com/")
+
+	resp, err := ytmHTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка запроса к YouTube Music: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("YouTube Music статус ответа: %d", resp.StatusCode)
+	}
+
+	var root struct {
+		Contents struct {
+			TabbedSearchResultsRenderer struct {
+				Tabs []struct {
+					TabRenderer struct {
+						Content struct {
+							SectionListRenderer struct {
+								Contents []struct {
+									MusicShelfRenderer struct {
+										Contents []struct {
+											MusicResponsiveListItemRenderer struct {
+												PlaylistItemData struct {
+													VideoID string `json:"videoId"`
+												} `json:"playlistItemData"`
+												FlexColumns []struct {
+													MusicResponsiveListItemFlexColumnRenderer struct {
+														Text struct {
+															Runs []struct {
+																Text string `json:"text"`
+															} `json:"runs"`
+														} `json:"text"`
+													} `json:"musicResponsiveListItemFlexColumnRenderer"`
+												} `json:"flexColumns"`
+												Thumbnail struct {
+													MusicThumbnailRenderer struct {
+														Thumbnail struct {
+															Thumbnails []struct {
+																URL    string `json:"url"`
+																Width  int    `json:"width"`
+																Height int    `json:"height"`
+															} `json:"thumbnails"`
+														} `json:"thumbnail"`
+													} `json:"musicThumbnailRenderer"`
+												} `json:"thumbnail"`
+											} `json:"musicResponsiveListItemRenderer"`
+										} `json:"contents"`
+									} `json:"musicShelfRenderer"`
+								} `json:"contents"`
+							} `json:"sectionListRenderer"`
+						} `json:"content"`
+					} `json:"tabRenderer"`
+				} `json:"tabs"`
+			} `json:"tabbedSearchResultsRenderer"`
+		} `json:"contents"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&root); err != nil {
+		return nil, fmt.Errorf("ошибка декодирования ответа YouTube Music: %w", err)
+	}
+
+	var tracks []models.Track
+	tabs := root.Contents.TabbedSearchResultsRenderer.Tabs
+	if len(tabs) == 0 {
+		return nil, fmt.Errorf("вкладки поиска не найдены")
+	}
+
+	sections := tabs[0].TabRenderer.Content.SectionListRenderer.Contents
+	for _, section := range sections {
+		shelf := section.MusicShelfRenderer
+		if len(shelf.Contents) == 0 {
+			continue
+		}
+
+		for _, item := range shelf.Contents {
+			renderer := item.MusicResponsiveListItemRenderer
+			videoID := renderer.PlaylistItemData.VideoID
+			if videoID == "" {
+				continue
+			}
+
+			// 1. Название трека
+			title := "Unknown Track"
+			if len(renderer.FlexColumns) > 0 {
+				runs := renderer.FlexColumns[0].MusicResponsiveListItemFlexColumnRenderer.Text.Runs
+				if len(runs) > 0 && runs[0].Text != "" {
+					title = runs[0].Text
+				}
+			}
+
+			// 2. Исполнители, Альбом, Длительность
+			artist := "Unknown Artist"
+			album := ""
+			durationSec := 0
+
+			if len(renderer.FlexColumns) > 1 {
+				runs := renderer.FlexColumns[1].MusicResponsiveListItemFlexColumnRenderer.Text.Runs
+				var artistParts []string
+				var albumParts []string
+				var durationStr string
+				sectionIndex := 0
+
+				for _, run := range runs {
+					t := run.Text
+					if strings.TrimSpace(t) == "•" {
+						sectionIndex++
+						continue
+					}
+					if sectionIndex == 0 {
+						artistParts = append(artistParts, t)
+					} else if sectionIndex == 1 {
+						albumParts = append(albumParts, t)
+					} else if sectionIndex >= 2 {
+						durationStr = t
+					}
+				}
+
+				if len(artistParts) > 0 {
+					artist = strings.TrimSpace(strings.Join(artistParts, ""))
+				}
+
+				albumCandidate := strings.TrimSpace(strings.Join(albumParts, ""))
+				if strings.Contains(albumCandidate, ":") && durationStr == "" {
+					durationStr = albumCandidate
+					album = ""
+				} else {
+					album = albumCandidate
+				}
+
+				if durationStr != "" {
+					durationSec = parseDurationString(durationStr)
+				}
+			}
+
+			// 3. Обложка высокого качества (заменяем =w60-h60 на =w544-h544)
+			thumbURL := ""
+			var thumbs []models.TrackThumbnail
+			rawThumbs := renderer.Thumbnail.MusicThumbnailRenderer.Thumbnail.Thumbnails
+			for _, t := range rawThumbs {
+				u := t.URL
+				if strings.Contains(u, "=w") {
+					u = reSizeRegex.ReplaceAllString(u, "=w544-h544")
+				}
+				thumbs = append(thumbs, models.TrackThumbnail{
+					URL:    u,
+					Width:  t.Width,
+					Height: t.Height,
+				})
+				thumbURL = u
+			}
+
+			var trackAlbum *models.TrackAlbum
+			if album != "" {
+				trackAlbum = &models.TrackAlbum{Name: album}
+			}
+
+			tracks = append(tracks, models.Track{
+				ID:              videoID,
+				VideoID:         videoID,
+				Title:           title,
+				Artist:          artist,
+				Artists:         []models.TrackArtist{{Name: artist}},
+				Album:           trackAlbum,
+				Thumbnails:      thumbs,
+				ThumbnailURL:    thumbURL,
+				DurationSeconds: durationSec,
+				Genres:          []string{},
+				Source:          "youtube",
+			})
+
+			if limit > 0 && len(tracks) >= limit {
+				return tracks, nil
+			}
+		}
+	}
+
+	return tracks, nil
+}
+
+// Запасной поиск через yt-dlp если YouTube Music API временно недоступен
+func searchYouTubeFallback(query string, limit int) ([]models.Track, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+
+	searchTarget := fmt.Sprintf("ytsearch%d:%s", limit, query)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, ytdlpPath, searchTarget, "--dump-json", "--flat-playlist", "--no-warnings")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	var tracks []models.Track
+	scanner := bufio.NewScanner(stdout)
+
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		var item struct {
+			ID         string `json:"id"`
+			Title      string `json:"title"`
+			Uploader   string `json:"uploader"`
+			Channel    string `json:"channel"`
+			Duration   int    `json:"duration"`
+			Thumbnails []struct {
+				URL    string `json:"url"`
+				Width  int    `json:"width"`
+				Height int    `json:"height"`
+			} `json:"thumbnails"`
+		}
+
+		if err := json.Unmarshal(line, &item); err != nil {
+			continue
+		}
+		if item.ID == "" || strings.HasPrefix(item.ID, "UC") {
+			continue
+		}
+
+		artist := item.Uploader
+		if artist == "" {
+			artist = item.Channel
+		}
+		if artist == "" {
+			artist = "Unknown"
+		}
+
+		thumbURL := ""
+		var thumbs []models.TrackThumbnail
+		for _, t := range item.Thumbnails {
+			thumbs = append(thumbs, models.TrackThumbnail{
+				URL:    t.URL,
+				Width:  t.Width,
+				Height: t.Height,
+			})
+			thumbURL = t.URL
+		}
+
+		tracks = append(tracks, models.Track{
+			ID:              item.ID,
+			VideoID:         item.ID,
+			Title:           item.Title,
+			Artist:          artist,
+			Artists:         []models.TrackArtist{{Name: artist}},
+			Thumbnails:      thumbs,
+			ThumbnailURL:    thumbURL,
+			DurationSeconds: item.Duration,
+			Genres:          []string{},
+			Source:          "youtube",
+		})
+	}
+
+	cmd.Wait()
+	return tracks, nil
+}
+
+// Поиск треков через SoundCloud API (через yt-dlp scsearch)
+func searchSoundCloud(query string, limit int) ([]models.Track, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 15
+	}
+
+	searchTarget := fmt.Sprintf("scsearch%d:%s", limit, query)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, ytdlpPath, searchTarget, "--dump-json", "--flat-playlist", "--no-warnings")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	var tracks []models.Track
+	scanner := bufio.NewScanner(stdout)
+	buf := make([]byte, 256*1024)
+	scanner.Buffer(buf, 2*1024*1024)
+
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		var item struct {
+			ID         interface{} `json:"id"`
+			Title      string      `json:"title"`
+			Uploader   string      `json:"uploader"`
+			Artist     string      `json:"artist"`
+			Duration   float64     `json:"duration"`
+			Thumbnails []struct {
+				URL    string `json:"url"`
+				Width  int    `json:"width"`
+				Height int    `json:"height"`
+			} `json:"thumbnails"`
+		}
+
+		if err := json.Unmarshal(line, &item); err != nil {
+			continue
+		}
+
+		rawID := strings.TrimSpace(fmt.Sprintf("%v", item.ID))
+		if rawID == "" || rawID == "<nil>" {
+			continue
+		}
+
+		trackID := "sc_" + rawID
+		artist := strings.TrimSpace(item.Artist)
+		if artist == "" {
+			artist = strings.TrimSpace(item.Uploader)
+		}
+		if artist == "" {
+			artist = "SoundCloud"
+		}
+
+		thumbURL := ""
+		var thumbs []models.TrackThumbnail
+		for _, t := range item.Thumbnails {
+			thumbs = append(thumbs, models.TrackThumbnail{
+				URL:    t.URL,
+				Width:  t.Width,
+				Height: t.Height,
+			})
+			if t.URL != "" && (thumbURL == "" || strings.Contains(t.URL, "t500x500") || strings.Contains(t.URL, "t300x300") || strings.Contains(t.URL, "large")) {
+				thumbURL = t.URL
+			}
+		}
+		if thumbURL == "" && len(thumbs) > 0 {
+			thumbURL = thumbs[len(thumbs)-1].URL
+		}
+
+		tracks = append(tracks, models.Track{
+			ID:              trackID,
+			VideoID:         trackID,
+			Title:           item.Title,
+			Artist:          artist,
+			Artists:         []models.TrackArtist{{Name: artist}},
+			Thumbnails:      thumbs,
+			ThumbnailURL:    thumbURL,
+			DurationSeconds: int(item.Duration),
+			Genres:          []string{},
+			Source:          "soundcloud",
+		})
+	}
+
+	_ = cmd.Wait()
+	return tracks, nil
+}
+
+// Главная функция поиска музыки (комбинирует YouTube Music и SoundCloud параллельно)
+func searchMusic(query string, limit int) ([]models.Track, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+
+	var (
+		ytTracks []models.Track
+		scTracks []models.Track
+		wg       sync.WaitGroup
+	)
+
+	wg.Add(2)
+
+	// Параллельный запрос к YouTube Music
+	go func() {
+		defer wg.Done()
+		tracks, err := searchYouTubeMusic(query, limit)
+		if err != nil || len(tracks) == 0 {
+			tracks, _ = searchYouTubeFallback(query, limit)
+		}
+		for i := range tracks {
+			if tracks[i].Source == "" {
+				tracks[i].Source = "youtube"
+			}
+		}
+		ytTracks = tracks
+	}()
+
+	// Параллельный запрос к SoundCloud
+	go func() {
+		defer wg.Done()
+		scLimit := limit / 2
+		if scLimit < 5 {
+			scLimit = 5
+		}
+		tracks, err := searchSoundCloud(query, scLimit)
+		if err == nil {
+			scTracks = tracks
+		} else {
+			log.Printf("[Music] Ошибка поиска SoundCloud: %v", err)
+		}
+	}()
+
+	wg.Wait()
+
+	// Чередование результатов для баланса двух платформ (1: YouTube, 2: SoundCloud, ...)
+	var combined []models.Track
+	maxLen := len(ytTracks)
+	if len(scTracks) > maxLen {
+		maxLen = len(scTracks)
+	}
+
+	for i := 0; i < maxLen; i++ {
+		if i < len(ytTracks) {
+			combined = append(combined, ytTracks[i])
+		}
+		if i < len(scTracks) {
+			combined = append(combined, scTracks[i])
+		}
+	}
+
+	if len(combined) == 0 {
+		return nil, fmt.Errorf("треки не найдены")
+	}
+
+	if limit > 0 && len(combined) > limit {
+		combined = combined[:limit]
+	}
+
+	return combined, nil
+}
+
+// PrewarmTracks асинхронно предзагружает ссылки на поток для первых N треков
+func PrewarmTracks(tracks []models.Track, max int) {
+	if len(tracks) == 0 {
+		return
+	}
+	go func() {
+		count := 0
+		for _, t := range tracks {
+			if count >= max {
+				break
+			}
+			id := strings.TrimSpace(t.VideoID)
+			if id == "" {
+				id = strings.TrimSpace(t.ID)
+			}
+			if id == "" || !validVideoIDRegex.MatchString(id) {
+				continue
+			}
+
+			// Проверяем RAM кеш
+			streamCacheMu.RLock()
+			item, ok := streamCache[id]
+			streamCacheMu.RUnlock()
+			if ok && time.Now().Before(item.expiresAt) {
+				continue
+			}
+
+			// Проверяем SQLite кеш
+			if dbURL, found := db.GetCachedStreamURL(id); found && dbURL != "" {
+				streamCacheMu.Lock()
+				streamCache[id] = streamCacheItem{
+					url:       dbURL,
+					expiresAt: time.Now().Add(4 * time.Hour),
+				}
+				streamCacheMu.Unlock()
+				continue
+			}
+
+			// Извлекаем в фоне
+			if _, err := extractAudioURL(id); err == nil {
+				count++
+			}
+		}
+	}()
+}
+
+// Извлечение прямой ссылки на аудиопоток с двухуровневым кешем (RAM + SQLite) и Singleflight
+func extractAudioURL(videoID string) (string, error) {
+	videoID = strings.TrimSpace(videoID)
+	if !validVideoIDRegex.MatchString(videoID) {
+		return "", fmt.Errorf("недопустимый формат идентификатора трека")
+	}
+
+	// 1. Проверяем сверхбыстрый RAM кеш (0 миллисекунд)
+	streamCacheMu.RLock()
+	item, ok := streamCache[videoID]
+	streamCacheMu.RUnlock()
+	if ok && time.Now().Before(item.expiresAt) {
+		if strings.HasPrefix(item.url, "local:") {
+			p := strings.TrimPrefix(item.url, "local:")
+			if fi, err := os.Stat(p); err == nil && fi.Size() > 10000 {
+				return item.url, nil
+			}
+		} else {
+			return item.url, nil
+		}
+	}
+
+	// 2. Проверяем персистентный SQLite кеш (0.5 миллисекунды)
+	if dbURL, found := db.GetCachedStreamURL(videoID); found && dbURL != "" {
+		if strings.HasPrefix(dbURL, "local:") {
+			p := strings.TrimPrefix(dbURL, "local:")
+			if fi, err := os.Stat(p); err == nil && fi.Size() > 10000 {
+				streamCacheMu.Lock()
+				streamCache[videoID] = streamCacheItem{
+					url:       dbURL,
+					expiresAt: time.Now().Add(72 * time.Hour),
+				}
+				streamCacheMu.Unlock()
+				return dbURL, nil
+			}
+		} else {
+			streamCacheMu.Lock()
+			streamCache[videoID] = streamCacheItem{
+				url:       dbURL,
+				expiresAt: time.Now().Add(4 * time.Hour),
+			}
+			streamCacheMu.Unlock()
+			return dbURL, nil
+		}
+	}
+
+	// 3. Защита от дублирующих параллельных запусков yt-dlp (Singleflight)
+	inflightMu.Lock()
+	if c, inProgress := inflight[videoID]; inProgress {
+		inflightMu.Unlock()
+		c.wg.Wait()
+		return c.val, c.err
+	}
+	c := &callGroup{}
+	c.wg.Add(1)
+	inflight[videoID] = c
+	inflightMu.Unlock()
+
+	defer func() {
+		inflightMu.Lock()
+		delete(inflight, videoID)
+		inflightMu.Unlock()
+		c.wg.Done()
+	}()
+
+	// 4. SoundCloud треки (загружаем и кешируем локально для мгновенного стриминга и поддержки перемотки)
+	if strings.HasPrefix(videoID, "sc_") {
+		rawID := strings.TrimPrefix(videoID, "sc_")
+		localPath := filepath.Join("audio_cache", videoID+".m4a")
+
+		// Если файл уже скачан
+		if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 {
+			resURL := "local:" + localPath
+			exp := time.Now().Add(72 * time.Hour)
+			streamCacheMu.Lock()
+			streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: exp}
+			streamCacheMu.Unlock()
+			db.SetCachedStreamURL(videoID, resURL, exp.Unix())
+			c.val = resURL
+			return resURL, nil
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+
+		scTarget := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID)
+		tmpPath := filepath.Join("audio_cache", fmt.Sprintf("tmp_%s_%d.m4a", videoID, time.Now().UnixNano()))
+
+		cmd := exec.CommandContext(ctx, ytdlpPath,
+			"--no-warnings",
+			"-f", "bestaudio/best",
+			"-o", tmpPath,
+			scTarget,
+		)
+		var errBuf bytes.Buffer
+		cmd.Stderr = &errBuf
+
+		if err := cmd.Run(); err != nil {
+			_ = os.Remove(tmpPath)
+			c.err = fmt.Errorf("ошибка загрузки SoundCloud трека: %w (%s)", err, errBuf.String())
+			return "", c.err
+		}
+
+		if fi, err := os.Stat(tmpPath); err != nil || fi.Size() < 5000 {
+			_ = os.Remove(tmpPath)
+			c.err = fmt.Errorf("не удалось сохранить аудиопоток SoundCloud")
+			return "", c.err
+		}
+
+		_ = os.Remove(localPath)
+		if err := os.Rename(tmpPath, localPath); err != nil {
+			localPath = tmpPath
+		}
+
+		resURL := "local:" + localPath
+		exp := time.Now().Add(72 * time.Hour)
+		streamCacheMu.Lock()
+		streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: exp}
+		streamCacheMu.Unlock()
+		db.SetCachedStreamURL(videoID, resURL, exp.Unix())
+
+		c.val = resURL
+		return resURL, nil
+	}
+
+	// 5. Оптимизированный запуск yt-dlp (быстрый аудио-формат, android client, no-playlist)
+	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, ytdlpPath,
+		"--no-playlist",
+		"--no-warnings",
+		"-f", "140/251/ba/b",
+		"--extractor-args", "youtube:player_client=android",
+		"-g",
+		videoURL,
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+
+	if err := cmd.Run(); err != nil {
+		c.err = fmt.Errorf("ошибка yt-dlp: %w", err)
+		return "", c.err
+	}
+
+	directURL := strings.TrimSpace(out.String())
+	lines := strings.Split(directURL, "\n")
+	if len(lines) > 0 {
+		directURL = strings.TrimSpace(lines[0])
+	}
+
+	if directURL == "" {
+		c.err = fmt.Errorf("ссылка на аудио не найдена")
+		return "", c.err
+	}
+
+	exp := time.Now().Add(5 * time.Hour)
+
+	// Сохраняем в RAM кеш
+	streamCacheMu.Lock()
+	streamCache[videoID] = streamCacheItem{
+		url:       directURL,
+		expiresAt: exp,
+	}
+	streamCacheMu.Unlock()
+
+	// Сохраняем в SQLite кеш (для мгновенного старта после перезапусков)
+	db.SetCachedStreamURL(videoID, directURL, exp.Unix())
+
+	c.val = directURL
+	return directURL, nil
+}
+
+// GET /music/search?q=...&limit=20
+func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	if q == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"detail": "Параметр q обязателен"})
+		return
+	}
+
+	limit := 20
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+			limit = val
+		}
+	}
+
+	tracks, err := searchMusic(q, limit)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"detail": fmt.Sprintf("Ошибка поиска: %s", err.Error())})
+		return
+	}
+
+	// Сразу в фоне прогреваем первые 3 трека из результатов поиска
+	PrewarmTracks(tracks, 3)
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"query":   q,
+		"results": tracks,
+	})
+}
+
+// GET /music/stream-url?video_id=...
+func MusicStreamURLHandler(w http.ResponseWriter, r *http.Request) {
+	videoID := r.URL.Query().Get("video_id")
+	if videoID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"detail": "video_id обязателен"})
+		return
+	}
+
+	audioURL, err := extractAudioURL(videoID)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"detail": err.Error()})
+		return
+	}
+
+	if strings.HasPrefix(audioURL, "local:") {
+		audioURL = fmt.Sprintf("/music/stream/%s", videoID)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"url": audioURL,
+	})
+}
+
+// GET /music/prewarm?video_id=...
+func MusicPrewarmHandler(w http.ResponseWriter, r *http.Request) {
+	videoID := r.URL.Query().Get("video_id")
+	if videoID != "" && validVideoIDRegex.MatchString(videoID) {
+		go func(id string) {
+			_, _ = extractAudioURL(id)
+		}(videoID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]bool{"queued": true})
+}
+
+// GET /music/stream/{video_id}
+func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) < 3 || parts[2] == "" {
+		http.Error(w, "video_id не указан", http.StatusBadRequest)
+		return
+	}
+	videoID := parts[2]
+
+	audioURL, err := extractAudioURL(videoID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Ошибка получения аудио: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if strings.HasPrefix(audioURL, "local:") {
+		localPath := strings.TrimPrefix(audioURL, "local:")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+		w.Header().Set("Content-Type", "audio/mp4")
+		http.ServeFile(w, r, localPath)
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, audioURL, nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
+		req.Header.Set("Range", rangeHeader)
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+
+	resp, err := audioProxyClient.Do(req)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Ошибка прокси: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
+	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Cache-Control", "public, max-age=14400, immutable")
+
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	} else {
+		w.Header().Set("Content-Type", "audio/mp4")
+	}
+
+	if cr := resp.Header.Get("Content-Range"); cr != "" {
+		w.Header().Set("Content-Range", cr)
+	}
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		w.Header().Set("Content-Length", cl)
+	}
+
+	w.WriteHeader(resp.StatusCode)
+
+	// Немедленный сброс заголовков в сокет, чтобы плеер мгновенно начал декодирование
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+
+	// Потоковая передача данных с эффективным буфером 64 КБ
+	buf := make([]byte, 64*1024)
+	io.CopyBuffer(w, resp.Body, buf)
+}
+
+// Топ-хиты Spotify (мировые вирусные треки с тегом spotify)
+func getSpotifyTopHits(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["spotify"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
+		}
+		return cached, nil
+	}
+
+	tracks, err := searchYouTubeMusic("Spotify Top Hits", limit)
+	if err != nil || len(tracks) == 0 {
+		tracks, err = searchYouTubeFallback("Spotify Top Hits", limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i := range tracks {
+		tracks[i].Source = "spotify"
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["spotify"] = tracks
+	homeFeedCacheMu.Unlock()
+
+	return tracks, nil
+}
+
+// Вирусные треки SoundCloud (фонк, ремиксы, эксклюзивы)
+func getSoundCloudViral(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["soundcloud"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
+		}
+		return cached, nil
+	}
+
+	tracks, err := searchSoundCloud("phonk viral remix", limit)
+	if err != nil || len(tracks) == 0 {
+		tracks, err = searchSoundCloud("top hits", limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["soundcloud"] = tracks
+	homeFeedCacheMu.Unlock()
+
+	return tracks, nil
+}
+
+// Чарты YouTube Music
+func getYouTubeTopCharts(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["youtube"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
+		}
+		return cached, nil
+	}
+
+	tracks, err := searchYouTubeMusic("топ чарт хиты", limit)
+	if err != nil || len(tracks) == 0 {
+		tracks, err = searchYouTubeFallback("мировые хиты чарт", limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i := range tracks {
+		tracks[i].Source = "youtube"
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["youtube"] = tracks
+	homeFeedCacheMu.Unlock()
+
+	return tracks, nil
+}
+
+// Смешанные рекомендации из разных стримингов (Spotify + SoundCloud + YouTube Music)
+func getMixedRecommendations(limit int) ([]models.Track, error) {
+	homeFeedCacheMu.RLock()
+	cached, ok := homeFeedCache["mixed"]
+	homeFeedCacheMu.RUnlock()
+	if ok && len(cached) > 0 {
+		if limit > 0 && len(cached) > limit {
+			return cached[:limit], nil
+		}
+		return cached, nil
+	}
+
+	var (
+		spTracks []models.Track
+		scTracks []models.Track
+		ytTracks []models.Track
+		wg       sync.WaitGroup
+	)
+
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		if t, err := getSpotifyTopHits(10); err == nil {
+			spTracks = t
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if t, err := getSoundCloudViral(10); err == nil {
+			scTracks = t
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if t, err := getYouTubeTopCharts(10); err == nil {
+			ytTracks = t
+		}
+	}()
+	wg.Wait()
+
+	maxLen := len(spTracks)
+	if len(scTracks) > maxLen {
+		maxLen = len(scTracks)
+	}
+	if len(ytTracks) > maxLen {
+		maxLen = len(ytTracks)
+	}
+
+	var combined []models.Track
+	for i := 0; i < maxLen; i++ {
+		if i < len(spTracks) {
+			combined = append(combined, spTracks[i])
+		}
+		if i < len(scTracks) {
+			combined = append(combined, scTracks[i])
+		}
+		if i < len(ytTracks) {
+			combined = append(combined, ytTracks[i])
+		}
+	}
+
+	if len(combined) == 0 {
+		return nil, fmt.Errorf("не удалось загрузить смешанные рекомендации")
+	}
+
+	homeFeedCacheMu.Lock()
+	homeFeedCache["mixed"] = combined
+	homeFeedCacheMu.Unlock()
+
+	if limit > 0 && len(combined) > limit {
+		combined = combined[:limit]
+	}
+	return combined, nil
+}
+
+// GET /music/recommendations?source=all|spotify|soundcloud|youtube&limit=24
+func MusicRecommendationsHandler(w http.ResponseWriter, r *http.Request) {
+	src := r.URL.Query().Get("source")
+	limit := 24
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+			limit = val
+		}
+	}
+
+	var tracks []models.Track
+	var err error
+
+	switch src {
+	case "spotify":
+		tracks, err = getSpotifyTopHits(limit)
+	case "soundcloud":
+		tracks, err = getSoundCloudViral(limit)
+	case "youtube":
+		tracks, err = getYouTubeTopCharts(limit)
+	default:
+		tracks, err = getMixedRecommendations(limit)
+	}
+
+	if err != nil {
+		log.Printf("[Recommendations] Ошибка: %v", err)
+		tracks = []models.Track{}
+	} else {
+		PrewarmTracks(tracks, 4)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"source": src,
+		"tracks": tracks,
+	})
+}
+
+// GET /music/trending?source=all|spotify|soundcloud|youtube&limit=15
+func MusicTrendingHandler(w http.ResponseWriter, r *http.Request) {
+	src := r.URL.Query().Get("source")
+	limit := 15
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+			limit = val
+		}
+	}
+
+	var tracks []models.Track
+	var err error
+
+	switch src {
+	case "spotify":
+		tracks, err = getSpotifyTopHits(limit)
+	case "soundcloud":
+		tracks, err = getSoundCloudViral(limit)
+	case "youtube":
+		tracks, err = getYouTubeTopCharts(limit)
+	default:
+		tracks, err = getMixedRecommendations(limit)
+	}
+
+	if err != nil {
+		log.Printf("[Trending] Ошибка: %v", err)
+		tracks = []models.Track{}
+	} else {
+		PrewarmTracks(tracks, 4)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"source": src,
+		"tracks": tracks,
+	})
+}
+
+// GET /music/soundcloud-viral
+func MusicSoundCloudViralHandler(w http.ResponseWriter, r *http.Request) {
+	tracks, err := getSoundCloudViral(15)
+	if err != nil {
+		tracks = []models.Track{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"tracks": tracks,
+	})
+}
+
+// GET /music/spotify-hits
+func MusicSpotifyHitsHandler(w http.ResponseWriter, r *http.Request) {
+	tracks, err := getSpotifyTopHits(15)
+	if err != nil {
+		tracks = []models.Track{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"tracks": tracks,
+	})
+}
+
+// GET /music/metadata
+func MusicMetadataHandler(w http.ResponseWriter, r *http.Request) {
+	artist := r.URL.Query().Get("artist")
+	title := r.URL.Query().Get("title")
+
+	if artist == "" || title == "" {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{"found": false})
+		return
+	}
+
+	apiURL := fmt.Sprintf(
+		"https://musicbrainz.org/ws/2/recording?query=artist:%s+AND+recording:%s&fmt=json&limit=1",
+		url.QueryEscape(artist),
+		url.QueryEscape(title),
+	)
+
+	req, _ := http.NewRequest(http.MethodGet, apiURL, nil)
+	req.Header.Set("User-Agent", "MusicMatch/1.0 (contact@musicmatch.app)")
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{"found": false})
+		return
+	}
+	defer resp.Body.Close()
+
+	var mbData struct {
+		Recordings []struct {
+			ID           string `json:"id"`
+			Title        string `json:"title"`
+			ArtistCredit []struct {
+				Artist struct {
+					Name string `json:"name"`
+				} `json:"artist"`
+			} `json:"artist-credit"`
+			Releases []struct {
+				Title string `json:"title"`
+				Date  string `json:"date"`
+			} `json:"releases"`
+			Tags []struct {
+				Name  string `json:"name"`
+				Count int    `json:"count"`
+			} `json:"tags"`
+		} `json:"recordings"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&mbData); err != nil || len(mbData.Recordings) == 0 {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{"found": false})
+		return
+	}
+
+	rec := mbData.Recordings[0]
+	year := ""
+	release := ""
+	if len(rec.Releases) > 0 {
+		release = rec.Releases[0].Title
+		if len(rec.Releases[0].Date) >= 4 {
+			year = rec.Releases[0].Date[:4]
+		}
+	}
+
+	var genres []string
+	for _, t := range rec.Tags {
+		if t.Count > 0 {
+			genres = append(genres, t.Name)
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"found":   true,
+		"mbid":    rec.ID,
+		"title":   rec.Title,
+		"artist":  artist,
+		"release": release,
+		"year":    year,
+		"genres":  genres,
+	})
+}
