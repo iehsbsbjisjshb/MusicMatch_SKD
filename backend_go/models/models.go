@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // User представляет пользователя в БД
 type User struct {
@@ -76,6 +79,24 @@ type TrackArtist struct {
 type TrackAlbum struct {
 	Name string `json:"name"`
 	ID   string `json:"id,omitempty"`
+}
+
+func (a *TrackAlbum) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
+	var str string
+	if err := json.Unmarshal(data, &str); err == nil {
+		a.Name = str
+		return nil
+	}
+	type Alias TrackAlbum
+	var obj Alias
+	if err := json.Unmarshal(data, &obj); err == nil {
+		*a = TrackAlbum(obj)
+		return nil
+	}
+	return nil
 }
 
 type Track struct {
