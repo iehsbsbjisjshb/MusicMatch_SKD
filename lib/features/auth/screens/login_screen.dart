@@ -258,7 +258,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       AnimatedSize(
                         duration: const Duration(milliseconds: 200),
                         child: SizedBox(
-                          height: _tabs.index == 0 ? 190 : 360,
+                          height: _tabs.index == 0 ? 204 : 388,
                           child: TabBarView(
                             controller: _tabs,
                             children: [
@@ -311,10 +311,11 @@ class _LoginForm extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
+      padding: const EdgeInsets.only(top: 8),
       child: Column(
         children: [
           _Field(controller: email, label: 'Email или @юзернейм', icon: Icons.person_outline),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           _Field(controller: pass, label: 'Пароль', icon: Icons.lock_outline,
               obscure: obscure, suffix: IconButton(
                 icon: Icon(obscure ? Icons.visibility_off : Icons.visibility, color: Colors.white38, size: 18),
@@ -344,19 +345,20 @@ class _RegisterForm extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
+      padding: const EdgeInsets.only(top: 8),
       child: Column(
         children: [
           _Field(controller: email, label: 'Email', icon: Icons.email_outlined,
               keyboard: TextInputType.emailAddress),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           _Field(controller: name, label: 'Уникальный юзернейм (@username)', icon: Icons.alternate_email),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           _Field(controller: pass, label: 'Пароль (мин. 6 символов)', icon: Icons.lock_outline,
               obscure: obscure, suffix: IconButton(
                 icon: Icon(obscure ? Icons.visibility_off : Icons.visibility, color: Colors.white38, size: 18),
                 onPressed: onObscure,
               )),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           _Field(controller: pass2, label: 'Повторите пароль', icon: Icons.lock_outline,
               obscure: obscure),
           const SizedBox(height: 18),

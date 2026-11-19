@@ -54,6 +54,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  String _formatAge(int age) {
+    final mod100 = age % 100;
+    if (mod100 >= 11 && mod100 <= 14) return '$age лет';
+    return switch (age % 10) {
+      1 => '$age год',
+      2 || 3 || 4 => '$age года',
+      _ => '$age лет',
+    };
+  }
+
   Future<void> _loadMatchingProfile() async {
     try {
       final baseUrl = ref.read(apiBaseUrlProvider);
@@ -439,7 +449,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '$_age лет${_city.isNotEmpty ? ' • $_city' : ''}',
+                          '${_formatAge(_age)}${_city.isNotEmpty ? ' • $_city' : ''}',
                           style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
                         ),
                         TextButton.icon(

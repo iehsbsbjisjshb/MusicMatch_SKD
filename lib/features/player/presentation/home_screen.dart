@@ -208,11 +208,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: FutureBuilder<List<Track>>(
                 future: _trendingFuture,
                 builder: (context, snap) {
-                  if (snap.hasData) {
+                  if (snap.hasData && snap.data!.isNotEmpty) {
                     return _HorizontalTrackList(tracks: snap.data!);
                   }
-                  if (snap.hasError) {
-                    return _ErrorWidget(message: snap.error.toString());
+                  if (snap.hasError || (snap.hasData && snap.data!.isEmpty)) {
+                    return _RetryTracksWidget(onRetry: () => setState(_loadData));
                   }
                   return const SizedBox(
                     height: 148,
@@ -288,7 +288,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             FutureBuilder<List<Track>>(
               future: _recommendedFuture,
               builder: (context, snap) {
-                if (snap.hasData) {
+                if (snap.hasData && snap.data!.isNotEmpty) {
                   return SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, index) => _TrackTile(track: snap.data![index]),
@@ -296,9 +296,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   );
                 }
-                if (snap.hasError) {
+                if (snap.hasError || (snap.hasData && snap.data!.isEmpty)) {
                   return SliverToBoxAdapter(
-                    child: _ErrorWidget(message: snap.error.toString()),
+                    child: _RetryTracksWidget(onRetry: () => setState(_loadData)),
                   );
                 }
                 return const SliverToBoxAdapter(
@@ -683,18 +683,44 @@ class _TrackTile extends ConsumerWidget {
   }
 }
 
-class _ErrorWidget extends StatelessWidget {
-  final String message;
-  const _ErrorWidget({required this.message});
+class _RetryTracksWidget extends StatefulWidget {
+  final VoidCallback onRetry;
+  const _RetryTracksWidget({required this.onRetry});
+
+  @override
+  State<_RetryTracksWidget> createState() => _RetryTracksWidgetState();
+}
+
+class _RetryTracksWidgetState extends State<_RetryTracksWidget> {
+  static DateTime? _lastAutoRetry;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    // Автоматически повторяем попытку не чаще раза в 15 секунд, чтобы избежать бесконечного цикла
+    if (_lastAutoRetry == null || now.difference(_lastAutoRetry!).inSeconds >= 15) {
+      _lastAutoRetry = now;
+      Future.delayed(const Duration(milliseconds: 2500), () {
+        if (mounted) widget.onRetry();
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
       child: Center(
-        child: Text(
-          'Не удалось загрузить треки',
-          style: TextStyle(color: Colors.red.shade300, fontSize: 12),
+        child: OutlinedButton.icon(
+          onPressed: widget.onRetry,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.white70,
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          icon: const Icon(Icons.refresh, size: 16, color: Color(0xFF00E5FF)),
+          label: const Text('Подключение к каталогу… Обновить', style: TextStyle(fontSize: 12)),
         ),
       ),
     );

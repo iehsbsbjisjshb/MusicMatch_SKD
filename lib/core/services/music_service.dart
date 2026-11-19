@@ -8,6 +8,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../domain/track.dart';
@@ -21,13 +22,64 @@ final musicServiceProvider = Provider<MusicService>((ref) {
 class MusicService {
   final String backendUrl;
   late final Dio _dio;
+  static final Map<String, List<Track>> _memoryFeedCache = {};
 
   MusicService({String? backendUrl}) : backendUrl = backendUrl ?? ApiConfig.resolveBaseUrl() {
     _dio = Dio(BaseOptions(
       baseUrl: this.backendUrl,
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 30),
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 35),
     ));
+  }
+
+  Future<Response<dynamic>> _getWithRetry(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    int maxAttempts = 2,
+  }) async {
+    Object? lastErr;
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        return await _dio.get(path, queryParameters: queryParameters);
+      } catch (e) {
+        lastErr = e;
+        if (attempt + 1 < maxAttempts) {
+          await Future.delayed(const Duration(milliseconds: 450));
+        }
+      }
+    }
+    throw lastErr!;
+  }
+
+  void _saveFeedCache(String cacheKey, List<dynamic> rawResults) {
+    try {
+      if (rawResults.isEmpty) return;
+      final parsed = rawResults.map((r) => Track.fromBackendJson(r)).toList();
+      if (parsed.isEmpty) return;
+      _memoryFeedCache[cacheKey] = parsed;
+      if (Hive.isBoxOpen('user_prefs')) {
+        Hive.box('user_prefs').put(cacheKey, json.encode(rawResults));
+      }
+    } catch (_) {}
+  }
+
+  List<Track>? _loadFeedCache(String cacheKey) {
+    final mem = _memoryFeedCache[cacheKey];
+    if (mem != null && mem.isNotEmpty) return mem;
+    try {
+      if (Hive.isBoxOpen('user_prefs')) {
+        final rawStr = Hive.box('user_prefs').get(cacheKey);
+        if (rawStr is String && rawStr.isNotEmpty) {
+          final decoded = json.decode(rawStr);
+          if (decoded is List && decoded.isNotEmpty) {
+            final parsed = decoded.map((r) => Track.fromBackendJson(r)).toList();
+            _memoryFeedCache[cacheKey] = parsed;
+            return parsed;
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   Map<String, dynamic> _parseMap(dynamic data) {
@@ -61,7 +113,7 @@ class MusicService {
         if (maxDurationSeconds != null && maxDurationSeconds > 0) 'max_dur': maxDurationSeconds,
         if (sort != 'relevance') 'sort': sort,
       };
-      final response = await _dio.get(
+      final response = await _getWithRetry(
         '/music/search',
         queryParameters: params,
       );
@@ -105,39 +157,72 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
-  // Рекомендации на главной странице (с фильтром по стримингу)
+  // Рекомендации на главной странице (с фильтром, retry и кэшем)
   // -----------------------------------------------------------
   Future<List<Track>> getRecommendations({String? source}) async {
-    final response = await _dio.get(
-      '/music/recommendations',
-      queryParameters: source != null && source.isNotEmpty && source != 'all' ? {'source': source} : null,
-    );
-    final data = _parseMap(response.data);
-    final results = (data['tracks'] as List?) ?? [];
-    return results.map((r) => Track.fromBackendJson(r)).toList();
+    final src = (source != null && source.isNotEmpty) ? source : 'all';
+    final cacheKey = 'cached_feed_recs_$src';
+    try {
+      final response = await _getWithRetry(
+        '/music/recommendations',
+        queryParameters: src != 'all' ? {'source': src} : null,
+      );
+      final data = _parseMap(response.data);
+      final results = (data['tracks'] as List?) ?? [];
+      if (results.isNotEmpty) {
+        _saveFeedCache(cacheKey, results);
+        return results.map((r) => Track.fromBackendJson(r)).toList();
+      }
+      return _loadFeedCache(cacheKey) ?? [];
+    } catch (e) {
+      final cached = _loadFeedCache(cacheKey);
+      if (cached != null && cached.isNotEmpty) return cached;
+      rethrow;
+    }
   }
 
   // -----------------------------------------------------------
-  // Трендовые треки (с фильтром по стримингу)
+  // Трендовые треки (с фильтром, retry и кэшем)
   // -----------------------------------------------------------
   Future<List<Track>> getTrending({String? source}) async {
-    final response = await _dio.get(
-      '/music/trending',
-      queryParameters: source != null && source.isNotEmpty && source != 'all' ? {'source': source} : null,
-    );
-    final data = _parseMap(response.data);
-    final results = (data['tracks'] as List?) ?? [];
-    return results.map((r) => Track.fromBackendJson(r)).toList();
+    final src = (source != null && source.isNotEmpty) ? source : 'all';
+    final cacheKey = 'cached_feed_trending_$src';
+    try {
+      final response = await _getWithRetry(
+        '/music/trending',
+        queryParameters: src != 'all' ? {'source': src} : null,
+      );
+      final data = _parseMap(response.data);
+      final results = (data['tracks'] as List?) ?? [];
+      if (results.isNotEmpty) {
+        _saveFeedCache(cacheKey, results);
+        return results.map((r) => Track.fromBackendJson(r)).toList();
+      }
+      return _loadFeedCache(cacheKey) ?? [];
+    } catch (e) {
+      final cached = _loadFeedCache(cacheKey);
+      if (cached != null && cached.isNotEmpty) return cached;
+      rethrow;
+    }
   }
 
   // -----------------------------------------------------------
   // Вирусные треки SoundCloud (фонк, ремиксы, андеграунд)
   // -----------------------------------------------------------
   Future<List<Track>> getSoundCloudViral() async {
-    final response = await _dio.get('/music/soundcloud-viral');
-    final data = _parseMap(response.data);
-    final results = (data['tracks'] as List?) ?? [];
-    return results.map((r) => Track.fromBackendJson(r)).toList();
+    const cacheKey = 'cached_feed_sc_viral';
+    try {
+      final response = await _getWithRetry('/music/soundcloud-viral');
+      final data = _parseMap(response.data);
+      final results = (data['tracks'] as List?) ?? [];
+      if (results.isNotEmpty) {
+        _saveFeedCache(cacheKey, results);
+        return results.map((r) => Track.fromBackendJson(r)).toList();
+      }
+      return _loadFeedCache(cacheKey) ?? [];
+    } catch (_) {
+      return _loadFeedCache(cacheKey) ?? [];
+    }
   }
 
   // -----------------------------------------------------------
