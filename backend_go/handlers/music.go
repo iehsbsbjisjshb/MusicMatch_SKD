@@ -59,13 +59,44 @@ var (
 	inflightMu sync.Mutex
 	inflight   = make(map[string]*callGroup)
 
-	// Кеш ленты рекомендаций и трендов в RAM
-	homeFeedCache   = make(map[string][]models.Track)
+	// Семафор для ограничения числа одновременных процессов yt-dlp (защита CPU/RAM)
+	ytdlpSem = make(chan struct{}, 3)
+
+	// Кеш ленты рекомендаций и трендов в RAM с TTL 30 минут
+	homeFeedCache   = make(map[string]homeFeedCacheItem)
 	homeFeedCacheMu sync.RWMutex
 )
 
-// InitStreamCache загружает все активные ссылки на потоки из SQLite в RAM
+type homeFeedCacheItem struct {
+	tracks    []models.Track
+	expiresAt time.Time
+}
+
+func getCachedHomeFeed(key string, limit int) ([]models.Track, bool) {
+	homeFeedCacheMu.RLock()
+	item, ok := homeFeedCache[key]
+	homeFeedCacheMu.RUnlock()
+	if !ok || len(item.tracks) == 0 || time.Now().After(item.expiresAt) {
+		return nil, false
+	}
+	if limit > 0 && len(item.tracks) > limit {
+		return item.tracks[:limit], true
+	}
+	return item.tracks, true
+}
+
+func setCachedHomeFeed(key string, tracks []models.Track) {
+	homeFeedCacheMu.Lock()
+	homeFeedCache[key] = homeFeedCacheItem{
+		tracks:    tracks,
+		expiresAt: time.Now().Add(30 * time.Minute),
+	}
+	homeFeedCacheMu.Unlock()
+}
+
+// InitStreamCache загружает все активные ссылки на потоки из SQLite в RAM и запускает очистку старого аудиокэша
 func InitStreamCache() {
+	_ = os.MkdirAll("audio_cache", 0755)
 	now := time.Now().Unix()
 	dbItems := db.LoadValidStreamCache(now)
 	streamCacheMu.Lock()
@@ -78,6 +109,33 @@ func InitStreamCache() {
 	loaded := len(dbItems)
 	streamCacheMu.Unlock()
 	log.Printf("[Music Cache] Загружено %d валидных потоковых ссылок из SQLite", loaded)
+
+	// Фоновая очистка файлов audio_cache старше 48 часов, чтобы не переполнять диск
+	go func() {
+		cleanupOldAudioCache()
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			cleanupOldAudioCache()
+		}
+	}()
+}
+
+func cleanupOldAudioCache() {
+	entries, err := os.ReadDir("audio_cache")
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-48 * time.Hour)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil && info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join("audio_cache", entry.Name()))
+		}
+	}
 }
 
 // WarmupTrending запускается в фоне при старте сервера для предварительного прогрева топ-треков
@@ -92,25 +150,37 @@ func WarmupTrending() {
 }
 
 func init() {
-	// Ищем yt-dlp.exe в текущей папке или в PATH
+	// 1. Явная переменная окружения YTDLP_PATH
+	if envPath := strings.TrimSpace(os.Getenv("YTDLP_PATH")); envPath != "" {
+		ytdlpPath = envPath
+		return
+	}
+
+	// 2. Ищем yt-dlp / yt-dlp.exe рядом с бинарником
 	exeDir, err := os.Executable()
 	if err == nil {
-		localPath := filepath.Join(filepath.Dir(exeDir), "yt-dlp.exe")
-		if _, err := os.Stat(localPath); err == nil {
-			ytdlpPath = localPath
+		for _, binName := range []string{"yt-dlp.exe", "yt-dlp"} {
+			localPath := filepath.Join(filepath.Dir(exeDir), binName)
+			if _, err := os.Stat(localPath); err == nil {
+				ytdlpPath = localPath
+				return
+			}
+		}
+	}
+
+	// 3. Ищем в рабочей директории
+	for _, binName := range []string{"yt-dlp.exe", "yt-dlp"} {
+		if _, err := os.Stat(binName); err == nil {
+			ytdlpPath = binName
 			return
 		}
 	}
 
-	if _, err := os.Stat("yt-dlp.exe"); err == nil {
-		ytdlpPath = "yt-dlp.exe"
-		return
-	}
-
+	// 4. Ищем в системном PATH (Linux / macOS / Windows)
 	if p, err := exec.LookPath("yt-dlp"); err == nil {
 		ytdlpPath = p
 	} else {
-		ytdlpPath = "yt-dlp.exe"
+		ytdlpPath = "yt-dlp"
 	}
 }
 
@@ -756,10 +826,18 @@ func extractAudioURL(videoID string) (string, error) {
 		return resURL, nil
 	}
 
-	// 5. Оптимизированный запуск yt-dlp (быстрый аудио-формат, android client, no-playlist)
+	// 5. Оптимизированный запуск yt-dlp (ограничен семафором для защиты CPU/RAM)
 	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+
+	select {
+	case ytdlpSem <- struct{}{}:
+		defer func() { <-ytdlpSem }()
+	case <-ctx.Done():
+		c.err = fmt.Errorf("сервер перегружен, попробуйте позже")
+		return "", c.err
+	}
 
 	cmd := exec.CommandContext(ctx, ytdlpPath,
 		"--no-playlist",
@@ -807,12 +885,15 @@ func extractAudioURL(videoID string) (string, error) {
 
 // GET /music/search?q=...&limit=20
 func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
+	q := sanitizeServerPayload(r.URL.Query().Get("q"))
 	if q == "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"detail": "Параметр q обязателен"})
 		return
+	}
+	if len(q) > 120 {
+		q = q[:120]
 	}
 
 	limit := 20
@@ -897,8 +978,11 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.HasPrefix(audioURL, "local:") {
-		localPath := strings.TrimPrefix(audioURL, "local:")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		localPath := filepath.Join("audio_cache", filepath.Base(strings.TrimPrefix(audioURL, "local:")))
+		if w.Header().Get("Access-Control-Allow-Origin") == "" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
 		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
@@ -925,9 +1009,33 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Ошибка прокси: %v", err), http.StatusBadGateway)
 		return
 	}
+
+	// Если прямая ссылка googlevideo протухла (403/410), сбрасываем кэш и переизвлекаем один раз
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusGone {
+		resp.Body.Close()
+		streamCacheMu.Lock()
+		delete(streamCache, videoID)
+		streamCacheMu.Unlock()
+		db.DeleteCachedStreamURL(videoID)
+
+		if refreshedURL, refreshErr := extractAudioURL(videoID); refreshErr == nil && refreshedURL != "" && !strings.HasPrefix(refreshedURL, "local:") {
+			if retryReq, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, refreshedURL, nil); reqErr == nil {
+				if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
+					retryReq.Header.Set("Range", rangeHeader)
+				}
+				retryReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+				if retryResp, retryErr := audioProxyClient.Do(retryReq); retryErr == nil {
+					resp = retryResp
+				}
+			}
+		}
+	}
 	defer resp.Body.Close()
 
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if w.Header().Get("Access-Control-Allow-Origin") == "" {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+	w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
 	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
@@ -961,13 +1069,7 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 
 // Топ-хиты Spotify (мировые вирусные треки с тегом spotify)
 func getSpotifyTopHits(limit int) ([]models.Track, error) {
-	homeFeedCacheMu.RLock()
-	cached, ok := homeFeedCache["spotify"]
-	homeFeedCacheMu.RUnlock()
-	if ok && len(cached) > 0 {
-		if limit > 0 && len(cached) > limit {
-			return cached[:limit], nil
-		}
+	if cached, ok := getCachedHomeFeed("spotify", limit); ok {
 		return cached, nil
 	}
 
@@ -982,22 +1084,13 @@ func getSpotifyTopHits(limit int) ([]models.Track, error) {
 		tracks[i].Source = "spotify"
 	}
 
-	homeFeedCacheMu.Lock()
-	homeFeedCache["spotify"] = tracks
-	homeFeedCacheMu.Unlock()
-
+	setCachedHomeFeed("spotify", tracks)
 	return tracks, nil
 }
 
 // Вирусные треки SoundCloud (фонк, ремиксы, эксклюзивы)
 func getSoundCloudViral(limit int) ([]models.Track, error) {
-	homeFeedCacheMu.RLock()
-	cached, ok := homeFeedCache["soundcloud"]
-	homeFeedCacheMu.RUnlock()
-	if ok && len(cached) > 0 {
-		if limit > 0 && len(cached) > limit {
-			return cached[:limit], nil
-		}
+	if cached, ok := getCachedHomeFeed("soundcloud", limit); ok {
 		return cached, nil
 	}
 
@@ -1009,22 +1102,13 @@ func getSoundCloudViral(limit int) ([]models.Track, error) {
 		return nil, err
 	}
 
-	homeFeedCacheMu.Lock()
-	homeFeedCache["soundcloud"] = tracks
-	homeFeedCacheMu.Unlock()
-
+	setCachedHomeFeed("soundcloud", tracks)
 	return tracks, nil
 }
 
 // Чарты YouTube Music
 func getYouTubeTopCharts(limit int) ([]models.Track, error) {
-	homeFeedCacheMu.RLock()
-	cached, ok := homeFeedCache["youtube"]
-	homeFeedCacheMu.RUnlock()
-	if ok && len(cached) > 0 {
-		if limit > 0 && len(cached) > limit {
-			return cached[:limit], nil
-		}
+	if cached, ok := getCachedHomeFeed("youtube", limit); ok {
 		return cached, nil
 	}
 
@@ -1039,22 +1123,13 @@ func getYouTubeTopCharts(limit int) ([]models.Track, error) {
 		tracks[i].Source = "youtube"
 	}
 
-	homeFeedCacheMu.Lock()
-	homeFeedCache["youtube"] = tracks
-	homeFeedCacheMu.Unlock()
-
+	setCachedHomeFeed("youtube", tracks)
 	return tracks, nil
 }
 
 // Смешанные рекомендации из разных стримингов (Spotify + SoundCloud + YouTube Music)
 func getMixedRecommendations(limit int) ([]models.Track, error) {
-	homeFeedCacheMu.RLock()
-	cached, ok := homeFeedCache["mixed"]
-	homeFeedCacheMu.RUnlock()
-	if ok && len(cached) > 0 {
-		if limit > 0 && len(cached) > limit {
-			return cached[:limit], nil
-		}
+	if cached, ok := getCachedHomeFeed("mixed", limit); ok {
 		return cached, nil
 	}
 
@@ -1111,9 +1186,7 @@ func getMixedRecommendations(limit int) ([]models.Track, error) {
 		return nil, fmt.Errorf("не удалось загрузить смешанные рекомендации")
 	}
 
-	homeFeedCacheMu.Lock()
-	homeFeedCache["mixed"] = combined
-	homeFeedCacheMu.Unlock()
+	setCachedHomeFeed("mixed", combined)
 
 	if limit > 0 && len(combined) > limit {
 		combined = combined[:limit]
@@ -1223,8 +1296,14 @@ func MusicSpotifyHitsHandler(w http.ResponseWriter, r *http.Request) {
 
 // GET /music/metadata
 func MusicMetadataHandler(w http.ResponseWriter, r *http.Request) {
-	artist := r.URL.Query().Get("artist")
-	title := r.URL.Query().Get("title")
+	artist := sanitizeServerPayload(r.URL.Query().Get("artist"))
+	title := sanitizeServerPayload(r.URL.Query().Get("title"))
+	if len(artist) > 120 {
+		artist = artist[:120]
+	}
+	if len(title) > 120 {
+		title = title[:120]
+	}
 
 	if artist == "" || title == "" {
 		w.Header().Set("Content-Type", "application/json")

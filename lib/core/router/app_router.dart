@@ -2,17 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/player/screens/home_screen.dart';
-import '../../features/player/screens/playlists_screen.dart';
-import '../../features/player/screens/playlist_detail_screen.dart';
-import '../../features/player/screens/player_screen.dart';
-import '../../features/discover/screens/discover_screen.dart';
-import '../../features/chat/screens/chats_list_screen.dart';
-import '../../features/chat/screens/chat_screen.dart';
-import '../../features/profile/screens/profile_screen.dart';
+import '../../features/player/presentation/home_screen.dart';
+import '../../features/player/presentation/search_screen.dart';
+import '../../features/player/presentation/player_screen.dart';
+import '../../features/discover/presentation/discover_screen.dart';
+import '../../features/chat/presentation/chats_list_screen.dart';
+import '../../features/chat/presentation/chat_screen.dart';
+import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
 import '../services/auth_service.dart';
-import '../widgets/main_scaffold.dart';
+import '../presentation/main_scaffold.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   // ValueNotifier — простой способ уведомить GoRouter об изменении авторизации
@@ -47,27 +46,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (context, state) => const NoTransitionPage(child: HomeScreen()),
           ),
           GoRoute(
-            path: '/playlists',
-            pageBuilder: (context, state) => const NoTransitionPage(child: PlaylistsScreen()),
-          ),
-          GoRoute(
-            path: '/playlists/:id',
-            pageBuilder: (context, state) {
-              final playlistId = state.pathParameters['id']!;
-              final title = state.uri.queryParameters['title'] ?? 'Плейлист';
-              final isSystem = state.uri.queryParameters['system'] == 'true';
-              return NoTransitionPage(
-                child: PlaylistDetailScreen(
-                  playlistId: playlistId,
-                  title: title,
-                  isSystem: isSystem,
-                ),
-              );
-            },
-          ),
-          GoRoute(
             path: '/search',
-            redirect: (_, __) => '/home',
+            pageBuilder: (context, state) => const NoTransitionPage(child: SearchScreen()),
           ),
           GoRoute(
             path: '/discover',
@@ -86,16 +66,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             builder: (context, state) {
               final userId = state.pathParameters['userId']!;
               final userName = state.uri.queryParameters['name'] ?? 'Unknown';
-              final userHandle = state.uri.queryParameters['username'];
-              final avatarUrl = state.uri.queryParameters['avatar'];
-              final bio = state.uri.queryParameters['bio'];
-              return ChatScreen(
-                userId: userId,
-                userName: userName,
-                userHandle: userHandle,
-                avatarUrl: avatarUrl,
-                bio: bio,
-              );
+              return ChatScreen(userId: userId, userName: userName);
             },
           ),
         ],

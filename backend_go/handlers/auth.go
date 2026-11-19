@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"regexp"
@@ -45,10 +47,27 @@ func getJWTSecret() []byte {
 	if secret := os.Getenv("JWT_SECRET"); secret != "" {
 		return []byte(secret)
 	}
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("ENV")))
+	if env == "" {
+		env = strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
+	}
+	if env == "production" || env == "prod" {
+		log.Fatal("[FATAL] JWT_SECRET environment variable must be set in production")
+	}
+	log.Println("[WARN] JWT_SECRET is not set; using insecure development fallback secret")
 	return []byte("musicmatch-super-secret-key-change-in-production")
 }
 
 var jwtSecret = getJWTSecret()
+
+// Предвычисленный bcrypt-хеш для защиты от timing-атаки (enumeration пользователей в LoginHandler)
+var dummyBcryptHash = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+
+// decodeJSONLimited ограничивает размер тела запроса (защита от DoS по памяти)
+func decodeJSONLimited(w http.ResponseWriter, r *http.Request, dst interface{}, maxBytes int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	return json.NewDecoder(r.Body).Decode(dst)
+}
 
 // Вспомогательная функция для возврата JSON ошибок
 func sendJSONError(w http.ResponseWriter, message string, statusCode int) {
@@ -95,9 +114,18 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.RegisterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSONLimited(w, r, &req, 64*1024); err != nil {
 		sendJSONError(w, "Неверный JSON запрос", http.StatusBadRequest)
 		return
+	}
+
+	req.PublicKey = strings.TrimSpace(req.PublicKey)
+	if req.PublicKey != "" {
+		decodedPK, err := base64.StdEncoding.DecodeString(req.PublicKey)
+		if err != nil || len(decodedPK) != 32 {
+			sendJSONError(w, "Неверный формат публичного ключа X25519", http.StatusBadRequest)
+			return
+		}
 	}
 
 	// 1. Проверка honeypot-ловушки (если скрытые поля заполнены — это бот)
@@ -151,15 +179,10 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	userID := uuid.New().String()
 	now := time.Now()
 
-	displayName := strings.TrimSpace(req.DisplayName)
-	if displayName == "" {
-		displayName = req.Username
-	}
-
-	// 6. Сохранение пользователя с сохранением normalized_email и данных профиля
+	// 6. Сохранение пользователя с сохранением normalized_email
 	_, err = db.DB.Exec(
-		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at, normalized_email, display_name, avatar_url, bio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '')",
-		userID, req.Email, req.Username, string(hash), req.PublicKey, now, normEmail, displayName,
+		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at, normalized_email) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		userID, req.Email, req.Username, string(hash), req.PublicKey, now, normEmail,
 	)
 	if err != nil {
 		sendJSONError(w, "Ошибка сохранения пользователя", http.StatusInternalServerError)
@@ -177,9 +200,6 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		TokenType:   "bearer",
 		UserID:      userID,
 		Username:    req.Username,
-		DisplayName: displayName,
-		AvatarURL:   "",
-		Bio:         "",
 		Email:       req.Email,
 	}
 
@@ -196,7 +216,7 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.LoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSONLimited(w, r, &req, 16*1024); err != nil {
 		sendJSONError(w, "Неверный JSON запрос", http.StatusBadRequest)
 		return
 	}
@@ -205,11 +225,13 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	var user models.User
 	err := db.DB.QueryRow(
-		"SELECT id, email, username, hashed_password, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
+		"SELECT id, email, username, hashed_password, COALESCE(public_key, '') FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
 		identifier, identifier,
-	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.DisplayName, &user.AvatarURL, &user.Bio)
+	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.PublicKey)
 
 	if err == sql.ErrNoRows {
+		// Выполняем фиктивное сравнение bcrypt, чтобы время ответа не выдавало наличие аккаунта
+		_ = bcrypt.CompareHashAndPassword(dummyBcryptHash, []byte(req.Password))
 		sendJSONError(w, "Неверный логин или пароль", http.StatusUnauthorized)
 		return
 	} else if err != nil {
@@ -229,19 +251,13 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if user.DisplayName == "" {
-		user.DisplayName = user.Username
-	}
-
 	resp := models.AuthResponse{
 		AccessToken: token,
 		TokenType:   "bearer",
 		UserID:      user.ID,
 		Username:    user.Username,
-		DisplayName: user.DisplayName,
-		AvatarURL:   user.AvatarURL,
-		Bio:         user.Bio,
 		Email:       user.Email,
+		PublicKey:   user.PublicKey,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -249,54 +265,12 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-// Получить данные текущего пользователя или любого пользователя по ID / Username: GET /auth/me или GET /profile?user_id={id}
+// Получить себя: GET /auth/me
 func MeHandler(w http.ResponseWriter, r *http.Request) {
-	// 1. Если передан user_id или id или username, возвращаем публичный профиль без требования токена
-	targetID := r.URL.Query().Get("user_id")
-	if targetID == "" {
-		targetID = r.URL.Query().Get("id")
-	}
-	targetUsername := r.URL.Query().Get("username")
-
-	if targetID != "" || targetUsername != "" {
-		var u models.User
-		var qErr error
-		if targetID != "" {
-			qErr = db.DB.QueryRow(
-				"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id = ? LIMIT 1",
-				targetID,
-			).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.Bio)
-		} else {
-			qErr = db.DB.QueryRow(
-				"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
-				strings.TrimPrefix(targetUsername, "@"),
-			).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.Bio)
-		}
-		if qErr != nil {
-			sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
-			return
-		}
-		if u.DisplayName == "" {
-			u.DisplayName = u.Username
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{
-			"user_id":      u.ID,
-			"username":     u.Username,
-			"display_name": u.DisplayName,
-			"avatar_url":   u.AvatarURL,
-			"bio":          u.Bio,
-		})
-		return
-	}
-
-	// 2. Иначе получаем свой профиль по токену
-	tokenStr := r.URL.Query().Get("token")
-	if tokenStr == "" {
-		authHeader := r.Header.Get("Authorization")
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
-		}
+	var tokenStr string
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
 	}
 
 	if tokenStr == "" {
@@ -314,136 +288,84 @@ func MeHandler(w http.ResponseWriter, r *http.Request) {
 
 	var user models.User
 	err = db.DB.QueryRow(
-		"SELECT id, email, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id = ? LIMIT 1",
+		"SELECT id, email, username FROM users WHERE id = ? LIMIT 1",
 		userID,
-	).Scan(&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.AvatarURL, &user.Bio)
+	).Scan(&user.ID, &user.Email, &user.Username)
 
 	if err != nil {
 		sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
 		return
 	}
 
-	if user.DisplayName == "" {
-		user.DisplayName = user.Username
-	}
-
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
-		"user_id":      user.ID,
-		"username":     user.Username,
-		"display_name": user.DisplayName,
-		"avatar_url":   user.AvatarURL,
-		"bio":          user.Bio,
-		"email":        user.Email,
+		"user_id":  user.ID,
+		"username": user.Username,
+		"email":    user.Email,
 	})
 }
 
-// Обновить профиль (отображаемое имя, аватарка, описание): PUT /profile или POST /profile/update
-func UpdateProfileHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut && r.Method != http.MethodPost {
-		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+// POST /auth/public-key — обновить свой публичный E2E-ключ
+// GET /auth/public-key?user_id=... — получить публичный ключ пользователя
+func PublicKeyHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	callerID := extractBearerUserID(r)
+	if callerID == "" {
+		sendJSONError(w, "Требуется авторизация", http.StatusUnauthorized)
 		return
 	}
 
-	tokenStr := r.URL.Query().Get("token")
-	if tokenStr == "" {
-		authHeader := r.Header.Get("Authorization")
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+	if r.Method == http.MethodGet {
+		targetID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+		if targetID == "" {
+			targetID = callerID
 		}
-	}
-
-	if tokenStr == "" {
-		sendJSONError(w, "Токен отсутствует", http.StatusUnauthorized)
+		var pubKey string
+		err := db.DB.QueryRow("SELECT COALESCE(public_key, '') FROM users WHERE id = ? LIMIT 1", targetID).Scan(&pubKey)
+		if err != nil {
+			sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{
+			"user_id":    targetID,
+			"public_key": pubKey,
+		})
 		return
 	}
 
-	claims, err := VerifyToken(tokenStr)
-	if err != nil {
-		sendJSONError(w, "Невалидный токен", http.StatusUnauthorized)
-		return
-	}
-
-	userID, ok := claims["sub"].(string)
-	if !ok || userID == "" {
-		sendJSONError(w, "Невалидный ID пользователя в токене", http.StatusUnauthorized)
-		return
-	}
-
-	var req models.UpdateProfileRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		sendJSONError(w, "Некорректный JSON запрос", http.StatusBadRequest)
-		return
-	}
-
-	displayName := strings.TrimSpace(req.DisplayName)
-	if len(displayName) > 50 {
-		displayName = displayName[:50]
-	}
-
-	bio := strings.TrimSpace(req.Bio)
-	if len(bio) > 500 {
-		bio = bio[:500]
-	}
-
-	avatarURL := strings.TrimSpace(req.AvatarURL)
-	if len(avatarURL) > 2000 {
-		avatarURL = avatarURL[:2000]
-	}
-
-	_, err = db.DB.Exec(
-		"UPDATE users SET display_name = ?, avatar_url = ?, bio = ? WHERE id = ?",
-		displayName, avatarURL, bio, userID,
-	)
-	if err != nil {
-		sendJSONError(w, "Ошибка обновления профиля: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	var user models.User
-	_ = db.DB.QueryRow(
-		"SELECT id, email, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id = ? LIMIT 1",
-		userID,
-	).Scan(&user.ID, &user.Email, &user.Username, &user.DisplayName, &user.AvatarURL, &user.Bio)
-
-	if user.DisplayName == "" {
-		user.DisplayName = user.Username
-	}
-
-	// Оповещаем всех клиентов через WebSocket о синхронизации профиля в реальном времени
-	syncPayload, _ := json.Marshal(map[string]interface{}{
-		"user_id":      user.ID,
-		"username":     user.Username,
-		"display_name": user.DisplayName,
-		"avatar_url":   user.AvatarURL,
-		"bio":          user.Bio,
-	})
-	ChatHub.Broadcast(models.WSMessage{
-		Type:      "profile_updated",
-		From:      user.ID,
-		Payload:   string(syncPayload),
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-	})
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"user_id":      user.ID,
-		"username":     user.Username,
-		"display_name": user.DisplayName,
-		"avatar_url":   user.AvatarURL,
-		"bio":          user.Bio,
-		"email":        user.Email,
-	})
-}
-
-// ProfileHandler диспетчеризует GET и PUT/POST на /profile
-func ProfileHandler(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		MeHandler(w, r)
-	case http.MethodPut, http.MethodPost:
-		UpdateProfileHandler(w, r)
-	default:
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
 		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
 	}
+
+	var req struct {
+		PublicKey string `json:"public_key"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 16*1024); err != nil {
+		sendJSONError(w, "Неверный JSON запрос", http.StatusBadRequest)
+		return
+	}
+
+	pubKey := strings.TrimSpace(req.PublicKey)
+	if pubKey == "" {
+		sendJSONError(w, "Публичный ключ не может быть пустым", http.StatusBadRequest)
+		return
+	}
+	decoded, err := base64.StdEncoding.DecodeString(pubKey)
+	if err != nil || len(decoded) != 32 {
+		sendJSONError(w, "Неверный формат публичного ключа X25519", http.StatusBadRequest)
+		return
+	}
+
+	if _, err := db.DB.Exec("UPDATE users SET public_key = ? WHERE id = ?", pubKey, callerID); err != nil {
+		sendJSONError(w, "Ошибка обновления ключа", http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(map[string]string{
+		"status":     "ok",
+		"user_id":    callerID,
+		"public_key": pubKey,
+	})
 }

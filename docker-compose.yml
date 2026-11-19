@@ -1,0 +1,34 @@
+services:
+  musicmatch-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: musicmatch-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+      - DB_PATH=/app/data/musicmatch.db
+      - JWT_SECRET=${JWT_SECRET:-change-this-secret-in-production}
+      - ALLOWED_ORIGIN=${ALLOWED_ORIGIN:-https://musicmatch.gribocekgrib810.workers.dev}
+      - TRUST_PROXY=true
+    volumes:
+      - musicmatch_data:/app/data
+      - musicmatch_audio:/app/audio_cache
+
+  # Опциональный постоянный Cloudflare Tunnel (если задан CLOUDFLARE_TUNNEL_TOKEN)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: musicmatch-tunnel
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - musicmatch-backend
+
+volumes:
+  musicmatch_data:
+  musicmatch_audio:

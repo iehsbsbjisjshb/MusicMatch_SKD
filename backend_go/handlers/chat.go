@@ -65,96 +65,122 @@ func (c *Client) Close() {
 	}
 }
 
-// Hub управляет всеми подключениями и ретрансляцией
+// RealtimeBroker определяет интерфейс брокера чата (локальный Hub или Redis Pub/Sub)
+type RealtimeBroker interface {
+	Register(client *Client)
+	Unregister(client *Client)
+	UnregisterUser(userID string)
+	SendToUser(msg models.WSMessage)
+	IsOnline(userID string) bool
+}
+
+// Hub управляет всеми подключениями и ретрансляцией (поддерживает несколько устройств на одного пользователя)
 type Hub struct {
 	sync.RWMutex
-	clients map[string]*Client
-	pending map[string][]models.WSMessage // Временная очередь в памяти (макс. 50 на пользователя)
+	clients map[string]map[*Client]struct{}
+	pending map[string][]models.WSMessage // Временный буфер для мгновенных событий (typing/bot)
+	store   db.MessageStore
 }
 
 var ChatHub = &Hub{
-	clients: make(map[string]*Client),
+	clients: make(map[string]map[*Client]struct{}),
 	pending: make(map[string][]models.WSMessage),
+	store:   db.DefaultMessageStore,
 }
 
-// Подключение пользователя: закрывает предыдущую сессию пользователя при реконнекте
+// Подключение пользователя: регистрирует сессию (поддержка нескольких вкладок/устройств)
 func (h *Hub) Register(client *Client) {
 	h.Lock()
-	if existing, ok := h.clients[client.UserID]; ok {
-		existing.Close()
+	if h.clients[client.UserID] == nil {
+		h.clients[client.UserID] = make(map[*Client]struct{})
 	}
-	h.clients[client.UserID] = client
+	h.clients[client.UserID][client] = struct{}{}
 	pendingMsgs := h.pending[client.UserID]
 	delete(h.pending, client.UserID)
+	activeCount := len(h.clients)
 	h.Unlock()
 
-	log.Printf("[Chat] Пользователь подключен: %s (всего онлайн: %d)", client.UserID, len(h.clients))
+	log.Printf("[Chat] Пользователь подключен: %s (всего онлайн: %d)", client.UserID, activeCount)
 
-	// Доставляем ожидающие сообщения из памяти
+	// Доставляем ожидающие сообщения из персистентного хранилища (SQLite / PostgreSQL)
+	deliveredSet := make(map[string]bool)
+	if h.store != nil {
+		undelivered, err := h.store.GetUndeliveredMessages(client.UserID)
+		if err == nil && len(undelivered) > 0 {
+			var deliveredIDs []string
+			for _, item := range undelivered {
+				msg := models.WSMessage{
+					Type:      "message",
+					ID:        item.ID,
+					From:      item.SenderID,
+					To:        item.ToID,
+					Payload:   item.Payload,
+					Timestamp: item.Timestamp,
+				}
+				data, err := json.Marshal(msg)
+				if err == nil && client.SafeSend(data) {
+					deliveredIDs = append(deliveredIDs, item.ID)
+					deliveredSet[item.ID] = true
+				}
+			}
+			_ = h.store.MarkDelivered(deliveredIDs)
+		}
+	}
+
+	// Доставляем транзиентные сообщения из буфера, если они ещё не были доставлены из БД
 	if len(pendingMsgs) > 0 {
 		for _, msg := range pendingMsgs {
+			if msg.ID != "" && deliveredSet[msg.ID] {
+				continue
+			}
 			data, err := json.Marshal(msg)
 			if err == nil {
 				client.SafeSend(data)
 			}
 		}
 	}
-
-	// Доставляем ожидающие сообщения из SQLite базы данных
-	if db.DB != nil {
-		rows, err := db.DB.Query(
-			"SELECT id, sender_id, recipient_id, payload, timestamp FROM messages WHERE recipient_id = ? AND is_delivered = 0 ORDER BY timestamp ASC",
-			client.UserID,
-		)
-		if err == nil {
-			var deliveredIDs []string
-			for rows.Next() {
-				var msg models.WSMessage
-				msg.Type = "message"
-				if err := rows.Scan(&msg.ID, &msg.From, &msg.To, &msg.Payload, &msg.Timestamp); err == nil {
-					data, _ := json.Marshal(msg)
-					if client.SafeSend(data) {
-						deliveredIDs = append(deliveredIDs, msg.ID)
-					}
-				}
-			}
-			rows.Close()
-			for _, id := range deliveredIDs {
-				db.DB.Exec("UPDATE messages SET is_delivered = 1 WHERE id = ?", id)
-			}
-		}
-	}
 }
 
-// Отключение пользователя: проверяет указатель клиента во избежание race condition при быстром реконнекте
+// Отключение конкретного клиентского сокета (не затрагивает другие устройства того же пользователя)
 func (h *Hub) Unregister(client *Client) {
 	if client == nil {
 		return
 	}
 	h.Lock()
 	defer h.Unlock()
-	if current, ok := h.clients[client.UserID]; ok && current == client {
-		delete(h.clients, client.UserID)
-		client.Close()
-		log.Printf("[Chat] Пользователь отключен: %s (всего онлайн: %d)", client.UserID, len(h.clients))
+	if set, ok := h.clients[client.UserID]; ok {
+		if _, exists := set[client]; exists {
+			delete(set, client)
+			client.Close()
+			if len(set) == 0 {
+				delete(h.clients, client.UserID)
+			}
+			log.Printf("[Chat] Сессия отключена: %s (всего онлайн: %d)", client.UserID, len(h.clients))
+		}
 	}
 }
 
-// UnregisterUser отключает пользователя по UserID
+// UnregisterUser отключает все сессии пользователя по UserID
 func (h *Hub) UnregisterUser(userID string) {
 	h.Lock()
 	defer h.Unlock()
-	if client, ok := h.clients[userID]; ok {
+	if set, ok := h.clients[userID]; ok {
+		for client := range set {
+			client.Close()
+		}
 		delete(h.clients, userID)
-		client.Close()
 		log.Printf("[Chat] Пользователь отключен по ID: %s (всего онлайн: %d)", userID, len(h.clients))
 	}
 }
 
-// Отправка сообщения получателю
+// Отправка сообщения получателю (на все его активные устройства)
 func (h *Hub) SendToUser(msg models.WSMessage) {
 	h.RLock()
-	recipient, online := h.clients[msg.To]
+	set := h.clients[msg.To]
+	recipients := make([]*Client, 0, len(set))
+	for c := range set {
+		recipients = append(recipients, c)
+	}
 	h.RUnlock()
 
 	data, err := json.Marshal(msg)
@@ -163,28 +189,24 @@ func (h *Hub) SendToUser(msg models.WSMessage) {
 	}
 
 	deliveredInt := 0
-	if online {
+	for _, recipient := range recipients {
 		if recipient.SafeSend(data) {
 			deliveredInt = 1
 		} else {
 			h.Unregister(recipient)
-			deliveredInt = 0
 		}
 	}
 
-	// Сохраняем в постоянную базу данных SQLite (ON CONFLICT(id) DO NOTHING предотвращает подделку и перезапись истории)
-	if db.DB != nil && msg.Type == "message" && msg.ID != "" {
+	// Сохраняем в постоянную базу данных через MessageStore (ON CONFLICT(id) DO NOTHING предотвращает подделку и перезапись истории)
+	if h.store != nil && msg.Type == "message" && msg.ID != "" {
 		if msg.Timestamp == "" {
 			msg.Timestamp = time.Now().UTC().Format(time.RFC3339)
 		}
-		db.DB.Exec(
-			"INSERT INTO messages (id, sender_id, recipient_id, payload, timestamp, is_delivered) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
-			msg.ID, msg.From, msg.To, msg.Payload, msg.Timestamp, deliveredInt,
-		)
+		_ = h.store.SaveMessage(msg.ID, msg.From, msg.To, msg.Payload, msg.Timestamp, deliveredInt)
 	}
 
-	if !online {
-		// Сохраняем также ВРЕМЕННО в памяти (максимум 50 сообщений на пользователя; без создания спящих 24h горутин)
+	if deliveredInt == 0 {
+		// Временный буфер (максимум 50 сообщений на пользователя; без создания спящих 24h горутин)
 		h.Lock()
 		if len(h.pending[msg.To]) < 50 {
 			h.pending[msg.To] = append(h.pending[msg.To], msg)
@@ -197,43 +219,25 @@ func (h *Hub) SendToUser(msg models.WSMessage) {
 func (h *Hub) IsOnline(userID string) bool {
 	h.RLock()
 	defer h.RUnlock()
-	_, ok := h.clients[userID]
-	return ok
-}
-
-// Broadcast отправляет сообщение всем активным клиентам
-func (h *Hub) Broadcast(msg models.WSMessage) {
-	data, err := json.Marshal(msg)
-	if err != nil {
-		return
-	}
-	h.RLock()
-	defer h.RUnlock()
-	for _, client := range h.clients {
-		client.SafeSend(data)
-	}
+	return len(h.clients[userID]) > 0
 }
 
 type UserChatInfo struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name,omitempty"`
-	AvatarURL   string `json:"avatar_url,omitempty"`
-	Bio         string `json:"bio,omitempty"`
-	IsOnline    bool   `json:"is_online"`
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	PublicKey string `json:"public_key,omitempty"`
+	IsOnline  bool   `json:"is_online"`
 }
 
 // GET /chat/users?q={search_query}
 func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	// Проверяем токен авторизации (Authorization: Bearer <token>)
+	// Проверяем токен авторизации (строго Authorization: Bearer <token>)
 	authHeader := r.Header.Get("Authorization")
 	var tokenStr string
 	if strings.HasPrefix(authHeader, "Bearer ") {
 		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
-	} else {
-		tokenStr = r.URL.Query().Get("token")
 	}
 
 	if tokenStr == "" {
@@ -268,15 +272,15 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 		escapedQ = strings.ReplaceAll(escapedQ, `_`, `\_`)
 		pattern := "%" + escapedQ + "%"
 
-		// Ищем по юзернейму или отображаемому имени, НИКОГДА по email (защита от утечки PII)
+		// Ищем ТОЛЬКО по юзернейму, НИКОГДА по email (защита от утечки PII)
 		rows, err = db.DB.Query(
-			"SELECT id, username, COALESCE(display_name, ''), COALESCE(avatar_url, ''), COALESCE(bio, '') FROM users WHERE id != ? AND (LOWER(username) LIKE LOWER(?) ESCAPE '\\' OR LOWER(display_name) LIKE LOWER(?) ESCAPE '\\') ORDER BY username ASC LIMIT 20",
-			callerID, pattern, pattern,
+			"SELECT id, username, COALESCE(public_key, '') FROM users WHERE id != ? AND LOWER(username) LIKE LOWER(?) ESCAPE '\\' ORDER BY username ASC LIMIT 20",
+			callerID, pattern,
 		)
 	} else {
-		// Возвращаем ТОЛЬКО пользователей, с которыми есть реальная история сообщений (активные диалоги)
+		// Возвращаем только пользователей, с которыми есть история сообщений
 		rows, err = db.DB.Query(`
-			SELECT DISTINCT u.id, u.username, COALESCE(u.display_name, ''), COALESCE(u.avatar_url, ''), COALESCE(u.bio, '') FROM users u
+			SELECT DISTINCT u.id, u.username, COALESCE(u.public_key, '') FROM users u
 			WHERE u.id IN (
 				SELECT sender_id FROM messages WHERE recipient_id = ?
 				UNION
@@ -296,10 +300,7 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	users := make([]UserChatInfo, 0)
 	for rows.Next() {
 		var u UserChatInfo
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.Bio); err == nil {
-			if u.DisplayName == "" {
-				u.DisplayName = u.Username
-			}
+		if err := rows.Scan(&u.ID, &u.Username, &u.PublicKey); err == nil {
 			u.IsOnline = ChatHub.IsOnline(u.ID)
 			users = append(users, u)
 		}
@@ -316,8 +317,6 @@ func ChatStatusHandler(w http.ResponseWriter, r *http.Request) {
 	var tokenStr string
 	if strings.HasPrefix(authHeader, "Bearer ") {
 		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
-	} else {
-		tokenStr = r.URL.Query().Get("token")
 	}
 
 	if tokenStr == "" {
@@ -360,8 +359,6 @@ func ChatSyncHandler(w http.ResponseWriter, r *http.Request) {
 	var tokenStr string
 	if strings.HasPrefix(authHeader, "Bearer ") {
 		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
-	} else {
-		tokenStr = r.URL.Query().Get("token")
 	}
 
 	if tokenStr == "" {
@@ -612,7 +609,8 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 
 		switch msg.Type {
 		case "message":
-			if msg.To == "" || msg.Payload == "" || msg.ID == "" {
+			msg.ID = sanitizeServerPayload(msg.ID)
+			if msg.To == "" || msg.Payload == "" || msg.ID == "" || len(msg.ID) > 128 {
 				continue
 			}
 

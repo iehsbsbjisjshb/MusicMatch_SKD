@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
-import 'core/theme/app_theme.dart';
+import 'core/presentation/app_theme.dart';
 import 'core/router/app_router.dart';
+import 'core/services/api_config.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +16,9 @@ Future<void> main() async {
   await Hive.openBox('user_prefs');
   await Hive.openBox('crypto_keys'); // Приватные ключи E2E
   await Hive.openBox('chat_messages'); // Локальная история сообщений
+
+  // Загружаем актуальный URL бэкенда до построения провайдеров
+  await ApiConfig.initRemoteConfig();
 
   runApp(
     const ProviderScope(
