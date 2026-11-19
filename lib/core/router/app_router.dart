@@ -3,8 +3,8 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/player/presentation/home_screen.dart';
-import '../../features/player/presentation/search_screen.dart';
 import '../../features/player/presentation/player_screen.dart';
+import '../../features/playlists/presentation/playlists_screen.dart';
 import '../../features/discover/presentation/discover_screen.dart';
 import '../../features/chat/presentation/chats_list_screen.dart';
 import '../../features/chat/presentation/chat_screen.dart';
@@ -46,8 +46,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (context, state) => const NoTransitionPage(child: HomeScreen()),
           ),
           GoRoute(
+            path: '/playlists',
+            pageBuilder: (context, state) => const NoTransitionPage(child: PlaylistsScreen()),
+          ),
+          GoRoute(
             path: '/search',
-            pageBuilder: (context, state) => const NoTransitionPage(child: SearchScreen()),
+            redirect: (_, __) => '/home',
           ),
           GoRoute(
             path: '/discover',

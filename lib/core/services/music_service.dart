@@ -146,6 +146,80 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
+  // URL для скачивания трека с заголовком Content-Disposition: attachment
+  // -----------------------------------------------------------
+  String getDownloadUrl(String youtubeId, {String? title}) {
+    final uri = Uri.parse('$backendUrl/music/download/$youtubeId');
+    return uri.replace(
+      queryParameters: {
+        'download': '1',
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      },
+    ).toString();
+  }
+
+  // -----------------------------------------------------------
+  // Список понравившихся треков пользователя (JWT обязателен)
+  // Возвращает null при ошибке сети/авторизации, чтобы не затирать локальный кэш
+  // -----------------------------------------------------------
+  Future<List<Track>?> getLikedTracks(String token) async {
+    if (token.isEmpty) return null;
+    try {
+      final response = await _dio.get(
+        '/music/likes',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      if (response.statusCode != 200) return null;
+      final data = _parseMap(response.data);
+      final rawTracks = (data['tracks'] as List?) ?? [];
+      return rawTracks
+          .whereType<Map>()
+          .map((item) => Track.fromBackendJson(Map<String, dynamic>.from(item))
+              .copyWith(isLiked: true))
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Поставить/снять лайк треку (JWT обязателен)
+  // -----------------------------------------------------------
+  Future<bool?> toggleLikeTrack(
+    Track track,
+    String token, {
+    bool? liked,
+  }) async {
+    if (token.isEmpty) return null;
+    try {
+      final response = await _dio.post(
+        '/music/like',
+        data: {
+          'track': {
+            'id': track.id,
+            'title': track.title,
+            'artist': track.artist,
+            'thumbnailUrl': track.thumbnailUrl ?? '',
+            'videoId': track.youtubeId ?? track.id,
+            'duration_seconds': track.duration.inSeconds,
+            'genres': track.genres,
+            'source': track.source,
+          },
+          if (liked != null) 'liked': liked,
+        },
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      final data = _parseMap(response.data);
+      if (data.containsKey('liked')) {
+        return data['liked'] == true;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // -----------------------------------------------------------
   // Предварительный прогрев потока трека на бэкенде (для мгновенного старта)
   // -----------------------------------------------------------
   void prewarm(String youtubeId) {

@@ -12,10 +12,10 @@ class MainScaffold extends ConsumerWidget {
   const MainScaffold({super.key, required this.child});
 
   int _locationToIndex(String location) {
-    if (location.startsWith('/home')) return 0;
-    if (location.startsWith('/search')) return 1;
+    if (location.startsWith('/home') || location.startsWith('/search')) return 0;
+    if (location.startsWith('/playlists')) return 1;
     if (location.startsWith('/discover')) return 2;
-    if (location.startsWith('/chats')) return 3;
+    if (location.startsWith('/chats') || location.startsWith('/chat/')) return 3;
     if (location.startsWith('/profile')) return 4;
     return 0;
   }
@@ -25,7 +25,7 @@ class MainScaffold extends ConsumerWidget {
       case 0:
         context.go('/home');
       case 1:
-        context.go('/search');
+        context.go('/playlists');
       case 2:
         context.go('/discover');
       case 3:
@@ -74,9 +74,9 @@ class MainScaffold extends ConsumerWidget {
                             onTap: () => _onNavigate(context, 0),
                           ),
                           _NavItem(
-                            icon: Icons.search_outlined,
-                            selectedIcon: Icons.search,
-                            label: 'Поиск',
+                            icon: Icons.library_music_outlined,
+                            selectedIcon: Icons.library_music,
+                            label: 'Плейлисты',
                             isSelected: currentIndex == 1,
                             onTap: () => _onNavigate(context, 1),
                           ),

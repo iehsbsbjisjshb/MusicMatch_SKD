@@ -8,7 +8,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../../core/domain/track.dart';
 import '../../../core/services/music_service.dart';
+import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
+import 'track_actions_sheet.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -593,10 +595,44 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                       ],
                     ),
-                    trailing: Text(
-                      '${track.duration.inMinutes}:${(track.duration.inSeconds % 60).toString().padLeft(2, '0')}',
-                      style: const TextStyle(color: Colors.white38, fontSize: 11),
+                    trailing: Consumer(
+                      builder: (ctx, cRef, _) {
+                        final isLiked = cRef.watch(
+                          likedTracksProvider.select((s) => s.isLiked(track.id)),
+                        );
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${track.duration.inMinutes}:${(track.duration.inSeconds % 60).toString().padLeft(2, '0')}',
+                              style: const TextStyle(color: Colors.white38, fontSize: 11),
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                isLiked ? Icons.favorite : Icons.favorite_border,
+                                size: 18,
+                                color: isLiked ? Colors.pinkAccent : Colors.white54,
+                              ),
+                              tooltip: 'Нравится',
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              onPressed: () => cRef
+                                  .read(likedTracksProvider.notifier)
+                                  .toggleLike(track),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.more_vert, size: 18, color: Colors.white54),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+                              onPressed: () => showTrackOptionsSheet(context, cRef, track),
+                            ),
+                          ],
+                        );
+                      },
                     ),
+                    onLongPress: () => showTrackOptionsSheet(context, ref, track),
                     onTap: () => ref
                         .read(playerProvider.notifier)
                         .play(track, queue: _results!),

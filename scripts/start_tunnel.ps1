@@ -24,7 +24,7 @@ if (Test-Path $logFile) { Remove-Item $logFile -Force }
 
 Write-Host "[Tunnel] Запуск $cfPath tunnel --url http://localhost:8000 ..." -ForegroundColor Cyan
 
-$proc = Start-Process -FilePath $cfPath -ArgumentList "tunnel", "--url", "http://localhost:8000", "--logfile", $logFile -NoNewWindow -PassThru
+$proc = Start-Process -FilePath $cfPath -ArgumentList "tunnel", "--edge-ip-version", "4", "--retries", "10", "--url", "http://127.0.0.1:8000", "--logfile", $logFile -NoNewWindow -PassThru
 
 $discoveredUrl = $null
 for ($i = 0; $i -lt 40; $i++) {

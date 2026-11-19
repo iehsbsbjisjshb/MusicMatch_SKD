@@ -205,7 +205,7 @@ func (h *Hub) SendToUser(msg models.WSMessage) {
 		_ = h.store.SaveMessage(msg.ID, msg.From, msg.To, msg.Payload, msg.Timestamp, deliveredInt)
 	}
 
-	if deliveredInt == 0 {
+	if deliveredInt == 0 && msg.Type == "message" {
 		// Временный буфер (максимум 50 сообщений на пользователя; без создания спящих 24h горутин)
 		h.Lock()
 		if len(h.pending[msg.To]) < 50 {
@@ -517,7 +517,7 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Если токена нет в URL (безопасный режим без утечек в логах), требуем handshake сообщение
-	conn.SetReadLimit(65536)
+	conn.SetReadLimit(131072)
 	if userID == "" {
 		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		_, raw, err := conn.ReadMessage()
@@ -582,7 +582,7 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 		client.Close()
 	}()
 
-	conn.SetReadLimit(65536)
+	conn.SetReadLimit(131072)
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	conn.SetPongHandler(func(string) error {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -614,9 +614,9 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			// Серверное ограничение длины сообщения (макс. 4000 символов)
-			if len(msg.Payload) > 4000 {
-				client.SafeSend([]byte(`{"type":"error","message":"Длина сообщения превышает лимит (макс. 4000 символов)"}`))
+			// Серверное ограничение длины сообщения (макс. 16000 символов для E2E-конвертов карточек/файлов)
+			if len(msg.Payload) > 16000 {
+				client.SafeSend([]byte(`{"type":"error","message":"Длина сообщения превышает лимит (макс. 16000 символов)"}`))
 				continue
 			}
 

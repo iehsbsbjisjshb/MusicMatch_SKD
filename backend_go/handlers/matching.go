@@ -195,8 +195,41 @@ func MatchProfileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
-		prof := loadUserMusicProfile(callerID)
-		json.NewEncoder(w).Encode(prof)
+		targetID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+		if targetID == "" || targetID == callerID {
+			prof := loadUserMusicProfile(callerID)
+			json.NewEncoder(w).Encode(prof)
+			return
+		}
+
+		// Просмотр публичного профиля собеседника (с расчётом музыкального совпадения)
+		targetProf := loadUserMusicProfile(targetID)
+		if targetProf.Username == "" {
+			sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
+			return
+		}
+		myProf := loadUserMusicProfile(callerID)
+		matchRes := calculateMatchScore(myProf, targetProf)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"user_id":        targetProf.UserID,
+			"username":       targetProf.Username,
+			"display_name":   targetProf.DisplayName,
+			"age":            targetProf.Age,
+			"city":           targetProf.City,
+			"bio":            targetProf.Bio,
+			"gender":         targetProf.Gender,
+			"target_gender":  targetProf.TargetGender,
+			"goal":           targetProf.Goal,
+			"avatar_url":     targetProf.AvatarURL,
+			"photos":         targetProf.Photos,
+			"genres":         targetProf.Genres,
+			"artists":        targetProf.Artists,
+			"has_profile":    targetProf.HasProfile,
+			"is_online":      ChatHub.IsOnline(targetID),
+			"match_score":    matchRes["score"],
+			"common_genres":  matchRes["common_genres"],
+			"common_artists": matchRes["common_artists"],
+		})
 		return
 	}
 
@@ -554,5 +587,142 @@ func MatchListenHandler(w http.ResponseWriter, r *http.Request) {
 		"status":  "ok",
 		"artists": prof.Artists,
 		"genres":  prof.Genres,
+	})
+}
+
+// GET /matching/likes-received — список пользователей, которые лайкнули текущего пользователя, и взаимных пар
+func MatchLikesReceivedHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+
+	callerID := extractBearerUserID(r)
+	if callerID == "" {
+		sendJSONError(w, "Требуется авторизация", http.StatusUnauthorized)
+		return
+	}
+
+	pendingLikes := make([]map[string]interface{}, 0)
+	mutualMatches := make([]map[string]interface{}, 0)
+
+	if db.DB != nil {
+		myProfile := loadUserMusicProfile(callerID)
+
+		// Загружаем свои свайпы для определения взаимных лайков и пропущенных
+		mySwipes := make(map[string]string)
+		if sRows, err := db.DB.Query(`SELECT target_id, action FROM swipes WHERE user_id = ?`, callerID); err == nil {
+			for sRows.Next() {
+				var targetID, act string
+				if err := sRows.Scan(&targetID, &act); err == nil {
+					mySwipes[targetID] = act
+				}
+			}
+			sRows.Close()
+		}
+
+		rows, err := db.DB.Query(`
+			SELECT s.user_id, s.action, s.created_at,
+			       u.username, COALESCE(u.display_name, ''), COALESCE(u.public_key, ''),
+			       COALESCE(p.age, 22), COALESCE(p.city, ''), COALESCE(p.bio, ''),
+			       COALESCE(NULLIF(p.avatar_url, ''), COALESCE(u.avatar_url, '')),
+			       COALESCE(p.gender, ''), COALESCE(p.target_gender, ''), COALESCE(p.goal, ''),
+			       COALESCE(p.photos_json, '[]'), COALESCE(p.genres_json, '[]'), COALESCE(p.artists_json, '[]')
+			FROM swipes s
+			INNER JOIN users u ON u.id = s.user_id
+			LEFT JOIN user_profiles p ON p.user_id = u.id
+			WHERE s.target_id = ?
+			  AND s.action IN ('like', 'superlike')
+			ORDER BY s.created_at DESC
+			LIMIT 100
+		`, callerID)
+		if err == nil {
+			defer rows.Close()
+			seen := make(map[string]bool)
+			for rows.Next() {
+				var (
+					id, swipeAction, swipedAt                                       string
+					username, displayName, pubKey, city, bio, avatarURL             string
+					gender, targetGender, goal, photosJSON, genresJSON, artistsJSON string
+					age                                                             int
+				)
+				if err := rows.Scan(
+					&id, &swipeAction, &swipedAt,
+					&username, &displayName, &pubKey,
+					&age, &city, &bio, &avatarURL,
+					&gender, &targetGender, &goal,
+					&photosJSON, &genresJSON, &artistsJSON,
+				); err != nil {
+					continue
+				}
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+
+				myAction := mySwipes[id]
+				if myAction == "pass" {
+					continue
+				}
+
+				var photos, genres, artists []string
+				_ = json.Unmarshal([]byte(photosJSON), &photos)
+				_ = json.Unmarshal([]byte(genresJSON), &genres)
+				_ = json.Unmarshal([]byte(artistsJSON), &artists)
+
+				otherProfile := models.UserMusicProfile{
+					UserID:  id,
+					Genres:  genres,
+					Artists: artists,
+				}
+				matchRes := calculateMatchScore(myProfile, otherProfile)
+				score, _ := matchRes["score"].(float64)
+				if score < 0.20 && (len(genres) > 0 || len(artists) > 0) {
+					score = 0.45
+				} else if score < 0.10 {
+					score = 0.35
+				}
+
+				isMatched := myAction == "like" || myAction == "superlike"
+				item := map[string]interface{}{
+					"user": map[string]interface{}{
+						"id":              id,
+						"username":        username,
+						"display_name":    displayName,
+						"age":             age,
+						"gender":          gender,
+						"target_gender":   targetGender,
+						"city":            city,
+						"bio":             bio,
+						"goal":            goal,
+						"avatar_url":      avatarURL,
+						"photos":          photos,
+						"favorite_genres": genres,
+						"artists":         artists,
+						"public_key":      pubKey,
+					},
+					"common_genres":  matchRes["common_genres"],
+					"common_artists": matchRes["common_artists"],
+					"score":          score,
+					"swipe_action":   swipeAction,
+					"swiped_at":      swipedAt,
+					"is_matched":     isMatched,
+					"is_online":      ChatHub.IsOnline(id),
+				}
+
+				if isMatched {
+					mutualMatches = append(mutualMatches, item)
+				} else {
+					pendingLikes = append(pendingLikes, item)
+				}
+			}
+		}
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"likes":         pendingLikes,
+		"matches":       mutualMatches,
+		"pending_count": len(pendingLikes),
 	})
 }

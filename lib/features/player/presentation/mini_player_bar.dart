@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
 import 'vinyl_disc_widget.dart';
 import '../../../core/presentation/liquid_glass.dart';
@@ -89,6 +90,26 @@ class MiniPlayerBar extends ConsumerWidget {
                         ),
 
                         // Кнопки управления
+                        Consumer(
+                          builder: (ctx, cRef, _) {
+                            final isLiked = cRef.watch(
+                              likedTracksProvider.select((s) => s.isTrackLiked(track)),
+                            );
+                            return IconButton(
+                              iconSize: 18,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
+                              tooltip: isLiked ? 'Убрать из любимых' : 'Нравится',
+                              icon: Icon(
+                                isLiked ? Icons.favorite : Icons.favorite_border,
+                                color: isLiked ? Colors.pinkAccent : Colors.white54,
+                              ),
+                              onPressed: () => cRef
+                                  .read(likedTracksProvider.notifier)
+                                  .toggleLike(track),
+                            );
+                          },
+                        ),
                         IconButton(
                           iconSize: 20,
                           padding: EdgeInsets.zero,

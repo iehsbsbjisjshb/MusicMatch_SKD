@@ -83,6 +83,47 @@ func InitDB(dataSourceName string) error {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(user1_id, user2_id)
 	);
+
+	CREATE TABLE IF NOT EXISTS liked_tracks (
+		user_id TEXT NOT NULL,
+		track_id TEXT NOT NULL,
+		track_json TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (user_id, track_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_liked_tracks_user ON liked_tracks(user_id, created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS chat_files (
+		id TEXT PRIMARY KEY,
+		uploader_id TEXT NOT NULL,
+		orig_name TEXT NOT NULL,
+		mime_type TEXT NOT NULL,
+		size_bytes INTEGER NOT NULL,
+		is_image INTEGER NOT NULL,
+		storage_name TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS playlists (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		name TEXT NOT NULL,
+		description TEXT DEFAULT '',
+		cover_color TEXT DEFAULT '#7C4DFF',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id, updated_at DESC);
+
+	CREATE TABLE IF NOT EXISTS playlist_tracks (
+		playlist_id TEXT NOT NULL,
+		track_id TEXT NOT NULL,
+		track_json TEXT NOT NULL,
+		position INTEGER NOT NULL DEFAULT 0,
+		added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (playlist_id, track_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pid ON playlist_tracks(playlist_id, position ASC, added_at DESC);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {

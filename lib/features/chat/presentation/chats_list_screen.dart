@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/presentation/user_provider.dart';
+import '../domain/chat_rich_payload.dart';
 import 'chat_provider.dart';
 
 class ChatsListScreen extends ConsumerStatefulWidget {
@@ -287,12 +288,18 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
           final user = sortedUsers[index];
           final msgs = chatState.messagesByUserId[user.id] ?? [];
           final lastMsg = msgs.isNotEmpty ? msgs.last : null;
+          final isTyping = chatState.typingUserIds.contains(user.id);
 
           return _RealChatTile(
             user: user,
-            lastMessageText: lastMsg?.content,
+            lastMessageText: isTyping
+                ? 'печатает...'
+                : (lastMsg != null
+                    ? ChatRichPayload.previewLabel(lastMsg.content)
+                    : null),
+            isTyping: isTyping,
             lastMessageTime: lastMsg?.timestamp,
-            lastMessageFromMe: lastMsg?.senderId == 'me',
+            lastMessageFromMe: !isTyping && lastMsg?.senderId == 'me',
           );
         },
       ),
@@ -305,12 +312,14 @@ class _RealChatTile extends StatelessWidget {
   final String? lastMessageText;
   final DateTime? lastMessageTime;
   final bool lastMessageFromMe;
+  final bool isTyping;
 
   const _RealChatTile({
     required this.user,
     this.lastMessageText,
     this.lastMessageTime,
     this.lastMessageFromMe = false,
+    this.isTyping = false,
   });
 
   @override
@@ -389,7 +398,9 @@ class _RealChatTile extends StatelessWidget {
               lastMessageText ??
                   (isBot ? 'Напишите боту для проверки чата' : 'Нажмите, чтобы начать диалог'),
               style: TextStyle(
-                color: lastMessageText != null ? Colors.white70 : Colors.white38,
+                color: isTyping
+                    ? const Color(0xFF00E5FF)
+                    : (lastMessageText != null ? Colors.white70 : Colors.white38),
                 fontSize: 12,
               ),
               maxLines: 1,

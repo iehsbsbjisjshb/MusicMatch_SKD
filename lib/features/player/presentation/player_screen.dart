@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'player_provider.dart';
+import 'liked_tracks_provider.dart';
+import 'track_actions_sheet.dart';
 import 'vinyl_disc_widget.dart';
 import '../../../core/presentation/liquid_glass.dart';
 
@@ -39,8 +41,18 @@ class PlayerScreen extends ConsumerWidget {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.download_outlined),
+            tooltip: 'Скачать трек',
+            onPressed: () => downloadTrack(context, ref, track),
+          ),
+          IconButton(
+            icon: const Icon(Icons.send_rounded),
+            tooltip: 'Поделиться в чате',
+            onPressed: () => showShareTrackSheet(context, ref, track),
+          ),
+          IconButton(
             icon: const Icon(Icons.more_vert),
-            onPressed: () {},
+            onPressed: () => showTrackOptionsSheet(context, ref, track),
           ),
         ],
       ),
@@ -156,15 +168,25 @@ class PlayerScreen extends ConsumerWidget {
                           ],
                         ),
                       ),
-                      IconButton(
-                        icon: Icon(
-                          track.isLiked ? Icons.favorite : Icons.favorite_border,
-                          color: track.isLiked
-                              ? const Color(0xFF00E5FF)
-                              : Colors.white54,
-                          size: 24,
-                        ),
-                        onPressed: () {},
+                      Consumer(
+                        builder: (ctx, cRef, _) {
+                          final isLiked = cRef.watch(
+                            likedTracksProvider.select((s) => s.isTrackLiked(track)),
+                          );
+                          return IconButton(
+                            icon: Icon(
+                              isLiked ? Icons.favorite : Icons.favorite_border,
+                              color: isLiked
+                                  ? Colors.pinkAccent
+                                  : Colors.white54,
+                              size: 24,
+                            ),
+                            tooltip: isLiked ? 'Убрать из любимых' : 'Нравится',
+                            onPressed: () => cRef
+                                .read(likedTracksProvider.notifier)
+                                .toggleLike(track),
+                          );
+                        },
                       ),
                     ],
                   ),

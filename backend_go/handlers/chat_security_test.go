@@ -1,9 +1,13 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -698,5 +702,365 @@ func TestCORS_StrictWhitelistAndHeaders(t *testing.T) {
 		if allowed != tt.allowed {
 			t.Errorf("IsOriginAllowed(%q) = %v, expected %v", tt.origin, allowed, tt.allowed)
 		}
+	}
+}
+
+// -------------------------------------------------------------
+// R5.1: Track Likes API (Auth Required, Toggle & List)
+// -------------------------------------------------------------
+func TestMusicLike_AuthToggleListAndUnlike(t *testing.T) {
+	setupTestDB(t)
+	db.DB.Exec("DELETE FROM liked_tracks")
+
+	userID := "like_user_1"
+	token, err := createToken(userID, "likeuser@test.com")
+	if err != nil {
+		t.Fatalf("Failed to create token: %v", err)
+	}
+
+	// 1. Unauthenticated POST /music/like -> 401
+	reqUnauth := httptest.NewRequest("POST", "/music/like", strings.NewReader(`{"track":{"id":"vid123","title":"Song"}}`))
+	recUnauth := httptest.NewRecorder()
+	MusicLikeHandler(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 on unauthenticated POST /music/like, got %d", recUnauth.Code)
+	}
+
+	// 2. Unauthenticated GET /music/likes -> 401
+	reqListUnauth := httptest.NewRequest("GET", "/music/likes", nil)
+	recListUnauth := httptest.NewRecorder()
+	MusicLikesHandler(recListUnauth, reqListUnauth)
+	if recListUnauth.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 on unauthenticated GET /music/likes, got %d", recListUnauth.Code)
+	}
+
+	// 3. Authenticated Like track -> 200 & liked=true
+	reqLike := httptest.NewRequest("POST", "/music/like", strings.NewReader(`{"track":{"id":"vid123","title":"Nightcall","artist":"Kavinsky","videoId":"vid123","duration_seconds":258,"source":"youtube"}}`))
+	reqLike.Header.Set("Authorization", "Bearer "+token)
+	recLike := httptest.NewRecorder()
+	MusicLikeHandler(recLike, reqLike)
+	if recLike.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK on POST /music/like, got %d: %s", recLike.Code, recLike.Body.String())
+	}
+	var likeResp map[string]interface{}
+	if err := json.Unmarshal(recLike.Body.Bytes(), &likeResp); err != nil || likeResp["liked"] != true {
+		t.Fatalf("Expected liked=true, got %v", likeResp)
+	}
+
+	// 4. GET /music/likes returns the track
+	reqList := httptest.NewRequest("GET", "/music/likes", nil)
+	reqList.Header.Set("Authorization", "Bearer "+token)
+	recList := httptest.NewRecorder()
+	MusicLikesHandler(recList, reqList)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK on GET /music/likes, got %d", recList.Code)
+	}
+	var listResp struct {
+		Tracks []models.Track `json:"tracks"`
+	}
+	if err := json.Unmarshal(recList.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("Failed to decode /music/likes: %v", err)
+	}
+	if len(listResp.Tracks) != 1 || listResp.Tracks[0].ID != "vid123" || listResp.Tracks[0].Title != "Nightcall" {
+		t.Fatalf("Unexpected liked tracks list: %+v", listResp.Tracks)
+	}
+
+	// 5. Toggle POST /music/like again -> unlikes
+	reqUnlike := httptest.NewRequest("POST", "/music/like", strings.NewReader(`{"track":{"id":"vid123"}}`))
+	reqUnlike.Header.Set("Authorization", "Bearer "+token)
+	recUnlike := httptest.NewRecorder()
+	MusicLikeHandler(recUnlike, reqUnlike)
+	if err := json.Unmarshal(recUnlike.Body.Bytes(), &likeResp); err != nil || likeResp["liked"] != false {
+		t.Fatalf("Expected liked=false on toggle, got %v", likeResp)
+	}
+}
+
+// -------------------------------------------------------------
+// R5.2: Peer Profile Viewing in Chat (/matching/profile?user_id=...)
+// -------------------------------------------------------------
+func TestMatchingProfile_PeerViewAndMatchScore(t *testing.T) {
+	setupTestDB(t)
+	db.DB.Exec("DELETE FROM users WHERE id IN ('prof_me', 'prof_peer')")
+	db.DB.Exec("DELETE FROM user_profiles WHERE user_id IN ('prof_me', 'prof_peer')")
+
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password, display_name) VALUES ('prof_me', 'me@test.com', 'me_user', 'h', 'Me Name')")
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password, display_name) VALUES ('prof_peer', 'peer@test.com', 'peer_user', 'h', 'Peer Name')")
+	db.DB.Exec(`INSERT INTO user_profiles (user_id, age, city, bio, goal, genres_json, artists_json, is_active) VALUES ('prof_me', 24, 'Moscow', 'Bio1', 'Find partner', '["rock","synthwave"]', '["Kavinsky"]', 1)`)
+	db.DB.Exec(`INSERT INTO user_profiles (user_id, age, city, bio, goal, genres_json, artists_json, is_active) VALUES ('prof_peer', 23, 'SPb', 'Bio2', 'Listen music', '["synthwave","pop"]', '["Kavinsky"]', 1)`)
+
+	// Unauthenticated -> 401
+	reqUnauth := httptest.NewRequest("GET", "/matching/profile?user_id=prof_peer", nil)
+	recUnauth := httptest.NewRecorder()
+	MatchProfileHandler(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 for unauthenticated peer profile view, got %d", recUnauth.Code)
+	}
+
+	// Authenticated -> 200 with match_score and common genres/artists
+	token, _ := createToken("prof_me", "me@test.com")
+	reqAuth := httptest.NewRequest("GET", "/matching/profile?user_id=prof_peer", nil)
+	reqAuth.Header.Set("Authorization", "Bearer "+token)
+	recAuth := httptest.NewRecorder()
+	MatchProfileHandler(recAuth, reqAuth)
+	if recAuth.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for peer profile, got %d: %s", recAuth.Code, recAuth.Body.String())
+	}
+
+	var resp map[string]interface{}
+	if err := json.Unmarshal(recAuth.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Failed to parse peer profile JSON: %v", err)
+	}
+	if resp["username"] != "peer_user" || resp["city"] != "SPb" || resp["goal"] != "Listen music" {
+		t.Errorf("Unexpected peer profile fields: %+v", resp)
+	}
+	score, ok := resp["match_score"].(float64)
+	if !ok || score <= 0 {
+		t.Errorf("Expected positive match_score, got %v", resp["match_score"])
+	}
+}
+
+// -------------------------------------------------------------
+// R5.3: Chat File Upload Extension Whitelist & HMAC Signed Serving
+// -------------------------------------------------------------
+func TestChatUploadAndServe_SecurityAndSignature(t *testing.T) {
+	setupTestDB(t)
+	db.DB.Exec("DELETE FROM chat_files")
+
+	token, _ := createToken("upload_user_1", "uploader@test.com")
+
+	// 1. Reject dangerous extension (.html)
+	var badBody bytes.Buffer
+	badWriter := multipart.NewWriter(&badBody)
+	badPart, _ := badWriter.CreateFormFile("file", "xss.html")
+	badPart.Write([]byte("<script>alert(1)</script>"))
+	badWriter.Close()
+
+	reqBad := httptest.NewRequest("POST", "/chat/upload", &badBody)
+	reqBad.Header.Set("Authorization", "Bearer "+token)
+	reqBad.Header.Set("Content-Type", badWriter.FormDataContentType())
+	recBad := httptest.NewRecorder()
+	ChatUploadHandler(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 Bad Request for .html upload, got %d", recBad.Code)
+	}
+
+	// 2. Accept safe .txt document
+	var goodBody bytes.Buffer
+	goodWriter := multipart.NewWriter(&goodBody)
+	goodPart, _ := goodWriter.CreateFormFile("file", "playlist_notes.txt")
+	goodPart.Write([]byte("Favorite tracks list"))
+	goodWriter.Close()
+
+	reqGood := httptest.NewRequest("POST", "/chat/upload", &goodBody)
+	reqGood.Header.Set("Authorization", "Bearer "+token)
+	reqGood.Header.Set("Content-Type", goodWriter.FormDataContentType())
+	recGood := httptest.NewRecorder()
+	ChatUploadHandler(recGood, reqGood)
+	if recGood.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for .txt upload, got %d: %s", recGood.Code, recGood.Body.String())
+	}
+
+	var upResp struct {
+		FileID string `json:"file_id"`
+		URL    string `json:"url"`
+		Name   string `json:"name"`
+	}
+	if err := json.Unmarshal(recGood.Body.Bytes(), &upResp); err != nil {
+		t.Fatalf("Failed to decode upload response: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Remove(filepath.Join("chat_uploads", upResp.FileID+".txt"))
+	})
+
+	// 3. Reject unsigned GET /chat/files/{id} without Bearer token
+	reqNoSig := httptest.NewRequest("GET", "/chat/files/"+upResp.FileID, nil)
+	recNoSig := httptest.NewRecorder()
+	ChatFileServeHandler(recNoSig, reqNoSig)
+	if recNoSig.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 for unsigned /chat/files request, got %d", recNoSig.Code)
+	}
+
+	// 4. Serve with signed URL returned by upload handler
+	reqSigned := httptest.NewRequest("GET", upResp.URL, nil)
+	recSigned := httptest.NewRecorder()
+	ChatFileServeHandler(recSigned, reqSigned)
+	if recSigned.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for HMAC-signed /chat/files request, got %d", recSigned.Code)
+	}
+	if !strings.Contains(recSigned.Header().Get("Content-Disposition"), "attachment") {
+		t.Errorf("Expected attachment Content-Disposition for document, got %q", recSigned.Header().Get("Content-Disposition"))
+	}
+}
+
+// -------------------------------------------------------------
+// R6.1: Matching Likes Received & Mutual Matches API
+// -------------------------------------------------------------
+func TestMatchingLikesReceived_AuthPendingAndMutualMatch(t *testing.T) {
+	setupTestDB(t)
+	db.DB.Exec("DELETE FROM swipes")
+	db.DB.Exec("DELETE FROM matches")
+	db.DB.Exec("DELETE FROM users WHERE id IN ('like_recv_me', 'like_recv_admirer')")
+	db.DB.Exec("DELETE FROM user_profiles WHERE user_id IN ('like_recv_me', 'like_recv_admirer')")
+
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password, display_name) VALUES ('like_recv_me', 'me_lr@test.com', 'me_lr', 'h', 'Me')")
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password, display_name) VALUES ('like_recv_admirer', 'adm@test.com', 'admirer_u', 'h', 'Admirer')")
+	db.DB.Exec(`INSERT INTO user_profiles (user_id, age, city, genres_json, artists_json, is_active) VALUES ('like_recv_me', 22, 'Moscow', '["rock"]', '["Muse"]', 1)`)
+	db.DB.Exec(`INSERT INTO user_profiles (user_id, age, city, genres_json, artists_json, is_active) VALUES ('like_recv_admirer', 23, 'Moscow', '["rock"]', '["Muse"]', 1)`)
+
+	// 1. Unauthenticated -> 401
+	reqUnauth := httptest.NewRequest("GET", "/matching/likes-received", nil)
+	recUnauth := httptest.NewRecorder()
+	MatchLikesReceivedHandler(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("Expected 401 on unauthenticated likes-received, got %d", recUnauth.Code)
+	}
+
+	// 2. Admirer superlikes me
+	admToken, _ := createToken("like_recv_admirer", "adm@test.com")
+	reqSwipe := httptest.NewRequest("POST", "/matching/swipe", strings.NewReader(`{"target_id":"like_recv_me","action":"superlike"}`))
+	reqSwipe.Header.Set("Authorization", "Bearer "+admToken)
+	recSwipe := httptest.NewRecorder()
+	MatchSwipeHandler(recSwipe, reqSwipe)
+	if recSwipe.Code != http.StatusOK {
+		t.Fatalf("Expected 200 on swipe, got %d", recSwipe.Code)
+	}
+
+	// 3. I query likes-received -> 1 pending like, 0 matches
+	meToken, _ := createToken("like_recv_me", "me_lr@test.com")
+	reqRecv := httptest.NewRequest("GET", "/matching/likes-received", nil)
+	reqRecv.Header.Set("Authorization", "Bearer "+meToken)
+	recRecv := httptest.NewRecorder()
+	MatchLikesReceivedHandler(recRecv, reqRecv)
+	if recRecv.Code != http.StatusOK {
+		t.Fatalf("Expected 200 on likes-received, got %d", recRecv.Code)
+	}
+	var resp1 struct {
+		Likes        []map[string]interface{} `json:"likes"`
+		Matches      []map[string]interface{} `json:"matches"`
+		PendingCount int                      `json:"pending_count"`
+	}
+	if err := json.Unmarshal(recRecv.Body.Bytes(), &resp1); err != nil {
+		t.Fatalf("Failed to parse likes-received: %v", err)
+	}
+	if resp1.PendingCount != 1 || len(resp1.Likes) != 1 || len(resp1.Matches) != 0 {
+		t.Fatalf("Expected 1 pending like and 0 matches, got pending=%d likes=%d matches=%d", resp1.PendingCount, len(resp1.Likes), len(resp1.Matches))
+	}
+
+	// 4. I like admirer back -> moves to matches
+	reqBack := httptest.NewRequest("POST", "/matching/swipe", strings.NewReader(`{"target_id":"like_recv_admirer","action":"like"}`))
+	reqBack.Header.Set("Authorization", "Bearer "+meToken)
+	recBack := httptest.NewRecorder()
+	MatchSwipeHandler(recBack, reqBack)
+	if !strings.Contains(recBack.Body.String(), `"matched":true`) {
+		t.Fatalf("Expected mutual match=true, got %s", recBack.Body.String())
+	}
+
+	reqRecv2 := httptest.NewRequest("GET", "/matching/likes-received", nil)
+	reqRecv2.Header.Set("Authorization", "Bearer "+meToken)
+	recRecv2 := httptest.NewRecorder()
+	MatchLikesReceivedHandler(recRecv2, reqRecv2)
+	var resp2 struct {
+		Likes        []map[string]interface{} `json:"likes"`
+		Matches      []map[string]interface{} `json:"matches"`
+		PendingCount int                      `json:"pending_count"`
+	}
+	_ = json.Unmarshal(recRecv2.Body.Bytes(), &resp2)
+	if resp2.PendingCount != 0 || len(resp2.Matches) != 1 {
+		t.Fatalf("Expected 0 pending and 1 mutual match, got pending=%d matches=%d", resp2.PendingCount, len(resp2.Matches))
+	}
+}
+
+// -------------------------------------------------------------
+// R6.2: Playlists Full CRUD, Reorder & Strict IDOR Protection
+// -------------------------------------------------------------
+func TestPlaylists_CRUDTracksReorderAndIDOR(t *testing.T) {
+	setupTestDB(t)
+	db.DB.Exec("DELETE FROM playlist_tracks")
+	db.DB.Exec("DELETE FROM playlists")
+
+	// 1. Unauthenticated -> 401
+	reqUnauth := httptest.NewRequest("GET", "/playlists", nil)
+	recUnauth := httptest.NewRecorder()
+	PlaylistsHandler(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("Expected 401 on unauthenticated GET /playlists, got %d", recUnauth.Code)
+	}
+
+	tokenA, _ := createToken("pl_user_a", "a@test.com")
+	tokenB, _ := createToken("pl_user_b", "b@test.com")
+
+	// 2. Create playlist as User A
+	reqCreate := httptest.NewRequest("POST", "/playlists", strings.NewReader(`{"name":"Night Drive","description":"Synthwave mix","cover_color":"#00E5FF"}`))
+	reqCreate.Header.Set("Authorization", "Bearer "+tokenA)
+	recCreate := httptest.NewRecorder()
+	PlaylistsHandler(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("Expected 201 Created, got %d: %s", recCreate.Code, recCreate.Body.String())
+	}
+	var created playlistDTO
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("Failed to parse created playlist: %v", err)
+	}
+
+	// 3. Add two tracks
+	for _, body := range []string{
+		`{"track":{"id":"t1","title":"Nightcall","artist":"Kavinsky","videoId":"t1","duration_seconds":258}}`,
+		`{"track":{"id":"t2","title":"Blinding Lights","artist":"The Weeknd","videoId":"t2","duration_seconds":200}}`,
+	} {
+		reqAdd := httptest.NewRequest("POST", "/playlists/"+created.ID+"/tracks", strings.NewReader(body))
+		reqAdd.Header.Set("Authorization", "Bearer "+tokenA)
+		recAdd := httptest.NewRecorder()
+		PlaylistItemHandler(recAdd, reqAdd)
+		if recAdd.Code != http.StatusOK {
+			t.Fatalf("Expected 200 adding track, got %d: %s", recAdd.Code, recAdd.Body.String())
+		}
+	}
+
+	// 4. Reorder tracks [t2, t1]
+	reqReorder := httptest.NewRequest("PUT", "/playlists/"+created.ID+"/reorder", strings.NewReader(`{"track_ids":["t2","t1"]}`))
+	reqReorder.Header.Set("Authorization", "Bearer "+tokenA)
+	recReorder := httptest.NewRecorder()
+	PlaylistItemHandler(recReorder, reqReorder)
+	var reordered playlistDTO
+	_ = json.Unmarshal(recReorder.Body.Bytes(), &reordered)
+	if len(reordered.Tracks) != 2 || reordered.Tracks[0].ID != "t2" || reordered.Tracks[1].ID != "t1" {
+		t.Fatalf("Expected reordered tracks [t2, t1], got %+v", reordered.Tracks)
+	}
+
+	// 5. IDOR check: User B cannot read, edit, or delete User A's playlist
+	reqIDOR := httptest.NewRequest("DELETE", "/playlists/"+created.ID, nil)
+	reqIDOR.Header.Set("Authorization", "Bearer "+tokenB)
+	recIDOR := httptest.NewRecorder()
+	PlaylistItemHandler(recIDOR, reqIDOR)
+	if recIDOR.Code != http.StatusNotFound {
+		t.Fatalf("IDOR vulnerability: User B got HTTP %d deleting User A playlist", recIDOR.Code)
+	}
+
+	// 6. Rename playlist & delete track t2 as User A
+	reqEdit := httptest.NewRequest("PUT", "/playlists/"+created.ID, strings.NewReader(`{"name":"Synth Classics"}`))
+	reqEdit.Header.Set("Authorization", "Bearer "+tokenA)
+	recEdit := httptest.NewRecorder()
+	PlaylistItemHandler(recEdit, reqEdit)
+	if recEdit.Code != http.StatusOK || !strings.Contains(recEdit.Body.String(), "Synth Classics") {
+		t.Fatalf("Expected renamed playlist, got %d: %s", recEdit.Code, recEdit.Body.String())
+	}
+
+	reqDelTrack := httptest.NewRequest("DELETE", "/playlists/"+created.ID+"/tracks/t2", nil)
+	reqDelTrack.Header.Set("Authorization", "Bearer "+tokenA)
+	recDelTrack := httptest.NewRecorder()
+	PlaylistItemHandler(recDelTrack, reqDelTrack)
+	var afterDelTrack playlistDTO
+	_ = json.Unmarshal(recDelTrack.Body.Bytes(), &afterDelTrack)
+	if afterDelTrack.TrackCount != 1 || afterDelTrack.Tracks[0].ID != "t1" {
+		t.Fatalf("Expected 1 remaining track t1, got %+v", afterDelTrack)
+	}
+
+	// 7. Delete playlist
+	reqDel := httptest.NewRequest("DELETE", "/playlists/"+created.ID, nil)
+	reqDel.Header.Set("Authorization", "Bearer "+tokenA)
+	recDel := httptest.NewRecorder()
+	PlaylistItemHandler(recDel, reqDel)
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("Expected 200 deleting playlist, got %d", recDel.Code)
 	}
 }

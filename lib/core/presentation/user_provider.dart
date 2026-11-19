@@ -5,7 +5,6 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:uuid/uuid.dart';
 
 import '../services/auth_service.dart';
 
@@ -16,13 +15,12 @@ final myUserIdProvider = Provider<String>((ref) {
     return authUser.userId;
   }
   final box = Hive.box('user_prefs');
-  final savedId = box.get('user_id') as String? ?? box.get('my_user_id') as String?;
-  if (savedId != null && savedId.isNotEmpty) {
-    return savedId;
+  final token = box.get('token') as String?;
+  if (token == null || token.isEmpty) {
+    return '';
   }
-  final newId = const Uuid().v4();
-  box.put('my_user_id', newId);
-  return newId;
+  final savedId = box.get('user_id') as String? ?? box.get('my_user_id') as String?;
+  return savedId ?? '';
 });
 
 /// Отображаемое имя пользователя

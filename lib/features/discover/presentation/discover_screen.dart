@@ -14,6 +14,7 @@ import '../../../core/domain/user.dart';
 import '../../../core/presentation/liquid_glass.dart';
 import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
+import 'likes_received_sheet.dart';
 
 class DiscoverScreen extends ConsumerStatefulWidget {
   const DiscoverScreen({super.key});
@@ -25,15 +26,41 @@ class DiscoverScreen extends ConsumerStatefulWidget {
 class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   final _swiperController = CardSwiperController();
   final List<MatchProfile> _profiles = [];
+  final Set<String> _swipedIdsSession = {};
+  DateTime? _lastSwipeButtonAt;
   bool _isLoading = true;
   bool _hasMyProfile = false;
+  int _pendingLikesCount = 0;
   String? _errorMessage;
   int _currentIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(_loadCandidatesFromServer);
+    Future.microtask(() {
+      _loadCandidatesFromServer();
+      _loadPendingLikesCount();
+    });
+  }
+
+  Future<void> _loadPendingLikesCount() async {
+    try {
+      final baseUrl = ref.read(apiBaseUrlProvider);
+      final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
+      final token = user?.token;
+      if (token == null || token.isEmpty) return;
+
+      final resp = await Dio(
+        BaseOptions(connectTimeout: const Duration(seconds: 6)),
+      ).get(
+        '$baseUrl/matching/likes-received',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      if (resp.statusCode == 200 && resp.data is Map && mounted) {
+        final count = (resp.data['pending_count'] as num?)?.toInt() ?? 0;
+        setState(() => _pendingLikesCount = count);
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadCandidatesFromServer() async {
@@ -98,14 +125,24 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     }
   }
 
+  bool _canTriggerSwipeButton() {
+    final now = DateTime.now();
+    if (_lastSwipeButtonAt != null &&
+        now.difference(_lastSwipeButtonAt!) < const Duration(milliseconds: 500)) {
+      return false;
+    }
+    _lastSwipeButtonAt = now;
+    return true;
+  }
+
   void _onLike() {
-    if (_profiles.isNotEmpty) {
+    if (_profiles.isNotEmpty && _canTriggerSwipeButton()) {
       _swiperController.swipe(CardSwiperDirection.right);
     }
   }
 
   void _onPass() {
-    if (_profiles.isNotEmpty) {
+    if (_profiles.isNotEmpty && _canTriggerSwipeButton()) {
       _swiperController.swipe(CardSwiperDirection.left);
     }
   }
@@ -128,26 +165,66 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   }
 
   Future<void> _sendSwipeToServer(MatchProfile profile, String action) async {
+    if (_swipedIdsSession.contains(profile.user.id)) return;
+    _swipedIdsSession.add(profile.user.id);
     try {
       final baseUrl = ref.read(apiBaseUrlProvider);
       final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
       final token = user?.token;
-      if (token == null || token.isEmpty) return;
+      if (token == null || token.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: Colors.redAccent,
+              content: Text('Войдите в аккаунт, чтобы ставить лайки'),
+            ),
+          );
+        }
+        return;
+      }
 
       final resp = await Dio(
-        BaseOptions(connectTimeout: const Duration(seconds: 5)),
+        BaseOptions(connectTimeout: const Duration(seconds: 6)),
       ).post(
         '$baseUrl/matching/swipe',
         data: {'target_id': profile.user.id, 'action': action},
         options: Options(headers: {'Authorization': 'Bearer $token'}),
       );
 
-      if (resp.statusCode == 200 && resp.data is Map && resp.data['matched'] == true) {
-        if (mounted) {
-          _showMatchDialog(profile);
+      if (resp.statusCode == 200 && resp.data is Map) {
+        if (resp.data['matched'] == true) {
+          if (mounted) {
+            _showMatchDialog(profile);
+          }
+          _loadPendingLikesCount();
+        } else if (action == 'like' || action == 'superlike') {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: action == 'superlike'
+                    ? const Color(0xFFFFB300)
+                    : const Color(0xFF7C4DFF),
+                duration: const Duration(seconds: 2),
+                content: Text(
+                  action == 'superlike'
+                      ? '⭐ Суперлайк отправлен: ${profile.user.effectiveName}'
+                      : '❤️ Лайк отправлен: ${profile.user.effectiveName}',
+                ),
+              ),
+            );
+          }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Colors.redAccent,
+            content: Text('Не удалось отправить реакцию. Проверьте соединение.'),
+          ),
+        );
+      }
+    }
   }
 
   void _showMatchDialog(MatchProfile profile) {
@@ -280,9 +357,64 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
           ],
         ),
         actions: [
+          // Кнопка просмотра входящих лайков ("Кто меня лайкнул")
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    backgroundColor: const Color(0xFFFF4081).withValues(alpha: 0.18),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(
+                        color: const Color(0xFFFF4081).withValues(alpha: 0.55),
+                      ),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  ),
+                  icon: const Icon(Icons.favorite, size: 15, color: Color(0xFFFF4081)),
+                  label: const Text(
+                    'Кто лайкнул',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  onPressed: () => showLikesReceivedSheet(
+                    context,
+                    ref,
+                    onUpdated: () {
+                      _loadPendingLikesCount();
+                      _loadCandidatesFromServer();
+                    },
+                  ),
+                ),
+                if (_pendingLikesCount > 0)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF4081),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '$_pendingLikesCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
           // Кнопка перехода к анкете
           Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.only(right: 4),
             child: TextButton.icon(
               style: TextButton.styleFrom(
                 backgroundColor: _hasMyProfile
@@ -305,7 +437,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 color: _hasMyProfile ? const Color(0xFF00E5FF) : const Color(0xFFFF4081),
               ),
               label: Text(
-                _hasMyProfile ? 'Моя анкета' : 'Создать анкету',
+                _hasMyProfile ? 'Анкета' : 'Создать',
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
               onPressed: _openDatingProfileEditor,
@@ -314,7 +446,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
           IconButton(
             icon: const Icon(Icons.refresh, size: 20),
             tooltip: 'Обновить анкеты',
-            onPressed: _loadCandidatesFromServer,
+            onPressed: () {
+              _loadCandidatesFromServer();
+              _loadPendingLikesCount();
+            },
           ),
         ],
       ),
@@ -479,9 +614,16 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                                 ),
                               )
                             : CardSwiper(
+                                key: ValueKey(_profiles.map((p) => p.user.id).join(',')),
                                 controller: _swiperController,
                                 cardsCount: _profiles.length,
+                                isLoop: false,
                                 onSwipe: _onSwipe,
+                                onEnd: () {
+                                  if (mounted) {
+                                    setState(() => _profiles.clear());
+                                  }
+                                },
                                 numberOfCardsDisplayed: _profiles.length > 1 ? 2 : 1,
                                 backCardOffset: const Offset(0, 24),
                                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
@@ -512,7 +654,11 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                         color: const Color(0xFFFFD700),
                         size: 44,
                         tooltip: 'Суперлайк',
-                        onTap: () => _swiperController.swipe(CardSwiperDirection.top),
+                        onTap: () {
+                          if (_profiles.isNotEmpty && _canTriggerSwipeButton()) {
+                            _swiperController.swipe(CardSwiperDirection.top);
+                          }
+                        },
                       ),
 
                       // Лайк (Like)

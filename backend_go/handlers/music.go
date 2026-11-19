@@ -1203,10 +1203,20 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Disposition")
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 		w.Header().Set("Content-Type", "audio/mp4")
+		if r.URL.Query().Get("download") == "1" || strings.HasPrefix(r.URL.Path, "/music/download/") {
+			fname := sanitizeDownloadFilename(r.URL.Query().Get("title"))
+			if fname == "file" {
+				fname = videoID
+			}
+			if !strings.HasSuffix(strings.ToLower(fname), ".m4a") {
+				fname += ".m4a"
+			}
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+		}
 		http.ServeFile(w, r, localPath)
 		return
 	}
@@ -1256,9 +1266,20 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Range, Origin, Accept")
-	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+	w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Disposition")
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "public, max-age=14400, immutable")
+
+	if r.URL.Query().Get("download") == "1" || strings.HasPrefix(r.URL.Path, "/music/download/") {
+		fname := sanitizeDownloadFilename(r.URL.Query().Get("title"))
+		if fname == "file" {
+			fname = videoID
+		}
+		if !strings.HasSuffix(strings.ToLower(fname), ".m4a") {
+			fname += ".m4a"
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+	}
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
@@ -1564,5 +1585,151 @@ func MusicMetadataHandler(w http.ResponseWriter, r *http.Request) {
 		"release": release,
 		"year":    year,
 		"genres":  genres,
+	})
+}
+
+// POST /music/like — поставить/снять лайк треку (JWT обязателен)
+func MusicLikeHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+
+	callerID := extractBearerUserID(r)
+	if callerID == "" {
+		sendJSONError(w, "Требуется авторизация", http.StatusUnauthorized)
+		return
+	}
+	if db.DB == nil {
+		sendJSONError(w, "База данных недоступна", http.StatusInternalServerError)
+		return
+	}
+
+	var req struct {
+		Track   models.Track `json:"track"`
+		TrackID string       `json:"track_id,omitempty"`
+		Liked   *bool        `json:"liked,omitempty"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 32*1024); err != nil {
+		sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
+		return
+	}
+
+	track := req.Track
+	trackID := strings.TrimSpace(track.ID)
+	if trackID == "" {
+		trackID = strings.TrimSpace(track.VideoID)
+	}
+	if trackID == "" {
+		trackID = strings.TrimSpace(req.TrackID)
+	}
+	if trackID == "" || len(trackID) > 128 {
+		sendJSONError(w, "Некорректный ID трека", http.StatusBadRequest)
+		return
+	}
+
+	track.ID = trackID
+	if strings.TrimSpace(track.VideoID) == "" {
+		track.VideoID = trackID
+	}
+	track.Title = sanitizeServerPayload(track.Title)
+	if len(track.Title) > 200 {
+		track.Title = track.Title[:200]
+	}
+	track.Artist = sanitizeServerPayload(track.Artist)
+	if len(track.Artist) > 200 {
+		track.Artist = track.Artist[:200]
+	}
+	if track.Source == "" {
+		if strings.HasPrefix(trackID, "sc_") {
+			track.Source = "soundcloud"
+		} else {
+			track.Source = "youtube"
+		}
+	}
+
+	var exists int
+	_ = db.DB.QueryRow(`SELECT COUNT(*) FROM liked_tracks WHERE user_id = ? AND track_id = ?`, callerID, trackID).Scan(&exists)
+
+	targetLiked := exists == 0
+	if req.Liked != nil {
+		targetLiked = *req.Liked
+	}
+
+	if targetLiked {
+		if track.Title == "" {
+			track.Title = "Unknown Track"
+		}
+		if track.Artist == "" {
+			track.Artist = "Unknown Artist"
+		}
+		rawBytes, err := json.Marshal(track)
+		if err != nil {
+			sendJSONError(w, "Ошибка сериализации трека", http.StatusInternalServerError)
+			return
+		}
+		_, err = db.DB.Exec(
+			`INSERT INTO liked_tracks (user_id, track_id, track_json, created_at)
+			 VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+			 ON CONFLICT(user_id, track_id) DO UPDATE SET track_json=excluded.track_json, created_at=CURRENT_TIMESTAMP`,
+			callerID, trackID, string(rawBytes),
+		)
+		if err != nil {
+			sendJSONError(w, "Ошибка сохранения лайка", http.StatusInternalServerError)
+			return
+		}
+	} else {
+		if _, err := db.DB.Exec(`DELETE FROM liked_tracks WHERE user_id = ? AND track_id = ?`, callerID, trackID); err != nil {
+			sendJSONError(w, "Ошибка удаления лайка", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"liked":    targetLiked,
+		"track_id": trackID,
+	})
+}
+
+// GET /music/likes — список понравившихся треков текущего пользователя
+func MusicLikesHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+
+	callerID := extractBearerUserID(r)
+	if callerID == "" {
+		sendJSONError(w, "Требуется авторизация", http.StatusUnauthorized)
+		return
+	}
+	if db.DB == nil {
+		sendJSONError(w, "База данных недоступна", http.StatusInternalServerError)
+		return
+	}
+
+	rows, err := db.DB.Query(`SELECT track_json FROM liked_tracks WHERE user_id = ? ORDER BY created_at DESC LIMIT 200`, callerID)
+	if err != nil {
+		sendJSONError(w, "Ошибка чтения лайков", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	tracks := make([]models.Track, 0)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			continue
+		}
+		var t models.Track
+		if err := json.Unmarshal([]byte(raw), &t); err == nil && t.ID != "" {
+			tracks = append(tracks, t)
+		}
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"tracks": tracks,
 	})
 }

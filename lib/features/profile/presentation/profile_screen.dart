@@ -5,11 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
+import '../../../core/presentation/liquid_glass.dart';
+import '../../../core/presentation/server_settings_dialog.dart';
+import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
-import '../../../core/presentation/liquid_glass.dart';
+import '../../../core/services/e2e_service.dart';
+import '../../chat/presentation/chat_provider.dart';
 
-/// Экран профиля и настроек пользователя
+/// Экран профиля и настроек пользователя (без раздела знакомств — он находится в «Знакомства»)
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
@@ -18,23 +22,35 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  // Настройки музыки и плеера
   bool _autoPlay = true;
   bool _highQuality = true;
+  bool _prewarmNext = true;
+  bool _rememberVolume = true;
+  String _defaultSource = 'all';
+
+  // Настройки чата и приватности
   bool _bgSync = true;
   bool _soundEnabled = true;
+  bool _sendTyping = true;
+  bool _autoLoadImages = true;
+  bool _sendOnEnter = true;
 
-  int _age = 22;
-  String _city = '';
-  String _bio = '';
-  List<String> _genres = ['Инди-рок', 'Электроника'];
-  List<String> _artists = [];
-  bool _savingProfile = false;
+  // Настройки интерфейса
+  bool _compactLists = false;
+  bool _glassBlur = true;
+
+  // Расширенные настройки (для опытных пользователей)
+  bool _showAdvanced = false;
+  bool _pinging = false;
+  String? _pingResult;
+  String _myPublicKey = '';
 
   @override
   void initState() {
     super.initState();
     _loadPrefs();
-    Future.microtask(_loadMatchingProfile);
+    _loadPublicKey();
   }
 
   void _loadPrefs() {
@@ -43,194 +59,167 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     setState(() {
       _autoPlay = box.get('pref_auto_play', defaultValue: true) as bool;
       _highQuality = box.get('pref_high_quality', defaultValue: true) as bool;
+      _prewarmNext = box.get('pref_prewarm_next', defaultValue: true) as bool;
+      _rememberVolume = box.get('pref_remember_volume', defaultValue: true) as bool;
+      _defaultSource = box.get('pref_default_source', defaultValue: 'all') as String;
+
       _bgSync = box.get('pref_bg_sync', defaultValue: true) as bool;
       _soundEnabled = box.get('pref_sound_enabled', defaultValue: true) as bool;
+      _sendTyping = box.get('pref_send_typing', defaultValue: true) as bool;
+      _autoLoadImages = box.get('pref_autoload_images', defaultValue: true) as bool;
+      _sendOnEnter = box.get('pref_send_on_enter', defaultValue: true) as bool;
+
+      _compactLists = box.get('pref_compact_lists', defaultValue: false) as bool;
+      _glassBlur = box.get('pref_glass_blur', defaultValue: true) as bool;
     });
   }
 
-  void _setPref(String key, bool val) {
+  Future<void> _loadPublicKey() async {
+    try {
+      final key = await E2EService().getOrCreatePublicKey();
+      if (mounted) setState(() => _myPublicKey = key);
+    } catch (_) {}
+  }
+
+  void _setPref(String key, dynamic val) {
     if (Hive.isBoxOpen('user_prefs')) {
       Hive.box('user_prefs').put(key, val);
     }
   }
 
-  String _formatAge(int age) {
-    final mod100 = age % 100;
-    if (mod100 >= 11 && mod100 <= 14) return '$age лет';
-    return switch (age % 10) {
-      1 => '$age год',
-      2 || 3 || 4 => '$age года',
-      _ => '$age лет',
-    };
-  }
-
-  Future<void> _loadMatchingProfile() async {
+  Future<void> _testServerPing() async {
+    setState(() {
+      _pinging = true;
+      _pingResult = null;
+    });
+    final baseUrl = ref.read(apiBaseUrlProvider);
+    final sw = Stopwatch()..start();
     try {
-      final baseUrl = ref.read(apiBaseUrlProvider);
-      final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
-      final token = user?.token;
-      if (token == null || token.isEmpty) return;
-
-      final resp = await Dio(BaseOptions(connectTimeout: const Duration(seconds: 5))).get(
-        '$baseUrl/matching/profile',
-        options: Options(headers: {'Authorization': 'Bearer $token'}),
-      );
-      if (resp.statusCode == 200 && resp.data is Map && mounted) {
-        final data = Map<String, dynamic>.from(resp.data as Map);
+      final resp = await Dio(
+        BaseOptions(connectTimeout: const Duration(seconds: 6)),
+      ).get('$baseUrl/health');
+      sw.stop();
+      if (mounted) {
         setState(() {
-          _age = (data['age'] as num?)?.toInt() ?? 22;
-          _city = data['city']?.toString() ?? '';
-          _bio = data['bio']?.toString() ?? '';
-          _genres = (data['genres'] as List?)?.map((e) => e.toString()).toList() ?? [];
-          _artists = (data['artists'] as List?)?.map((e) => e.toString()).toList() ?? [];
+          _pinging = false;
+          _pingResult = 'HTTP ${resp.statusCode} • ${sw.elapsedMilliseconds} мс';
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      sw.stop();
+      if (mounted) {
+        setState(() {
+          _pinging = false;
+          _pingResult = 'Ошибка соединения (${sw.elapsedMilliseconds} мс)';
+        });
+      }
+    }
   }
 
-  Future<void> _showEditProfileDialog() async {
-    final ageCtrl = TextEditingController(text: _age.toString());
-    final cityCtrl = TextEditingController(text: _city);
-    final bioCtrl = TextEditingController(text: _bio);
-    final genresCtrl = TextEditingController(text: _genres.join(', '));
-    final artistsCtrl = TextEditingController(text: _artists.join(', '));
+  Future<void> _clearMusicFeedCache() async {
+    if (!Hive.isBoxOpen('user_prefs')) return;
+    final box = Hive.box('user_prefs');
+    final keysToRemove = box.keys
+        .where((k) =>
+            k.toString().startsWith('feed_') ||
+            k.toString().startsWith('trending_') ||
+            k.toString().startsWith('rec_'))
+        .toList();
+    if (keysToRemove.isNotEmpty) {
+      await box.deleteAll(keysToRemove);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Кэш музыкальной ленты очищен (${keysToRemove.length} записей)'),
+        ),
+      );
+      setState(() {});
+    }
+  }
 
-    await showDialog(
+  void _clearImageCache() {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Кэш изображений очищен')),
+    );
+  }
+
+  Future<void> _clearLocalChatCache() async {
+    final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xEE161426),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
-        ),
-        title: const Text('Анкета для знакомств', style: TextStyle(color: Colors.white, fontSize: 17)),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 320, maxWidth: 420),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(top: 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: ageCtrl,
-                  keyboardType: TextInputType.number,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: 'Возраст',
-                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: cityCtrl,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: 'Город',
-                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: bioCtrl,
-                  maxLines: 2,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: 'О себе',
-                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: genresCtrl,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: 'Любимые жанры (через запятую)',
-                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: artistsCtrl,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: 'Исполнители (через запятую)',
-                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        title: const Text('Очистить локальный кэш чатов?', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'Локальная история чатов на этом устройстве будет очищена и повторно синхронизирована с сервера.',
+          style: TextStyle(color: Colors.white70),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Отмена', style: TextStyle(color: Colors.white54)),
           ),
           ElevatedButton(
-            onPressed: _savingProfile
-                ? null
-                : () async {
-                    final parsedAge = int.tryParse(ageCtrl.text.trim()) ?? 22;
-                    final parsedGenres = genresCtrl.text
-                        .split(',')
-                        .map((e) => e.trim())
-                        .where((e) => e.isNotEmpty)
-                        .toList();
-                    final parsedArtists = artistsCtrl.text
-                        .split(',')
-                        .map((e) => e.trim())
-                        .where((e) => e.isNotEmpty)
-                        .toList();
-
-                    setState(() => _savingProfile = true);
-                    try {
-                      final baseUrl = ref.read(apiBaseUrlProvider);
-                      final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
-                      final token = user?.token ?? '';
-                      await Dio().post(
-                        '$baseUrl/matching/profile',
-                        data: {
-                          'age': parsedAge,
-                          'city': cityCtrl.text.trim(),
-                          'bio': bioCtrl.text.trim(),
-                          'genres': parsedGenres,
-                          'artists': parsedArtists,
-                        },
-                        options: Options(headers: {'Authorization': 'Bearer $token'}),
-                      );
-                      if (mounted) {
-                        setState(() {
-                          _age = parsedAge;
-                          _city = cityCtrl.text.trim();
-                          _bio = bioCtrl.text.trim();
-                          _genres = parsedGenres;
-                          _artists = parsedArtists;
-                        });
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Анкета сохранена на сервере')),
-                        );
-                      }
-                    } catch (_) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Не удалось сохранить анкету')),
-                        );
-                      }
-                    } finally {
-                      if (mounted) setState(() => _savingProfile = false);
-                    }
-                  },
-            child: const Text('Сохранить'),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.orangeAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Очистить'),
           ),
         ],
       ),
     );
+    if (confirm != true) return;
+    if (Hive.isBoxOpen('chat_messages')) {
+      await Hive.box('chat_messages').clear();
+    }
+    final myId = ref.read(myUserIdProvider);
+    if (myId.isNotEmpty) {
+      ref.read(chatProvider.notifier).syncMessages(myId);
+    }
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Локальный кэш чатов очищен')),
+      );
+    }
+  }
+
+  Future<void> _resetAllPreferences() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xEE161426),
+        title: const Text('Сбросить настройки?', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'Все пользовательские настройки плеера, чата и интерфейса вернутся к значениям по умолчанию. Выход из аккаунта не произойдёт.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Сбросить'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    if (Hive.isBoxOpen('user_prefs')) {
+      final box = Hive.box('user_prefs');
+      final prefKeys = box.keys.where((k) => k.toString().startsWith('pref_')).toList();
+      await box.deleteAll(prefKeys);
+    }
+    _loadPrefs();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Настройки сброшены по умолчанию')),
+      );
+    }
   }
 
   void _showLogoutDialog(BuildContext context) {
@@ -240,7 +229,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         backgroundColor: const Color(0xEE161426),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: Colors.white.withOpacity(0.15)),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
         ),
         title: const Text(
           'Выход из аккаунта',
@@ -277,10 +266,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider);
+    final baseUrl = ref.watch(apiBaseUrlProvider);
+    final chatState = ref.watch(chatProvider);
 
     final username = user?.username.isNotEmpty == true ? user!.username : 'Музыкант';
     final email = user?.email.isNotEmpty == true ? user!.email : 'user@musicmatch.io';
     final userId = user?.userId ?? '';
+
+    final prefsCount = Hive.isBoxOpen('user_prefs') ? Hive.box('user_prefs').length : 0;
+    final chatBoxCount = Hive.isBoxOpen('chat_messages') ? Hive.box('chat_messages').length : 0;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -294,11 +288,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 540),
+          constraints: const BoxConstraints(maxWidth: 560),
           child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             children: [
-              // 1. КАРТОЧКА ПРОФИЛЯ (LIQUID GLASS)
+              // 1. КАРТОЧКА АККАУНТА
               LiquidGlassContainer(
                 borderRadius: 22,
                 blur: 20,
@@ -308,10 +302,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   children: [
                     Row(
                       children: [
-                        // Аватар со светящимся градиентом
                         Container(
-                          width: 68,
-                          height: 68,
+                          width: 66,
+                          height: 66,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             gradient: const LinearGradient(
@@ -321,7 +314,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: const Color(0xFF7C4DFF).withOpacity(0.45),
+                                color: const Color(0xFF7C4DFF).withValues(alpha: 0.45),
                                 blurRadius: 18,
                                 spreadRadius: 2,
                               ),
@@ -331,16 +324,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             child: Text(
                               username.isNotEmpty ? username[0].toUpperCase() : 'M',
                               style: const TextStyle(
-                                fontSize: 30,
+                                fontSize: 28,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white,
                               ),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 18),
-
-                        // Имя и email
+                        const SizedBox(width: 16),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -355,34 +346,36 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 3),
                               Text(
                                 email,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.white70,
-                                ),
+                                style: const TextStyle(fontSize: 13, color: Colors.white70),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 8),
-                              // Бейдж онлайн-статуса
+                              const SizedBox(height: 7),
                               Row(
                                 children: [
                                   Container(
                                     width: 8,
                                     height: 8,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF00E676),
+                                    decoration: BoxDecoration(
+                                      color: chatState.isConnected
+                                          ? const Color(0xFF00E676)
+                                          : Colors.orangeAccent,
                                       shape: BoxShape.circle,
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  const Text(
-                                    'В сети (MusicMatch)',
+                                  Text(
+                                    chatState.isConnected
+                                        ? 'В сети (MusicMatch)'
+                                        : 'Подключение...',
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: Color(0xFF00E676),
+                                      color: chatState.isConnected
+                                          ? const Color(0xFF00E676)
+                                          : Colors.orangeAccent,
                                       fontWeight: FontWeight.w500,
                                     ),
                                   ),
@@ -393,10 +386,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ),
                       ],
                     ),
-
                     if (userId.isNotEmpty) ...[
-                      const Divider(color: Colors.white10, height: 28),
-                      // UUID блок
+                      const Divider(color: Colors.white10, height: 24),
                       Row(
                         children: [
                           const Icon(Icons.fingerprint, size: 16, color: Colors.white38),
@@ -434,53 +425,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
               const SizedBox(height: 22),
 
-              // 1.5 РАЗДЕЛ: АНКЕТА ДЛЯ ЗНАКОМСТВ
-              _SectionHeader(title: 'Музыкальный профиль (Знакомства)'),
-              const SizedBox(height: 10),
-              LiquidGlassContainer(
-                borderRadius: 18,
-                blur: 16,
-                opacity: 0.6,
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${_formatAge(_age)}${_city.isNotEmpty ? ' • $_city' : ''}',
-                          style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-                        ),
-                        TextButton.icon(
-                          onPressed: _showEditProfileDialog,
-                          icon: const Icon(Icons.edit, size: 16, color: Color(0xFF00E5FF)),
-                          label: const Text('Изменить', style: TextStyle(color: Color(0xFF00E5FF), fontSize: 12)),
-                        ),
-                      ],
-                    ),
-                    if (_bio.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(_bio, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                    ],
-                    const SizedBox(height: 8),
-                    Text(
-                      'Жанры: ${_genres.isNotEmpty ? _genres.join(', ') : 'не указаны'}',
-                      style: const TextStyle(color: Colors.white54, fontSize: 12),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Исполнители: ${_artists.isNotEmpty ? _artists.take(5).join(', ') : 'пополняются из плеера'}',
-                      style: const TextStyle(color: Colors.white54, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 22),
-
-              // 2. РАЗДЕЛ: НАСТРОЙКИ МУЗЫКИ И ВОСПРОИЗВЕДЕНИЯ (LIQUID GLASS)
-              _SectionHeader(title: 'Музыка и плеер'),
+              // 2. МУЗЫКА И ПЛЕЕР
+              const _SectionHeader(title: 'Музыка и плеер'),
               const SizedBox(height: 10),
               LiquidGlassContainer(
                 borderRadius: 18,
@@ -490,7 +436,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: Column(
                   children: [
                     SwitchListTile(
-                      activeColor: const Color(0xFF00E5FF),
+                      activeThumbColor: const Color(0xFF00E5FF),
                       title: const Text(
                         'Автовоспроизведение',
                         style: TextStyle(color: Colors.white, fontSize: 14),
@@ -507,13 +453,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                     const Divider(color: Colors.white10, height: 1),
                     SwitchListTile(
-                      activeColor: const Color(0xFF00E5FF),
+                      activeThumbColor: const Color(0xFF00E5FF),
                       title: const Text(
                         'Высокое качество аудио',
                         style: TextStyle(color: Colors.white, fontSize: 14),
                       ),
                       subtitle: const Text(
-                        'Прямой аудиопоток с максимальным битрейтом',
+                        'Максимальный битрейт при проксировании потока',
                         style: TextStyle(color: Colors.white38, fontSize: 11),
                       ),
                       value: _highQuality,
@@ -522,14 +468,77 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         _setPref('pref_high_quality', val);
                       },
                     ),
+                    const Divider(color: Colors.white10, height: 1),
+                    SwitchListTile(
+                      activeThumbColor: const Color(0xFF00E5FF),
+                      title: const Text(
+                        'Предзагрузка следующего трека',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Прогревать поток следующего трека для мгновенного старта',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      value: _prewarmNext,
+                      onChanged: (val) {
+                        setState(() => _prewarmNext = val);
+                        _setPref('pref_prewarm_next', val);
+                      },
+                    ),
+                    const Divider(color: Colors.white10, height: 1),
+                    SwitchListTile(
+                      activeThumbColor: const Color(0xFF00E5FF),
+                      title: const Text(
+                        'Запоминать уровень громкости',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Сохранять громкость плеера между сессиями',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      value: _rememberVolume,
+                      onChanged: (val) {
+                        setState(() => _rememberVolume = val);
+                        _setPref('pref_remember_volume', val);
+                      },
+                    ),
+                    const Divider(color: Colors.white10, height: 1),
+                    ListTile(
+                      title: const Text(
+                        'Источник ленты по умолчанию',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Какая вкладка открывается первой на Главной',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      trailing: DropdownButton<String>(
+                        value: _defaultSource,
+                        dropdownColor: const Color(0xFF1A182C),
+                        underline: const SizedBox.shrink(),
+                        style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 13),
+                        items: const [
+                          DropdownMenuItem(value: 'all', child: Text('Микс')),
+                          DropdownMenuItem(value: 'liked', child: Text('Любимые')),
+                          DropdownMenuItem(value: 'spotify', child: Text('Spotify')),
+                          DropdownMenuItem(value: 'soundcloud', child: Text('SoundCloud')),
+                          DropdownMenuItem(value: 'youtube', child: Text('YouTube')),
+                        ],
+                        onChanged: (val) {
+                          if (val == null) return;
+                          setState(() => _defaultSource = val);
+                          _setPref('pref_default_source', val);
+                        },
+                      ),
+                    ),
                   ],
                 ),
               ),
 
               const SizedBox(height: 22),
 
-              // 3. РАЗДЕЛ: ЧАТ И УВЕДОМЛЕНИЯ (LIQUID GLASS)
-              _SectionHeader(title: 'Чат и синхронизация'),
+              // 3. ЧАТ И ПРИВАТНОСТЬ
+              const _SectionHeader(title: 'Чат, уведомления и приватность'),
               const SizedBox(height: 10),
               LiquidGlassContainer(
                 borderRadius: 18,
@@ -539,13 +548,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: Column(
                   children: [
                     SwitchListTile(
-                      activeColor: const Color(0xFF7C4DFF),
+                      activeThumbColor: const Color(0xFF7C4DFF),
                       title: const Text(
                         'Автосинхронизация сообщений',
                         style: TextStyle(color: Colors.white, fontSize: 14),
                       ),
                       subtitle: const Text(
-                        'Обновлять входящие сообщения без нажатия кнопки',
+                        'Подгружать новые сообщения в фоне',
                         style: TextStyle(color: Colors.white38, fontSize: 11),
                       ),
                       value: _bgSync,
@@ -556,13 +565,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                     const Divider(color: Colors.white10, height: 1),
                     SwitchListTile(
-                      activeColor: const Color(0xFF7C4DFF),
+                      activeThumbColor: const Color(0xFF7C4DFF),
+                      title: const Text(
+                        'Отправлять статус «печатает...»',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Собеседник видит, когда вы набираете сообщение',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      value: _sendTyping,
+                      onChanged: (val) {
+                        setState(() => _sendTyping = val);
+                        _setPref('pref_send_typing', val);
+                      },
+                    ),
+                    const Divider(color: Colors.white10, height: 1),
+                    SwitchListTile(
+                      activeThumbColor: const Color(0xFF7C4DFF),
                       title: const Text(
                         'Звуки сообщений',
                         style: TextStyle(color: Colors.white, fontSize: 14),
                       ),
                       subtitle: const Text(
-                        'Проигрывать звук при получении нового сообщения',
+                        'Звуковое уведомление при получении сообщения',
                         style: TextStyle(color: Colors.white38, fontSize: 11),
                       ),
                       value: _soundEnabled,
@@ -571,57 +597,382 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         _setPref('pref_sound_enabled', val);
                       },
                     ),
+                    const Divider(color: Colors.white10, height: 1),
+                    SwitchListTile(
+                      activeThumbColor: const Color(0xFF7C4DFF),
+                      title: const Text(
+                        'Автозагрузка фото в чате',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Отображать превью изображений автоматически',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      value: _autoLoadImages,
+                      onChanged: (val) {
+                        setState(() => _autoLoadImages = val);
+                        _setPref('pref_autoload_images', val);
+                      },
+                    ),
+                    const Divider(color: Colors.white10, height: 1),
+                    SwitchListTile(
+                      activeThumbColor: const Color(0xFF7C4DFF),
+                      title: const Text(
+                        'Отправка по клавише Enter',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Удобно на компьютере и в веб-версии',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      value: _sendOnEnter,
+                      onChanged: (val) {
+                        setState(() => _sendOnEnter = val);
+                        _setPref('pref_send_on_enter', val);
+                      },
+                    ),
                   ],
                 ),
               ),
 
               const SizedBox(height: 22),
 
-              // 4. РАЗДЕЛ: БЕЗОПАСНОСТЬ (LIQUID GLASS)
-              _SectionHeader(title: 'Безопасность и защита данных'),
+              // 4. ИНТЕРФЕЙС
+              const _SectionHeader(title: 'Интерфейс'),
               const SizedBox(height: 10),
               LiquidGlassContainer(
                 borderRadius: 18,
                 blur: 16,
                 opacity: 0.6,
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
-                    _SecurityRow(
-                      icon: Icons.shield_outlined,
-                      title: 'Аутентификация',
-                      status: 'JWT Bearer (24 ч)',
-                      color: const Color(0xFF00E676),
+                    SwitchListTile(
+                      activeThumbColor: const Color(0xFF00E5FF),
+                      title: const Text(
+                        'Компактные списки треков',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Умещать больше треков на одном экране',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      value: _compactLists,
+                      onChanged: (val) {
+                        setState(() => _compactLists = val);
+                        _setPref('pref_compact_lists', val);
+                      },
                     ),
-                    const SizedBox(height: 12),
-                    _SecurityRow(
-                      icon: Icons.lock_outline,
-                      title: 'Шифрование туннеля',
-                      status: 'Cloudflare TLS 1.3',
-                      color: const Color(0xFF00E676),
-                    ),
-                    const SizedBox(height: 12),
-                    _SecurityRow(
-                      icon: Icons.vpn_key_outlined,
-                      title: 'WebSocket Handshake',
-                      status: 'Защищённый in-band',
-                      color: const Color(0xFF00E676),
+                    const Divider(color: Colors.white10, height: 1),
+                    SwitchListTile(
+                      activeThumbColor: const Color(0xFF00E5FF),
+                      title: const Text(
+                        'Эффекты Liquid Glass',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Размытие фона и свечение карточек',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      value: _glassBlur,
+                      onChanged: (val) {
+                        setState(() => _glassBlur = val);
+                        _setPref('pref_glass_blur', val);
+                      },
                     ),
                   ],
                 ),
               ),
 
-              const SizedBox(height: 28),
+              const SizedBox(height: 22),
 
-              // 5. КНОПКА ВЫХОДА (LIQUID GLASS)
+              // 5. РАСШИРЕННЫЕ НАСТРОЙКИ (ДЛЯ ОПЫТНЫХ ПОЛЬЗОВАТЕЛЕЙ)
+              const _SectionHeader(title: 'Расширенные настройки (Для опытных)'),
+              const SizedBox(height: 10),
+              LiquidGlassContainer(
+                borderRadius: 18,
+                blur: 16,
+                opacity: 0.65,
+                border: Border.all(
+                  color: const Color(0xFF00E5FF).withValues(alpha: 0.3),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.terminal, color: Color(0xFF00E5FF)),
+                      title: const Text(
+                        'Расширенные настройки',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Сервер API, WebSocket, E2E-ключи, кэш и диагностика',
+                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                      trailing: Icon(
+                        _showAdvanced ? Icons.expand_less : Icons.expand_more,
+                        color: const Color(0xFF00E5FF),
+                      ),
+                      onTap: () => setState(() => _showAdvanced = !_showAdvanced),
+                    ),
+                    if (_showAdvanced) ...[
+                      const Divider(color: Colors.white12, height: 1),
+                      Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Сервер API и пинг
+                            const Text(
+                              'Сервер API и сеть',
+                              style: TextStyle(
+                                color: Color(0xFF00E5FF),
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.28),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                baseUrl,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontFamily: 'monospace',
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => showServerSettingsDialog(context, ref),
+                                  icon: const Icon(Icons.dns_outlined, size: 16),
+                                  label: const Text('Сменить сервер API'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: _pinging ? null : _testServerPing,
+                                  icon: _pinging
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.speed, size: 16),
+                                  label: const Text('Тест /health'),
+                                ),
+                              ],
+                            ),
+                            if (_pingResult != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                'Ответ сервера: $_pingResult',
+                                style: const TextStyle(
+                                  color: Color(0xFF00E676),
+                                  fontSize: 12,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ],
+
+                            const Divider(color: Colors.white10, height: 22),
+
+                            // WebSocket и синхронизация
+                            const Text(
+                              'WebSocket и синхронизация',
+                              style: TextStyle(
+                                color: Color(0xFF00E5FF),
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Статус WS: ${chatState.isConnected ? "Подключен" : "Отключен"} • Контактов: ${chatState.availableUsers.length}',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    final uid = ref.read(myUserIdProvider);
+                                    if (uid.isNotEmpty) {
+                                      ref.read(chatProvider.notifier).connect(uid);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Переподключение WebSocket...')),
+                                      );
+                                    }
+                                  },
+                                  icon: const Icon(Icons.sync_alt, size: 16),
+                                  label: const Text('Переподключить WS'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    final uid = ref.read(myUserIdProvider);
+                                    if (uid.isNotEmpty) {
+                                      ref.read(chatProvider.notifier).syncMessages(uid);
+                                      ref.read(chatProvider.notifier).fetchUsers(uid);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Синхронизация чатов запущена')),
+                                      );
+                                    }
+                                  },
+                                  icon: const Icon(Icons.cloud_sync_outlined, size: 16),
+                                  label: const Text('Синхронизировать чаты'),
+                                ),
+                              ],
+                            ),
+
+                            const Divider(color: Colors.white10, height: 22),
+
+                            // Криптография E2E
+                            const Text(
+                              'E2E Криптография (X25519)',
+                              style: TextStyle(
+                                color: Color(0xFF00E5FF),
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _myPublicKey.isNotEmpty
+                                        ? 'PubKey: $_myPublicKey'
+                                        : 'Загрузка ключа...',
+                                    style: const TextStyle(
+                                      color: Colors.white54,
+                                      fontSize: 11,
+                                      fontFamily: 'monospace',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.copy, size: 16, color: Colors.white70),
+                                  tooltip: 'Скопировать публичный ключ',
+                                  onPressed: _myPublicKey.isEmpty
+                                      ? null
+                                      : () {
+                                          Clipboard.setData(ClipboardData(text: _myPublicKey));
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Публичный ключ E2E скопирован')),
+                                          );
+                                        },
+                                ),
+                              ],
+                            ),
+
+                            const Divider(color: Colors.white10, height: 22),
+
+                            // Хранилище и кэш
+                            const Text(
+                              'Кэш и локальное хранилище (Hive)',
+                              style: TextStyle(
+                                color: Color(0xFF00E5FF),
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Записей настроек/кэша: $prefsCount • Диалогов в кэше: $chatBoxCount',
+                              style: const TextStyle(color: Colors.white60, fontSize: 12),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _clearMusicFeedCache,
+                                  icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+                                  label: const Text('Очистить кэш ленты'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: _clearImageCache,
+                                  icon: const Icon(Icons.image_not_supported_outlined, size: 16),
+                                  label: const Text('Очистить кэш фото'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: _clearLocalChatCache,
+                                  icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                                  label: const Text('Очистить кэш чатов'),
+                                ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.orangeAccent,
+                                    side: const BorderSide(color: Colors.orangeAccent),
+                                  ),
+                                  onPressed: _resetAllPreferences,
+                                  icon: const Icon(Icons.restore, size: 16),
+                                  label: const Text('Сбросить настройки'),
+                                ),
+                              ],
+                            ),
+
+                            const Divider(color: Colors.white10, height: 22),
+
+                            // Копировать отчёт диагностики
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  final diag = [
+                                    'MusicMatch Diagnostics',
+                                    'API Base URL: $baseUrl',
+                                    'User ID: $userId',
+                                    'WS Connected: ${chatState.isConnected}',
+                                    'Hive user_prefs keys: $prefsCount',
+                                    'Hive chat_messages keys: $chatBoxCount',
+                                    'Public Key: $_myPublicKey',
+                                  ].join('\n');
+                                  Clipboard.setData(ClipboardData(text: diag));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Диагностика скопирована в буфер')),
+                                  );
+                                },
+                                icon: const Icon(Icons.bug_report_outlined, size: 16),
+                                label: const Text('Скопировать диагностический отчёт'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 26),
+
+              // 7. КНОПКА ВЫХОДА
               LiquidGlassContainer(
                 borderRadius: 16,
                 blur: 14,
                 opacity: 0.45,
-                border: Border.all(color: Colors.redAccent.withOpacity(0.4), width: 1.2),
+                border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4), width: 1.2),
                 shadows: [
                   BoxShadow(
-                    color: Colors.redAccent.withOpacity(0.15),
+                    color: Colors.redAccent.withValues(alpha: 0.15),
                     blurRadius: 18,
                     offset: const Offset(0, 4),
                   ),
@@ -645,12 +996,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 22),
 
-              // 6. ФУТЕР
               const Center(
                 child: Text(
-                  'MusicMatch v1.0.0 • Музыкальный мессенджер',
+                  'MusicMatch v1.1.0 • Музыкальный мессенджер',
                   style: TextStyle(fontSize: 12, color: Colors.white24),
                 ),
               ),
@@ -677,43 +1027,6 @@ class _SectionHeader extends StatelessWidget {
         fontWeight: FontWeight.bold,
         color: Colors.white38,
       ),
-    );
-  }
-}
-
-class _SecurityRow extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String status;
-  final Color color;
-
-  const _SecurityRow({
-    required this.icon,
-    required this.title,
-    required this.status,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 10),
-        Text(title, style: const TextStyle(color: Colors.white70, fontSize: 13)),
-        const Spacer(),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: color.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            status,
-            style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600),
-          ),
-        ),
-      ],
     );
   }
 }

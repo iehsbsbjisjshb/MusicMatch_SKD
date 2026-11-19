@@ -39,7 +39,7 @@ func securityAndCORSMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, X-Requested-With")
-			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Retry-After")
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Retry-After, Content-Disposition")
 			w.Header().Set("Vary", "Origin")
 		}
 
@@ -106,13 +106,20 @@ func main() {
 	mux.HandleFunc("/chat/users", apiLimiter.Limit(handlers.ChatUsersHandler))
 	mux.HandleFunc("/chat/status", apiLimiter.Limit(handlers.ChatStatusHandler))
 	mux.HandleFunc("/chat/sync", apiLimiter.Limit(handlers.ChatSyncHandler))
+	mux.HandleFunc("/chat/upload", apiLimiter.Limit(handlers.ChatUploadHandler))
+	mux.HandleFunc("/chat/files/", apiLimiter.Limit(handlers.ChatFileServeHandler))
 
 	// Matching эндпоинты
 	mux.HandleFunc("/matching/score", apiLimiter.Limit(handlers.MatchScoreHandler))
 	mux.HandleFunc("/matching/profile", apiLimiter.Limit(handlers.MatchProfileHandler))
 	mux.HandleFunc("/matching/swipe", apiLimiter.Limit(handlers.MatchSwipeHandler))
 	mux.HandleFunc("/matching/listen", apiLimiter.Limit(handlers.MatchListenHandler))
+	mux.HandleFunc("/matching/likes-received", apiLimiter.Limit(handlers.MatchLikesReceivedHandler))
 	mux.HandleFunc("/matching/candidates/", apiLimiter.Limit(handlers.MatchCandidatesHandler))
+
+	// Плейлисты пользователя (JWT + защита от IDOR)
+	mux.HandleFunc("/playlists", apiLimiter.Limit(handlers.PlaylistsHandler))
+	mux.HandleFunc("/playlists/", apiLimiter.Limit(handlers.PlaylistItemHandler))
 
 	// Music эндпоинты (защищены apiLimiter)
 	mux.HandleFunc("/music/search", apiLimiter.Limit(handlers.MusicSearchHandler))
@@ -123,6 +130,9 @@ func main() {
 	mux.HandleFunc("/music/soundcloud-viral", apiLimiter.Limit(handlers.MusicSoundCloudViralHandler))
 	mux.HandleFunc("/music/spotify-hits", apiLimiter.Limit(handlers.MusicSpotifyHitsHandler))
 	mux.HandleFunc("/music/metadata", apiLimiter.Limit(handlers.MusicMetadataHandler))
+	mux.HandleFunc("/music/like", apiLimiter.Limit(handlers.MusicLikeHandler))
+	mux.HandleFunc("/music/likes", apiLimiter.Limit(handlers.MusicLikesHandler))
+	mux.HandleFunc("/music/download/", apiLimiter.Limit(handlers.MusicStreamProxyHandler))
 
 	// Роутер для /music/stream/{video_id} (защищен apiLimiter от перегрузки процессора)
 	mux.HandleFunc("/music/stream/", apiLimiter.Limit(func(w http.ResponseWriter, r *http.Request) {

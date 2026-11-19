@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -14,14 +15,15 @@ import '../../../core/domain/user.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/api_config.dart';
 import '../../../core/services/e2e_service.dart';
+import '../domain/chat_rich_payload.dart';
 
 /// Санитизация контента сообщений (очистка управляющих символов и ограничение длины)
 String sanitizeMessageContent(String input) {
   // Удаляем непечатные управляющие символы кроме переноса строки и табуляции
   var text = input.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]'), '');
-  // Ограничиваем максимальную длину сообщения (2000 символов)
-  if (text.length > 2000) {
-    text = text.substring(0, 2000);
+  // Ограничиваем максимальную длину полезной нагрузки (с запасом для E2E-карточек треков и анкет)
+  if (text.length > 10000) {
+    text = text.substring(0, 10000);
   }
   return text.trim();
 }
@@ -54,6 +56,7 @@ class ChatState {
   final Map<String, List<ChatMessage>> messagesByUserId;
   final List<RegisteredChatUser> availableUsers;
   final List<RegisteredChatUser>? searchResults;
+  final Set<String> typingUserIds;
   final String searchQuery;
   final bool isConnected;
   final bool isLoadingUsers;
@@ -63,6 +66,7 @@ class ChatState {
     this.messagesByUserId = const {},
     this.availableUsers = const [],
     this.searchResults,
+    this.typingUserIds = const {},
     this.searchQuery = '',
     this.isConnected = false,
     this.isLoadingUsers = false,
@@ -74,6 +78,7 @@ class ChatState {
     List<RegisteredChatUser>? availableUsers,
     List<RegisteredChatUser>? searchResults,
     bool clearSearchResults = false,
+    Set<String>? typingUserIds,
     String? searchQuery,
     bool? isConnected,
     bool? isLoadingUsers,
@@ -83,6 +88,7 @@ class ChatState {
       messagesByUserId: messagesByUserId ?? this.messagesByUserId,
       availableUsers: availableUsers ?? this.availableUsers,
       searchResults: clearSearchResults ? null : (searchResults ?? this.searchResults),
+      typingUserIds: typingUserIds ?? this.typingUserIds,
       searchQuery: searchQuery ?? this.searchQuery,
       isConnected: isConnected ?? this.isConnected,
       isLoadingUsers: isLoadingUsers ?? this.isLoadingUsers,
@@ -106,6 +112,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
   final String baseUrl;
   final E2EService _e2e = E2EService();
   final Map<String, String> _peerPublicKeys = {};
+  final Map<String, Timer> _typingTimers = {};
   WebSocketChannel? _channel;
   String? _myUserId;
   String? _lastSyncTimestamp;
@@ -293,6 +300,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
                       : MessageStatus.sent,
                 );
               }
+            } else if (type == 'typing') {
+              final fromId = data['from'] as String?;
+              final isTyping = data['is_typing'] == true;
+              if (fromId != null && fromId.isNotEmpty) {
+                _setTyping(fromId, isTyping);
+              }
             }
           } catch (_) {}
         },
@@ -352,6 +365,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     updatedMap[fromId] = updatedList;
 
     state = state.copyWith(messagesByUserId: updatedMap);
+    _setTyping(fromId, false);
     _saveMessagesForUser(fromId, updatedList);
 
     // Если отправителя еще нет в контактах, сразу запрашиваем список пользователей
@@ -596,6 +610,102 @@ class ChatNotifier extends StateNotifier<ChatState> {
     state = state.copyWith(clearSearchResults: true, searchQuery: '', isSearching: false);
   }
 
+  void _setTyping(String peerId, bool isTyping) {
+    _typingTimers[peerId]?.cancel();
+    _typingTimers.remove(peerId);
+    final updated = Set<String>.from(state.typingUserIds);
+    if (isTyping) {
+      updated.add(peerId);
+      _typingTimers[peerId] = Timer(const Duration(seconds: 5), () {
+        if (!mounted) return;
+        final next = Set<String>.from(state.typingUserIds)..remove(peerId);
+        state = state.copyWith(typingUserIds: next);
+      });
+    } else {
+      updated.remove(peerId);
+    }
+    state = state.copyWith(typingUserIds: updated);
+  }
+
+  void sendTyping(String toUserId, bool isTyping) {
+    if (!state.isConnected || _channel == null || toUserId == 'bot') return;
+    try {
+      _channel!.sink.add(json.encode({
+        'type': 'typing',
+        'to': toUserId,
+        'is_typing': isTyping,
+      }));
+    } catch (_) {}
+  }
+
+  Future<void> sendRichMessage({
+    required String toUserId,
+    required ChatRichPayload payload,
+  }) async {
+    await sendMessage(toUserId: toUserId, text: payload.encode());
+  }
+
+  Map<String, dynamic>? _decodeJsonMap(dynamic raw) {
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = json.decode(raw);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> uploadChatAttachment({
+    required String filename,
+    required Uint8List bytes,
+  }) async {
+    final token = _getAuthToken();
+    if (token.isEmpty) return null;
+    try {
+      final formData = FormData.fromMap({
+        'file': MultipartFile.fromBytes(bytes, filename: filename),
+      });
+      final resp = await Dio(BaseOptions(baseUrl: baseUrl)).post(
+        '/chat/upload',
+        data: formData,
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      return _decodeJsonMap(resp.data);
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> _fetchProfileMap({String? userId}) async {
+    final token = _getAuthToken();
+    if (token.isEmpty) return null;
+    try {
+      final resp = await Dio(BaseOptions(baseUrl: baseUrl)).get(
+        '/matching/profile',
+        queryParameters: userId != null ? {'user_id': userId} : null,
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      return _decodeJsonMap(resp.data);
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> fetchPeerProfile(String userId) async {
+    if (userId.isEmpty || userId == 'bot') return null;
+    return _fetchProfileMap(userId: userId);
+  }
+
+  Future<Map<String, dynamic>?> fetchMyProfileForShare() async {
+    return _fetchProfileMap();
+  }
+
+  String _getAuthToken() {
+    if (Hive.isBoxOpen('user_prefs')) {
+      return Hive.box('user_prefs').get('token') as String? ?? '';
+    }
+    return '';
+  }
+
   Future<void> sendMessage({required String toUserId, required String text}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
@@ -651,6 +761,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
     _reconnectTimer?.cancel();
     _syncTimer?.cancel();
     _pingTimer?.cancel();
+    for (final timer in _typingTimers.values) {
+      timer.cancel();
+    }
+    _typingTimers.clear();
     _channel?.sink.close();
     super.dispose();
   }

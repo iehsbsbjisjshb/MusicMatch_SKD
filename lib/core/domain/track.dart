@@ -58,28 +58,37 @@ class Track {
     );
   }
 
-  /// Парсинг из ответа YouTube Music API / SoundCloud (через наш бэкенд)
+  /// Парсинг из ответа YouTube Music API / SoundCloud / Чат-карточки
   factory Track.fromBackendJson(Map<String, dynamic> json) {
-    final rawId = (json['id'] ?? json['videoId']) as String? ?? '';
+    final rawId = (json['id'] ?? json['videoId'] ?? json['youtubeId']) as String? ?? '';
     final rawSource = json['source'] as String?;
     final source = rawSource ?? (rawId.startsWith('sc_') ? 'soundcloud' : 'youtube');
+    final thumbs = json['thumbnails'] as List?;
+    final lastThumb = (thumbs != null && thumbs.isNotEmpty && thumbs.last is Map)
+        ? (thumbs.last['url'] as String?)
+        : null;
+    final albumRaw = json['album'];
+    final albumName = albumRaw is Map
+        ? albumRaw['name'] as String?
+        : (albumRaw is String ? albumRaw : null);
 
     return Track(
       id: rawId,
       title: json['title'] as String? ?? 'Unknown Track',
       artist: (json['artists'] as List?)
-              ?.map((a) => a['name'] as String)
+              ?.map((a) => (a is Map ? a['name'] : a).toString())
               .join(', ') ??
           json['artist'] as String? ??
           'Unknown Artist',
-      album: json['album']?['name'] as String?,
-      thumbnailUrl: (json['thumbnails'] as List?)?.last['url'] as String? ?? json['thumbnailUrl'] as String?,
+      album: albumName,
+      thumbnailUrl: lastThumb ?? json['thumbnailUrl'] as String?,
       duration: Duration(
-        seconds: int.tryParse(json['duration_seconds']?.toString() ?? '0') ?? 0,
+        seconds: int.tryParse((json['duration_seconds'] ?? json['duration'])?.toString() ?? '0') ?? 0,
       ),
-      youtubeId: (json['videoId'] as String?) ?? rawId,
-      musicBrainzId: json['mbid'] as String?,
+      youtubeId: (json['videoId'] ?? json['youtubeId']) as String? ?? rawId,
+      musicBrainzId: (json['mbid'] ?? json['musicBrainzId']) as String?,
       genres: (json['genres'] as List?)?.cast<String>() ?? [],
+      isLiked: (json['isLiked'] ?? json['is_liked']) == true,
       source: source,
     );
   }

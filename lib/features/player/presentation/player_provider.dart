@@ -103,9 +103,14 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
             playerState.processingState == ProcessingState.buffering,
       );
 
-      // Автоматически переключаем на следующий
+      // Автоматически переключаем на следующий (если включено в настройках)
       if (playerState.processingState == ProcessingState.completed) {
-        skipNext();
+        final autoPlay = Hive.isBoxOpen('user_prefs')
+            ? (Hive.box('user_prefs').get('pref_auto_play', defaultValue: true) as bool)
+            : true;
+        if (autoPlay) {
+          skipNext();
+        }
       }
     });
   }
@@ -121,9 +126,12 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       queue: effectiveQueue,
     );
 
-    // Сразу в фоне прогреваем следующий трек в очереди для мгновенного перехода
+    // Сразу в фоне прогреваем следующий трек в очереди (если разрешено в настройках)
+    final prewarmNext = Hive.isBoxOpen('user_prefs')
+        ? (Hive.box('user_prefs').get('pref_prewarm_next', defaultValue: true) as bool)
+        : true;
     final currentIndex = effectiveQueue.indexOf(track);
-    if (currentIndex >= 0 && currentIndex < effectiveQueue.length - 1) {
+    if (prewarmNext && currentIndex >= 0 && currentIndex < effectiveQueue.length - 1) {
       final nextTrack = effectiveQueue[currentIndex + 1];
       if (nextTrack.youtubeId != null && nextTrack.youtubeId!.isNotEmpty) {
         _musicService.prewarm(nextTrack.youtubeId!);
@@ -194,6 +202,26 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // -----------------------------------------------------------
   Future<void> seek(Duration position) async {
     await _player.seek(position);
+  }
+
+  // -----------------------------------------------------------
+  // Воспроизвести список треков в перемешанном порядке
+  // -----------------------------------------------------------
+  Future<void> playShuffled(List<Track> tracks) async {
+    if (tracks.isEmpty) return;
+    final shuffled = List<Track>.from(tracks)..shuffle();
+    await play(shuffled.first, queue: shuffled);
+  }
+
+  // -----------------------------------------------------------
+  // Добавить трек в очередь
+  // -----------------------------------------------------------
+  bool addToQueue(Track track) {
+    if (state.queue.any((t) => t.id == track.id)) {
+      return false;
+    }
+    state = state.copyWith(queue: [...state.queue, track]);
+    return true;
   }
 
   // -----------------------------------------------------------

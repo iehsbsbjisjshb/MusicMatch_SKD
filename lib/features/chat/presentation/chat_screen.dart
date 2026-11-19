@@ -2,14 +2,22 @@
 // ЭКРАН ЧАТА — РАБОЧИЙ E2E ЧАТ НА GO WEBSOCKET
 // ============================================================
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/domain/user.dart';
 import '../../../core/presentation/user_provider.dart';
+import '../../../core/services/auth_service.dart';
 import '../../../core/services/e2e_service.dart';
+import '../../../core/utils/web_actions.dart';
+import '../../player/presentation/track_actions_sheet.dart';
+import '../domain/chat_rich_payload.dart';
 import 'chat_provider.dart';
+import 'chat_rich_widgets.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String userId;
@@ -29,10 +37,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   int _lastMsgCount = 0;
+  ChatMessage? _replyToMessage;
+  bool _isUploadingAttachment = false;
+  Timer? _typingTimer;
+  bool _isTypingSent = false;
 
   @override
   void initState() {
     super.initState();
+    _messageController.addListener(_handleTypingChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final myUserId = ref.read(myUserIdProvider);
       if (myUserId.isNotEmpty) {
@@ -41,8 +54,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  void _handleTypingChanged() {
+    if (widget.userId == 'bot') return;
+    final allowTyping = Hive.isBoxOpen('user_prefs')
+        ? (Hive.box('user_prefs').get('pref_send_typing', defaultValue: true) as bool)
+        : true;
+    if (!allowTyping) return;
+    final hasText = _messageController.text.trim().isNotEmpty;
+    if (hasText && !_isTypingSent) {
+      _isTypingSent = true;
+      ref.read(chatProvider.notifier).sendTyping(widget.userId, true);
+    }
+    _typingTimer?.cancel();
+    if (hasText) {
+      _typingTimer = Timer(const Duration(seconds: 3), () {
+        if (!mounted) return;
+        if (_isTypingSent) {
+          _isTypingSent = false;
+          ref.read(chatProvider.notifier).sendTyping(widget.userId, false);
+        }
+      });
+    } else if (_isTypingSent) {
+      _isTypingSent = false;
+      ref.read(chatProvider.notifier).sendTyping(widget.userId, false);
+    }
+  }
+
   @override
   void dispose() {
+    _typingTimer?.cancel();
+    if (_isTypingSent && widget.userId != 'bot') {
+      ref.read(chatProvider.notifier).sendTyping(widget.userId, false);
+    }
+    _messageController.removeListener(_handleTypingChanged);
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -60,15 +104,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  ChatReplyRef? _buildReplyRef() {
+    final reply = _replyToMessage;
+    if (reply == null) return null;
+    final senderLabel = reply.senderId == 'me' ? 'Вы' : widget.userName;
+    return ChatReplyRef(
+      id: reply.id,
+      senderName: senderLabel,
+      preview: ChatRichPayload.previewLabel(reply.content),
+    );
+  }
+
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
 
+    final replyRef = _buildReplyRef();
     _messageController.clear();
-    await ref.read(chatProvider.notifier).sendMessage(
-          toUserId: widget.userId,
-          text: text,
-        );
+    if (_replyToMessage != null) {
+      setState(() => _replyToMessage = null);
+    }
+    if (replyRef != null) {
+      await ref.read(chatProvider.notifier).sendRichMessage(
+            toUserId: widget.userId,
+            payload: ChatRichPayload(
+              kind: 'text',
+              text: text,
+              replyTo: replyRef,
+            ),
+          );
+    } else {
+      await ref.read(chatProvider.notifier).sendMessage(
+            toUserId: widget.userId,
+            text: text,
+          );
+    }
     _scrollToBottom();
   }
 
@@ -84,11 +154,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _scrollToBottom();
     }
 
+    final isPeerTyping = !isBot && chatState.typingUserIds.contains(widget.userId);
+
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
         title: InkWell(
-          onTap: () => _showSafetyNumberModal(context),
+          onTap: isBot
+              ? () => _showSafetyNumberModal(context)
+              : () => _openPeerProfile(context),
           borderRadius: BorderRadius.circular(8),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
@@ -115,19 +189,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ),
                     Row(
                       children: [
-                        Icon(
-                          chatState.isConnected ? Icons.lock : Icons.lock_open,
-                          size: 9,
-                          color: chatState.isConnected ? const Color(0xFF03DAC6) : Colors.orange,
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          chatState.isConnected ? 'E2E зашифровано' : 'Нет соединения',
-                          style: TextStyle(
-                            fontSize: 10,
+                        if (isPeerTyping) ...[
+                          const Text(
+                            'печатает...',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF00E5FF),
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ] else ...[
+                          Icon(
+                            chatState.isConnected ? Icons.lock : Icons.lock_open,
+                            size: 9,
                             color: chatState.isConnected ? const Color(0xFF03DAC6) : Colors.orange,
                           ),
-                        ),
+                          const SizedBox(width: 3),
+                          Text(
+                            chatState.isConnected ? 'E2E зашифровано' : 'Нет соединения',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: chatState.isConnected ? const Color(0xFF03DAC6) : Colors.orange,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ],
@@ -137,6 +222,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
         ),
         actions: [
+          if (!isBot)
+            IconButton(
+              icon: const Icon(Icons.person_outline, size: 20),
+              tooltip: 'Профиль собеседника',
+              onPressed: () => _openPeerProfile(context),
+            ),
           IconButton(
             icon: const Icon(Icons.verified_user_outlined, size: 20),
             tooltip: 'Код безопасности (Safety Number)',
@@ -228,14 +319,79 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         controller: _scrollController,
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         itemCount: messages.length,
-                        itemBuilder: (context, index) => _MessageBubble(message: messages[index]),
+                        itemBuilder: (context, index) {
+                          final msg = messages[index];
+                          return _MessageBubble(
+                            message: msg,
+                            peerName: widget.userName,
+                            onReply: () => setState(() => _replyToMessage = msg),
+                          );
+                        },
                       ),
               ),
+
+              if (_isUploadingAttachment)
+                const LinearProgressIndicator(
+                  color: Color(0xFF00E5FF),
+                  backgroundColor: Colors.transparent,
+                  minHeight: 2,
+                ),
+
+              if (_replyToMessage != null)
+                Container(
+                  color: const Color(0xEE18152C),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 3,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF00E5FF),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _replyToMessage!.senderId == 'me'
+                                  ? 'Ответ себе'
+                                  : 'Ответ ${widget.userName}',
+                              style: const TextStyle(
+                                color: Color(0xFF00E5FF),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              ChatRichPayload.previewLabel(_replyToMessage!.content),
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18, color: Colors.white54),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        onPressed: () => setState(() => _replyToMessage = null),
+                      ),
+                    ],
+                  ),
+                ),
 
               // Поле ввода
               _ChatInputBar(
                 controller: _messageController,
                 isConnected: chatState.isConnected,
+                isUploading: _isUploadingAttachment,
+                onAttach: () => _openAttachmentMenu(context),
                 onSend: _sendMessage,
               ),
             ],
@@ -245,43 +401,204 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  void _openPeerProfile(BuildContext context) {
+    showPeerProfileSheet(
+      context,
+      ref,
+      userId: widget.userId,
+      fallbackName: widget.userName,
+      onOpenSafetyNumber: () => _showSafetyNumberModal(context),
+    );
+  }
+
+  void _openAttachmentMenu(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1829),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x337C4DFF),
+                  child: Icon(Icons.photo_outlined, color: Color(0xFF00E5FF)),
+                ),
+                title: const Text('Фотография', style: TextStyle(color: Colors.white)),
+                subtitle: const Text(
+                  'JPG, PNG, WEBP, GIF до 10 МБ',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _pickAndSendFile(accept: 'image/*', forceKind: 'image');
+                },
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x3300E5FF),
+                  child: Icon(Icons.insert_drive_file_outlined, color: Color(0xFF00E5FF)),
+                ),
+                title: const Text('Документ или аудио', style: TextStyle(color: Colors.white)),
+                subtitle: const Text(
+                  'PDF, DOC, DOCX, TXT, ZIP, MP3, M4A до 10 МБ',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _pickAndSendFile(
+                    accept: '.pdf,.txt,.doc,.docx,.zip,.mp3,.m4a,.ogg,.wav,image/*',
+                    forceKind: 'file',
+                  );
+                },
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x33FF4081),
+                  child: Icon(Icons.music_note, color: Colors.pinkAccent),
+                ),
+                title: const Text('Поделиться треком', style: TextStyle(color: Colors.white)),
+                subtitle: const Text(
+                  'Текущий, любимый или найти в поиске',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _shareTrack(context);
+                },
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x3303DAC6),
+                  child: Icon(Icons.badge_outlined, color: Color(0xFF03DAC6)),
+                ),
+                title: const Text('Отправить свою анкету', style: TextStyle(color: Colors.white)),
+                subtitle: const Text(
+                  'Карточка с возрастом, вкусами и целью знакомства',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _sendMyDatingCard();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndSendFile({
+    required String accept,
+    required String forceKind,
+  }) async {
+    final picked = await pickFileBytes(accept: accept);
+    if (picked == null || !mounted) return;
+    if (picked.bytes.length > 10 * 1024 * 1024) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Файл больше 10 МБ — выберите файл меньшего размера'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isUploadingAttachment = true);
+    final uploaded = await ref.read(chatProvider.notifier).uploadChatAttachment(
+          filename: picked.name,
+          bytes: picked.bytes,
+        );
+    if (!mounted) return;
+    setState(() => _isUploadingAttachment = false);
+
+    if (uploaded == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось загрузить файл. Проверьте формат (фото или документ до 10 МБ).'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    final isImage = uploaded['is_image'] == true || forceKind == 'image';
+    final replyRef = _buildReplyRef();
+    if (_replyToMessage != null) setState(() => _replyToMessage = null);
+
+    await ref.read(chatProvider.notifier).sendRichMessage(
+          toUserId: widget.userId,
+          payload: ChatRichPayload(
+            kind: isImage ? 'image' : 'file',
+            replyTo: replyRef,
+            attachment: uploaded,
+          ),
+        );
+    _scrollToBottom();
+  }
+
+  Future<void> _sendMyDatingCard() async {
+    final authUser = ref.read(authUserProvider);
+    final prof = await ref.read(chatProvider.notifier).fetchMyProfileForShare();
+    if (!mounted) return;
+
+    final card = <String, dynamic>{
+      'user_id': prof?['user_id']?.toString() ?? authUser?.userId ?? ref.read(myUserIdProvider),
+      'username': prof?['username']?.toString() ?? authUser?.username ?? '',
+      'display_name': prof?['display_name']?.toString() ?? authUser?.effectiveName ?? '',
+      'age': prof?['age'] ?? 0,
+      'city': prof?['city']?.toString() ?? '',
+      'bio': prof?['bio']?.toString() ?? authUser?.bio ?? '',
+      'goal': prof?['goal']?.toString() ?? '',
+      'avatar_url': prof?['avatar_url']?.toString() ?? authUser?.avatarUrl ?? '',
+      'genres': (prof?['genres'] as List?) ?? const [],
+      'artists': (prof?['artists'] as List?) ?? const [],
+    };
+
+    final replyRef = _buildReplyRef();
+    if (_replyToMessage != null) setState(() => _replyToMessage = null);
+
+    await ref.read(chatProvider.notifier).sendRichMessage(
+          toUserId: widget.userId,
+          payload: ChatRichPayload(
+            kind: 'profile',
+            replyTo: replyRef,
+            profile: card,
+          ),
+        );
+    _scrollToBottom();
+  }
+
   void _shareTrack(BuildContext context) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF12121A),
+      backgroundColor: const Color(0xFF141224),
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '🎵 Поделиться треком',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Вы можете отправлять названия и ссылки на треки прямо в сообщении!',
-              style: TextStyle(color: Colors.white60, fontSize: 13),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 40,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Понятно'),
-              ),
-            ),
-          ],
-        ),
+      builder: (_) => ChatTrackPickerSheet(
+        onSelectTrack: (track) async {
+          final replyRef = _buildReplyRef();
+          if (_replyToMessage != null && mounted) {
+            setState(() => _replyToMessage = null);
+          }
+          await ref.read(chatProvider.notifier).sendRichMessage(
+                toUserId: widget.userId,
+                payload: ChatRichPayload(
+                  kind: 'track',
+                  replyTo: replyRef,
+                  track: trackToChatCardMap(track),
+                ),
+              );
+          _scrollToBottom();
+        },
       ),
     );
   }
@@ -459,87 +776,146 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 // -----------------------------------------------------------
 class _MessageBubble extends StatelessWidget {
   final ChatMessage message;
+  final String peerName;
+  final VoidCallback onReply;
 
-  const _MessageBubble({required this.message});
+  const _MessageBubble({
+    required this.message,
+    required this.peerName,
+    required this.onReply,
+  });
 
   @override
   Widget build(BuildContext context) {
     final isMe = message.senderId == 'me';
+    final parsed = ChatRichPayload.tryParse(message.content);
 
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.72,
-        ),
-        margin: const EdgeInsets.only(bottom: 5),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-        decoration: BoxDecoration(
-          color: isMe ? null : Colors.white.withOpacity(0.08),
-          gradient: isMe
-              ? const LinearGradient(
-                  colors: [Color(0xFF7C4DFF), Color(0xFF651FFF)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                )
-              : null,
-          border: Border.all(
-            color: isMe
-                ? const Color(0xFF7C4DFF).withOpacity(0.4)
-                : Colors.white.withOpacity(0.12),
-            width: 1,
+      child: GestureDetector(
+        onLongPress: () => _showBubbleMenu(context, parsed),
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.78,
           ),
-          boxShadow: isMe
-              ? [
-                  BoxShadow(
-                    color: const Color(0xFF7C4DFF).withOpacity(0.25),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isMe ? 16 : 4),
-            bottomRight: Radius.circular(isMe ? 4 : 16),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              message.content,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-              ),
+          margin: const EdgeInsets.only(bottom: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          decoration: BoxDecoration(
+            color: isMe ? null : Colors.white.withOpacity(0.08),
+            gradient: isMe
+                ? const LinearGradient(
+                    colors: [Color(0xFF7C4DFF), Color(0xFF651FFF)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  )
+                : null,
+            border: Border.all(
+              color: isMe
+                  ? const Color(0xFF7C4DFF).withOpacity(0.4)
+                  : Colors.white.withOpacity(0.12),
+              width: 1,
             ),
-            const SizedBox(height: 2),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _formatTime(message.timestamp),
-                  style: TextStyle(
-                    color: isMe ? Colors.white.withValues(alpha: 0.6) : Colors.white38,
-                    fontSize: 9,
+            boxShadow: isMe
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFF7C4DFF).withOpacity(0.25),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(16),
+              topRight: const Radius.circular(16),
+              bottomLeft: Radius.circular(isMe ? 16 : 4),
+              bottomRight: Radius.circular(isMe ? 4 : 16),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              ChatRichContentView(payload: parsed, isMe: isMe),
+              const SizedBox(height: 3),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  InkWell(
+                    onTap: onReply,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Icon(
+                        Icons.reply,
+                        size: 12,
+                        color: isMe ? Colors.white60 : Colors.white38,
+                      ),
+                    ),
                   ),
-                ),
-                if (isMe) ...[
-                  const SizedBox(width: 3),
-                  Icon(
-                    message.status == MessageStatus.delivered ||
-                            message.status == MessageStatus.read
-                        ? Icons.done_all
-                        : (message.status == MessageStatus.sending
-                            ? Icons.access_time
-                            : Icons.done),
-                    size: 11,
-                    color: Colors.white60,
+                  Text(
+                    _formatTime(message.timestamp),
+                    style: TextStyle(
+                      color: isMe ? Colors.white.withValues(alpha: 0.6) : Colors.white38,
+                      fontSize: 9,
+                    ),
                   ),
+                  if (isMe) ...[
+                    const SizedBox(width: 3),
+                    Icon(
+                      message.status == MessageStatus.delivered ||
+                              message.status == MessageStatus.read
+                          ? Icons.done_all
+                          : (message.status == MessageStatus.sending
+                              ? Icons.access_time
+                              : Icons.done),
+                      size: 11,
+                      color: Colors.white60,
+                    ),
+                  ],
                 ],
-              ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showBubbleMenu(BuildContext context, ChatRichPayload parsed) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1829),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.reply, color: Color(0xFF00E5FF)),
+              title: const Text('Ответить', style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(ctx);
+                onReply();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.copy, color: Colors.white70),
+              title: const Text('Копировать', style: TextStyle(color: Colors.white)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final textToCopy = parsed.text.isNotEmpty
+                    ? parsed.text
+                    : ChatRichPayload.previewLabel(message.content);
+                await Clipboard.setData(ClipboardData(text: textToCopy));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Скопировано'),
+                      duration: Duration(seconds: 1),
+                    ),
+                  );
+                }
+              },
             ),
           ],
         ),
@@ -560,11 +936,15 @@ class _MessageBubble extends StatelessWidget {
 class _ChatInputBar extends StatelessWidget {
   final TextEditingController controller;
   final bool isConnected;
+  final bool isUploading;
+  final VoidCallback onAttach;
   final VoidCallback onSend;
 
   const _ChatInputBar({
     required this.controller,
     required this.isConnected,
+    required this.isUploading,
+    required this.onAttach,
     required this.onSend,
   });
 
@@ -578,13 +958,22 @@ class _ChatInputBar extends StatelessWidget {
         ),
       ),
       padding: EdgeInsets.fromLTRB(
-        12,
+        8,
         8,
         12,
         MediaQuery.of(context).viewInsets.bottom + 8,
       ),
       child: Row(
         children: [
+          IconButton(
+            icon: Icon(
+              Icons.attach_file,
+              color: isUploading ? Colors.white30 : const Color(0xFF00E5FF),
+              size: 22,
+            ),
+            tooltip: 'Прикрепить фото, документ, трек или анкету',
+            onPressed: (isConnected && !isUploading) ? onAttach : null,
+          ),
           Expanded(
             child: TextField(
               controller: controller,
