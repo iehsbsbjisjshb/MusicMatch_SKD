@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'api_config.dart';
+import 'e2e_service.dart';
 
 final authServiceProvider = Provider<AuthService>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
@@ -42,10 +43,12 @@ class AuthService {
     required String username,
     required String password,
   }) async {
+    final publicKey = await E2EService().getOrCreatePublicKey();
     final resp = await _dio.post('/auth/register', data: {
       'email': email,
       'username': username,
       'password': password,
+      'public_key': publicKey,
     });
     return _save(resp.data);
   }
@@ -55,12 +58,34 @@ class AuthService {
       'email': email,
       'password': password,
     });
-    return _save(resp.data);
+    final user = _save(resp.data);
+    try {
+      final rawMap = resp.data is Map
+          ? Map<String, dynamic>.from(resp.data as Map)
+          : <String, dynamic>{};
+      final serverPubKey = rawMap['public_key']?.toString().trim() ?? '';
+      // Загружаем локальный публичный ключ на сервер только если у аккаунта ещё нет ключа,
+      // чтобы вход с другого устройства не перезаписал ключ владельца аккаунта
+      if (serverPubKey.isEmpty) {
+        final publicKey = await E2EService().getOrCreatePublicKey();
+        if (user.token.isNotEmpty && publicKey.isNotEmpty) {
+          await _dio.post(
+            '/auth/public-key',
+            data: {'public_key': publicKey},
+            options: Options(headers: {'Authorization': 'Bearer ${user.token}'}),
+          );
+        }
+      }
+    } catch (_) {}
+    return user;
   }
 
   void logout() {
     final box = Hive.box('user_prefs');
-    box.deleteAll(['token', 'user_id', 'username', 'email']);
+    box.deleteAll(['token', 'user_id', 'username', 'email', 'my_user_id']);
+    if (Hive.isBoxOpen('chat_messages')) {
+      Hive.box('chat_messages').clear();
+    }
   }
 
   AuthUser? getSaved() {

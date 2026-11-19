@@ -162,14 +162,154 @@ class E2EService {
     return utf8.decode(plaintext);
   }
 
+  Future<Map<String, String>> _wrapKeyForPublicKey(
+    List<int> messageKeyBytes,
+    String targetPublicKeyBase64,
+  ) async {
+    final targetPubKeyBytes = base64.decode(targetPublicKeyBase64);
+    final targetPublicKey = SimplePublicKey(
+      targetPubKeyBytes,
+      type: KeyPairType.x25519,
+    );
+    final ephemeralKeyPair = await _x25519.newKeyPair();
+    final ephemeralPublicKey = await ephemeralKeyPair.extractPublicKey();
+
+    final sharedSecret = await _x25519.sharedSecretKey(
+      keyPair: ephemeralKeyPair,
+      remotePublicKey: targetPublicKey,
+    );
+    final sharedSecretBytes = await sharedSecret.extractBytes();
+    final wrapKey = await _aesgcm.newSecretKeyFromBytes(
+      sharedSecretBytes.sublist(0, 32),
+    );
+    final keyNonce = _aesgcm.newNonce();
+    final wrappedBox = await _aesgcm.encrypt(
+      messageKeyBytes,
+      secretKey: wrapKey,
+      nonce: keyNonce,
+    );
+
+    return {
+      'epk': base64.encode(ephemeralPublicKey.bytes),
+      'kiv': base64.encode(keyNonce),
+      'k': base64.encode(wrappedBox.cipherText),
+      'kmac': base64.encode(wrappedBox.mac.bytes),
+    };
+  }
+
+  Future<List<int>> _unwrapKey(Map<String, dynamic> branch, SimpleKeyPair myKeyPair) async {
+    final epkBytes = base64.decode(branch['epk'] as String);
+    final kiv = base64.decode(branch['kiv'] as String);
+    final kCipher = base64.decode(branch['k'] as String);
+    final kmac = Mac(base64.decode(branch['kmac'] as String));
+
+    final ephemeralPublicKey = SimplePublicKey(epkBytes, type: KeyPairType.x25519);
+    final sharedSecret = await _x25519.sharedSecretKey(
+      keyPair: myKeyPair,
+      remotePublicKey: ephemeralPublicKey,
+    );
+    final sharedSecretBytes = await sharedSecret.extractBytes();
+    final wrapKey = await _aesgcm.newSecretKeyFromBytes(
+      sharedSecretBytes.sublist(0, 32),
+    );
+    return _aesgcm.decrypt(SecretBox(kCipher, nonce: kiv, mac: kmac), secretKey: wrapKey);
+  }
+
+  // -----------------------------------------------------------
+  // ДВОЙНОЙ E2E-КОНВЕРТ (для получателя и отправителя при sync)
+  // -----------------------------------------------------------
+  Future<String> encryptDualEnvelope({
+    required String plaintext,
+    required String recipientPublicKeyBase64,
+    String? senderPublicKeyBase64,
+  }) async {
+    final msgKey = await _aesgcm.newSecretKey();
+    final msgKeyBytes = await msgKey.extractBytes();
+    final msgNonce = _aesgcm.newNonce();
+    final msgBox = await _aesgcm.encrypt(
+      utf8.encode(plaintext),
+      secretKey: msgKey,
+      nonce: msgNonce,
+    );
+
+    final envelope = <String, dynamic>{
+      'v': 2,
+      'iv': base64.encode(msgNonce),
+      'ct': base64.encode(msgBox.cipherText),
+      'mac': base64.encode(msgBox.mac.bytes),
+      'r': await _wrapKeyForPublicKey(msgKeyBytes, recipientPublicKeyBase64),
+    };
+
+    if (senderPublicKeyBase64 != null && senderPublicKeyBase64.isNotEmpty) {
+      envelope['s'] = await _wrapKeyForPublicKey(msgKeyBytes, senderPublicKeyBase64);
+    }
+
+    return base64.encode(utf8.encode(json.encode(envelope)));
+  }
+
+  // -----------------------------------------------------------
+  // БЕЗОПАСНАЯ РАСШИФРОВКА (поддерживает v2, v1 и fallback для открытого текста)
+  // -----------------------------------------------------------
+  Future<String> tryDecryptMessage({
+    required String payload,
+    required bool isFromMe,
+  }) async {
+    try {
+      final rawJson = utf8.decode(base64.decode(payload));
+      final decoded = json.decode(rawJson);
+      if (decoded is! Map<String, dynamic>) return payload;
+
+      // Формат v1 (только для получателя)
+      if (decoded.containsKey('epk') && decoded.containsKey('ct')) {
+        if (isFromMe) return '[Зашифровано на другом устройстве]';
+        return await decryptMessage(encryptedBase64: payload);
+      }
+
+      // Формат v2 (двойной конверт)
+      if (decoded['v'] == 2 && decoded.containsKey('ct')) {
+        final privateKeyBase64 = _keyBox.get(_privateKeyField) as String?;
+        if (privateKeyBase64 == null) return '[Нет ключа на устройстве]';
+
+        final branchKey = isFromMe ? 's' : 'r';
+        final branchRaw = decoded[branchKey];
+        if (branchRaw is! Map) {
+          return isFromMe ? '[Исходящее E2E сообщение]' : '[Невозможно расшифровать]';
+        }
+        final myKeyPair = await _x25519.newKeyPairFromSeed(base64.decode(privateKeyBase64));
+        final msgKeyBytes = await _unwrapKey(Map<String, dynamic>.from(branchRaw), myKeyPair);
+        final msgKey = await _aesgcm.newSecretKeyFromBytes(msgKeyBytes);
+
+        final iv = base64.decode(decoded['iv'] as String);
+        final ct = base64.decode(decoded['ct'] as String);
+        final mac = Mac(base64.decode(decoded['mac'] as String));
+        final plaintext = await _aesgcm.decrypt(
+          SecretBox(ct, nonce: iv, mac: mac),
+          secretKey: msgKey,
+        );
+        return utf8.decode(plaintext);
+      }
+      return payload;
+    } catch (_) {
+      return payload;
+    }
+  }
+
   // -----------------------------------------------------------
   // Вычисление Safety Number (Код безопасности)
   // Детерминированный 30-значный отпечаток (как в Signal)
-  // Одинаков для обоих собеседников независимо от того, кто отправитель.
+  // Включает ID и публичные ключи собеседников.
   // -----------------------------------------------------------
-  Future<String> computeSafetyNumber(String myId, String peerId) async {
-    final sorted = [myId, peerId]..sort();
-    final combined = 'musicmatch:e2e:v1:${sorted[0]}:${sorted[1]}';
+  Future<String> computeSafetyNumber(
+    String myId,
+    String peerId, {
+    String? myPublicKey,
+    String? peerPublicKey,
+  }) async {
+    final pairs = [
+      '$myId:${myPublicKey ?? ''}',
+      '$peerId:${peerPublicKey ?? ''}',
+    ]..sort();
+    final combined = 'musicmatch:e2e:v2:${pairs[0]}:${pairs[1]}';
     final hash = await Sha256().hash(utf8.encode(combined));
     final bytes = hash.bytes;
 

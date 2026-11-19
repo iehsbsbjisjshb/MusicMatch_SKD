@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -51,13 +52,16 @@ func NewIPRateLimiter(rate float64, capacity float64) *IPRateLimiter {
 }
 
 func isTrustedProxy(remoteAddr string) bool {
+	if os.Getenv("TRUST_PROXY") == "true" || os.Getenv("TRUST_PROXY") == "1" {
+		return true
+	}
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
 		host = remoteAddr
 	}
 	ip := net.ParseIP(host)
 	if ip != nil {
-		return ip.IsLoopback()
+		return ip.IsLoopback() || ip.IsPrivate()
 	}
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }

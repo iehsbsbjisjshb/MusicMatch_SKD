@@ -4,6 +4,7 @@
 // ============================================================
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../../../core/domain/track.dart';
@@ -67,7 +68,7 @@ class PlayerState {
 }
 
 final playerProvider = StateNotifierProvider<PlayerNotifier, PlayerState>(
-  (ref) => PlayerNotifier(ref.read(musicServiceProvider)),
+  (ref) => PlayerNotifier(ref.watch(musicServiceProvider)),
 );
 
 class PlayerNotifier extends StateNotifier<PlayerState> {
@@ -130,6 +131,18 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     }
 
     try {
+      // Фиксируем прослушанного исполнителя в музыкальном профиле для знакомств
+      final token = Hive.isBoxOpen('user_prefs')
+          ? (Hive.box('user_prefs').get('token') as String? ?? '')
+          : '';
+      if (token.isNotEmpty) {
+        _musicService.reportListen(
+          artist: track.artist,
+          genres: track.genres,
+          token: token,
+        );
+      }
+
       final streamUrl = _musicService.getStreamProxyUrl(track.youtubeId!);
       final setUrlFuture = _player.setUrl(streamUrl);
       // Немедленно переводим плеер в статус воспроизведения без ожидания

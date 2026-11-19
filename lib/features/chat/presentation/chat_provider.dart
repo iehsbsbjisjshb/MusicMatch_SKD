@@ -7,44 +7,37 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:uuid/uuid.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../../core/domain/user.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/api_config.dart';
+import '../../../core/services/e2e_service.dart';
 
-/// Санитизация контента сообщений для защиты от XSS, протокольных инъекций и спецсимволов
+/// Санитизация контента сообщений (очистка управляющих символов и ограничение длины)
 String sanitizeMessageContent(String input) {
-  var text = input
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-      .replaceAll("'", '&#x27;');
-  // Нейтрализуем опасные схемы URL
-  text = text.replaceAllMapped(
-    RegExp(r'(javascript|data|vbscript|file):', caseSensitive: false),
-    (match) => '${match[1]}_:',
-  );
   // Удаляем непечатные управляющие символы кроме переноса строки и табуляции
-  text = text.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]'), '');
+  var text = input.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]'), '');
   // Ограничиваем максимальную длину сообщения (2000 символов)
   if (text.length > 2000) {
     text = text.substring(0, 2000);
   }
-  return text;
+  return text.trim();
 }
 
 class RegisteredChatUser {
   final String id;
   final String username;
   final String email;
+  final String publicKey;
   final bool isOnline;
 
   const RegisteredChatUser({
     required this.id,
     required this.username,
     required this.email,
+    this.publicKey = '',
     required this.isOnline,
   });
 
@@ -52,6 +45,7 @@ class RegisteredChatUser {
         id: json['id'] as String? ?? '',
         username: json['username'] as String? ?? 'Пользователь',
         email: json['email'] as String? ?? '',
+        publicKey: json['public_key'] as String? ?? '',
         isOnline: json['is_online'] as bool? ?? false,
       );
 }
@@ -110,8 +104,11 @@ final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>((ref) {
 
 class ChatNotifier extends StateNotifier<ChatState> {
   final String baseUrl;
+  final E2EService _e2e = E2EService();
+  final Map<String, String> _peerPublicKeys = {};
   WebSocketChannel? _channel;
   String? _myUserId;
+  String? _lastSyncTimestamp;
   Timer? _reconnectTimer;
   Timer? _syncTimer;
   Timer? _pingTimer;
@@ -119,19 +116,27 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   ChatNotifier({String? baseUrl})
       : baseUrl = baseUrl ?? ApiConfig.resolveBaseUrl(),
-        super(const ChatState()) {
-    _loadHistoryFromHive();
+        super(const ChatState());
+
+  String _hiveKey(String peerId) {
+    final me = _myUserId ?? '';
+    return me.isNotEmpty ? '${me}_$peerId' : peerId;
   }
 
-  Future<void> _loadHistoryFromHive() async {
+  Future<void> _loadHistoryFromHive(String myUserId) async {
     try {
       if (!Hive.isBoxOpen('chat_messages')) {
         await Hive.openBox('chat_messages');
       }
       final box = Hive.box('chat_messages');
       final map = <String, List<ChatMessage>>{};
+      final prefix = '${myUserId}_';
+      DateTime? maxTs;
 
       for (final key in box.keys) {
+        final keyStr = key.toString();
+        if (!keyStr.startsWith(prefix)) continue;
+        final peerId = keyStr.substring(prefix.length);
         final raw = box.get(key);
         if (raw is List) {
           final msgs = raw.map((item) {
@@ -146,11 +151,19 @@ class ChatNotifier extends StateNotifier<ChatState> {
           }).whereType<ChatMessage>().toList();
 
           if (msgs.isNotEmpty) {
-            map[key.toString()] = msgs;
+            map[peerId] = msgs;
+            for (final m in msgs) {
+              if (maxTs == null || m.timestamp.isAfter(maxTs)) {
+                maxTs = m.timestamp;
+              }
+            }
           }
         }
       }
 
+      if (maxTs != null) {
+        _lastSyncTimestamp = maxTs.toUtc().toIso8601String();
+      }
       state = state.copyWith(messagesByUserId: map);
     } catch (_) {}
   }
@@ -162,12 +175,50 @@ class ChatNotifier extends StateNotifier<ChatState> {
       }
       final box = Hive.box('chat_messages');
       final serialized = messages.map((m) => json.encode(m.toJson())).toList();
-      await box.put(userId, serialized);
+      await box.put(_hiveKey(userId), serialized);
     } catch (_) {}
   }
 
+  Future<String?> getPeerPublicKey(String peerId) async {
+    if (peerId == 'bot' || peerId.isEmpty) return null;
+    final cached = _peerPublicKeys[peerId];
+    if (cached != null && cached.isNotEmpty) return cached;
+
+    try {
+      final token = Hive.isBoxOpen('user_prefs')
+          ? (Hive.box('user_prefs').get('token') as String? ?? '')
+          : '';
+      if (token.isEmpty) return null;
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: baseUrl,
+          connectTimeout: const Duration(seconds: 4),
+          headers: {'Authorization': 'Bearer $token'},
+        ),
+      );
+      final resp = await dio.get('/auth/public-key', queryParameters: {'user_id': peerId});
+      dynamic data = resp.data;
+      if (data is String && data.isNotEmpty) {
+        data = json.decode(data);
+      }
+      if (data is Map && data['public_key'] is String) {
+        final pk = (data['public_key'] as String).trim();
+        if (pk.isNotEmpty) {
+          _peerPublicKeys[peerId] = pk;
+          return pk;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   void connect(String myUserId) {
+    final userChanged = _myUserId != myUserId;
     _myUserId = myUserId;
+    if (userChanged) {
+      _lastSyncTimestamp = null;
+      _loadHistoryFromHive(myUserId);
+    }
     _startTimers(myUserId);
 
     if (_channel != null && state.isConnected) {
@@ -180,6 +231,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final token = Hive.isBoxOpen('user_prefs')
           ? (Hive.box('user_prefs').get('token') as String? ?? '')
           : '';
+      if (token.isEmpty) return;
       // Безопасный WebSocket путь: токен НЕ передается в URL параметрах (защита от утечки через серверные и прокси логи)
       const wsPath = '/messaging/ws';
       final wsUrl = ApiConfig.toWebSocketUrl(baseUrl, wsPath);
@@ -208,23 +260,27 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
             if (type == 'message') {
               final fromId = data['from'] as String?;
-              final rawContent = data['payload'] as String? ?? '';
-              final content = sanitizeMessageContent(rawContent);
+              final rawPayload = data['payload'] as String? ?? '';
               final id = data['id'] as String? ?? DateTime.now().microsecondsSinceEpoch.toString();
               final timestampStr = data['timestamp'] as String?;
               final timestamp = DateTime.tryParse(timestampStr ?? '') ?? DateTime.now();
 
               if (fromId != null && fromId.isNotEmpty) {
-                _onMessageReceived(
-                  fromId: fromId,
-                  message: ChatMessage(
-                    id: id,
-                    senderId: fromId,
-                    content: content,
-                    timestamp: timestamp,
-                    status: MessageStatus.delivered,
-                  ),
-                );
+                _e2e.tryDecryptMessage(payload: rawPayload, isFromMe: false).then((decrypted) {
+                  final content = sanitizeMessageContent(decrypted);
+                  if (content.isNotEmpty) {
+                    _onMessageReceived(
+                      fromId: fromId,
+                      message: ChatMessage(
+                        id: id,
+                        senderId: fromId,
+                        content: content,
+                        timestamp: timestamp,
+                        status: MessageStatus.delivered,
+                      ),
+                    );
+                  }
+                });
               }
             } else if (type == 'ack') {
               final ackId = data['id'] as String?;
@@ -268,8 +324,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
       }
     });
 
-    // 2. Фоновая автосинхронизация сообщений и статусов каждые 3.5 секунды
-    _syncTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
+    // 2. Фоновая автосинхронизация (при активном WebSocket редкий fallback раз в 15 сек с ?since=)
+    _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (_myUserId != null && _myUserId!.isNotEmpty) {
         fetchUsers(_myUserId!, isBackground: true);
         syncMessages(_myUserId!);
@@ -341,6 +397,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final token = Hive.isBoxOpen('user_prefs')
           ? (Hive.box('user_prefs').get('token') as String? ?? '')
           : '';
+      if (token.isEmpty) {
+        if (!isBackground) state = state.copyWith(isLoadingUsers: false);
+        return;
+      }
       final dio = Dio(
         BaseOptions(
           baseUrl: baseUrl,
@@ -356,6 +416,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final list = (raw is List ? raw : [])
           .map((u) => RegisteredChatUser.fromJson(Map<String, dynamic>.from(u as Map)))
           .toList();
+
+      for (final u in list) {
+        if (u.publicKey.isNotEmpty) {
+          _peerPublicKeys[u.id] = u.publicKey;
+        }
+      }
 
       final bot = const RegisteredChatUser(
         id: 'bot',
@@ -401,6 +467,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final token = Hive.isBoxOpen('user_prefs')
           ? (Hive.box('user_prefs').get('token') as String? ?? '')
           : '';
+      if (token.isEmpty) return;
       final dio = Dio(
         BaseOptions(
           baseUrl: baseUrl,
@@ -408,7 +475,11 @@ class ChatNotifier extends StateNotifier<ChatState> {
           headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
         ),
       );
-      final resp = await dio.get('/chat/sync', queryParameters: {'me': myUserId});
+      final queryParams = <String, dynamic>{'me': myUserId};
+      if (_lastSyncTimestamp != null && _lastSyncTimestamp!.isNotEmpty) {
+        queryParams['since'] = _lastSyncTimestamp;
+      }
+      final resp = await dio.get('/chat/sync', queryParameters: queryParams);
       dynamic raw = resp.data;
       if (raw is String && raw.isNotEmpty) {
         try { raw = json.decode(raw); } catch (_) {}
@@ -423,16 +494,25 @@ class ChatNotifier extends StateNotifier<ChatState> {
           final senderId = item['sender_id']?.toString() ?? '';
           final toId = item['to_id']?.toString() ?? '';
           final rawPayload = item['payload']?.toString() ?? '';
-          final payload = sanitizeMessageContent(rawPayload);
           final timestampStr = item['timestamp']?.toString();
           final timestamp = DateTime.tryParse(timestampStr ?? '') ?? DateTime.now();
           final statusStr = item['status']?.toString();
 
-          if (msgId.isEmpty || payload.isEmpty) continue;
+          if (msgId.isEmpty || rawPayload.isEmpty) continue;
+          if (timestampStr != null && timestampStr.isNotEmpty) {
+            _lastSyncTimestamp = timestampStr;
+          }
 
           final isFromMe = senderId == myUserId;
           final peerId = isFromMe ? toId : senderId;
           if (peerId.isEmpty) continue;
+
+          final decrypted = await _e2e.tryDecryptMessage(
+            payload: rawPayload,
+            isFromMe: isFromMe,
+          );
+          final payload = sanitizeMessageContent(decrypted);
+          if (payload.isEmpty) continue;
 
           final currentList = updatedMap[peerId] ?? [];
           final existingIdx = currentList.indexWhere((m) => m.id == msgId);
@@ -477,6 +557,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final token = Hive.isBoxOpen('user_prefs')
           ? (Hive.box('user_prefs').get('token') as String? ?? '')
           : '';
+      if (token.isEmpty) {
+        state = state.copyWith(isSearching: false);
+        return;
+      }
       final dio = Dio(
         BaseOptions(
           baseUrl: baseUrl,
@@ -496,6 +580,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
           .map((u) => RegisteredChatUser.fromJson(Map<String, dynamic>.from(u as Map)))
           .toList();
 
+      for (final u in list) {
+        if (u.publicKey.isNotEmpty) {
+          _peerPublicKeys[u.id] = u.publicKey;
+        }
+      }
+
       state = state.copyWith(searchResults: list, isSearching: false);
     } catch (_) {
       state = state.copyWith(searchResults: [], isSearching: false);
@@ -513,7 +603,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final sanitized = sanitizeMessageContent(trimmed);
     if (sanitized.isEmpty) return;
 
-    final msgId = DateTime.now().microsecondsSinceEpoch.toString();
+    final msgId = const Uuid().v4();
     final newMsg = ChatMessage(
       id: msgId,
       senderId: 'me',
@@ -531,11 +621,27 @@ class ChatNotifier extends StateNotifier<ChatState> {
     await _saveMessagesForUser(toUserId, updatedList);
 
     if (state.isConnected && _channel != null) {
+      String wirePayload = sanitized;
+      if (toUserId != 'bot') {
+        final peerPubKey = await getPeerPublicKey(toUserId);
+        if (peerPubKey != null && peerPubKey.isNotEmpty) {
+          try {
+            final myPubKey = await _e2e.getOrCreatePublicKey();
+            wirePayload = await _e2e.encryptDualEnvelope(
+              plaintext: sanitized,
+              recipientPublicKeyBase64: peerPubKey,
+              senderPublicKeyBase64: myPubKey,
+            );
+          } catch (_) {
+            wirePayload = sanitized;
+          }
+        }
+      }
       _channel!.sink.add(json.encode({
         'type': 'message',
         'id': msgId,
         'to': toUserId,
-        'payload': sanitized,
+        'payload': wirePayload,
       }));
     }
   }

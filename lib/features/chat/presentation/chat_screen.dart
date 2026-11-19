@@ -289,7 +289,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _showSafetyNumberModal(BuildContext context) async {
     final myUserId = ref.read(myUserIdProvider);
     final e2eService = ref.read(e2eServiceProvider);
-    final safetyNumber = await e2eService.computeSafetyNumber(myUserId, widget.userId);
+    final myPubKey = await e2eService.getOrCreatePublicKey();
+    final peerPubKey = await ref.read(chatProvider.notifier).getPeerPublicKey(widget.userId);
+    final safetyNumber = await e2eService.computeSafetyNumber(
+      myUserId,
+      widget.userId,
+      myPublicKey: myPubKey,
+      peerPublicKey: peerPubKey,
+    );
 
     if (!context.mounted) return;
 

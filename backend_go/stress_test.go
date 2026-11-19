@@ -12,6 +12,12 @@ func TestMusicEndpointsStress(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping live server stress test in -short mode")
 	}
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	if resp, err := client.Get("http://localhost:8000/health"); err != nil {
+		t.Skip("skipping live server stress test: localhost:8000 is not running")
+	} else {
+		resp.Body.Close()
+	}
 	const concurrentRequests = 50
 	const urlSearch = "http://localhost:8000/music/search?q=test"
 	const urlStream = "http://localhost:8000/music/stream-url?v=test_id"

@@ -147,16 +147,21 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
-  // Скачать трек на устройство
+  // Автоматическое обновление музыкального профиля для знакомств
   // -----------------------------------------------------------
-  Future<String> downloadTrack(Track track) async {
-    final response = await _dio.get(
-      '/music/download',
-      queryParameters: {'video_id': track.youtubeId},
-      options: Options(responseType: ResponseType.bytes),
-    );
-    final data = _parseMap(response.data);
-    return data['file_path']?.toString() ?? '';
+  void reportListen({
+    required String artist,
+    List<String> genres = const [],
+    required String token,
+  }) {
+    if (token.isEmpty || artist.trim().isEmpty) return;
+    _dio
+        .post(
+          '/matching/listen',
+          data: {'artist': artist, 'genres': genres},
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        )
+        .catchError((_) => Response(requestOptions: RequestOptions(path: '')));
   }
 }
 

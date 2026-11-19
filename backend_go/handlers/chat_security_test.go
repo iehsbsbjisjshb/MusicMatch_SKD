@@ -148,14 +148,16 @@ func TestHubReconnection_SessionTeardownRaceAndSafeSend(t *testing.T) {
 
 	// Verify that client2 is STILL registered in Hub and was not disconnected
 	ChatHub.RLock()
-	activeClient, exists := ChatHub.clients[userID]
+	activeSet, exists := ChatHub.clients[userID]
+	_, client2Exists := activeSet[client2]
+	_, client1Exists := activeSet[client1]
 	ChatHub.RUnlock()
 
-	if !exists {
-		t.Fatalf("Active client was erroneously removed when old client disconnected")
+	if !exists || !client2Exists {
+		t.Fatalf("Active client2 was erroneously removed when old client1 disconnected")
 	}
-	if activeClient != client2 {
-		t.Fatalf("Active client in Hub is not client2")
+	if client1Exists {
+		t.Fatalf("Disconnected client1 was not removed from Hub")
 	}
 
 	// Verify SafeSend on active client succeeds without panic
@@ -452,6 +454,207 @@ func TestRateLimiter_AntiSpoofing(t *testing.T) {
 	ip2 := middleware.GetIP(reqLoopback)
 	if ip2 != "198.51.100.42" {
 		t.Errorf("Loopback proxy IP extraction failed: expected 198.51.100.42, got %s", ip2)
+	}
+}
+
+// -------------------------------------------------------------
+// R5.3: Real Database Matching Candidates & Profile Update
+// -------------------------------------------------------------
+func TestMatching_RealUsersAndProfileUpdate(t *testing.T) {
+	setupTestDB(t)
+
+	db.DB.Exec("DELETE FROM users")
+	db.DB.Exec("DELETE FROM user_profiles")
+
+	// Insert two real users
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password, public_key) VALUES (?, ?, ?, ?, ?)",
+		"user_a", "a@test.com", "alice_music", "hash", "pk_a")
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password, public_key) VALUES (?, ?, ?, ?, ?)",
+		"user_b", "b@test.com", "bob_rocker", "hash", "pk_b")
+
+	// Update profiles
+	tokenA, _ := createToken("user_a", "a@test.com")
+	bodyA := `{"age":24,"city":"Москва","bio":"Рок и инди","genres":["Инди-рок","Джаз"],"artists":["Arctic Monkeys","Radiohead"]}`
+	reqProfA := httptest.NewRequest("POST", "/matching/profile", strings.NewReader(bodyA))
+	reqProfA.Header.Set("Authorization", "Bearer "+tokenA)
+	recProfA := httptest.NewRecorder()
+	MatchProfileHandler(recProfA, reqProfA)
+	if recProfA.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK updating profile A, got %d", recProfA.Code)
+	}
+
+	tokenB, _ := createToken("user_b", "b@test.com")
+	bodyB := `{"age":25,"city":"Санкт-Петербург","bio":"Люблю инди-рок","genres":["Инди-рок","Альтернатива"],"artists":["Arctic Monkeys"]}`
+	reqProfB := httptest.NewRequest("POST", "/matching/profile", strings.NewReader(bodyB))
+	reqProfB.Header.Set("Authorization", "Bearer "+tokenB)
+	recProfB := httptest.NewRecorder()
+	MatchProfileHandler(recProfB, reqProfB)
+	if recProfB.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK updating profile B, got %d", recProfB.Code)
+	}
+
+	// Query candidates for user_a
+	reqCand := httptest.NewRequest("GET", "/matching/candidates/user_a", nil)
+	reqCand.Header.Set("Authorization", "Bearer "+tokenA)
+	recCand := httptest.NewRecorder()
+	MatchCandidatesHandler(recCand, reqCand)
+	if recCand.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK querying candidates, got %d", recCand.Code)
+	}
+
+	var resp struct {
+		UserID     string                   `json:"user_id"`
+		Candidates []map[string]interface{} `json:"candidates"`
+	}
+	if err := json.Unmarshal(recCand.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Failed to parse candidates JSON: %v", err)
+	}
+
+	foundBob := false
+	for _, c := range resp.Candidates {
+		if u, ok := c["user"].(map[string]interface{}); ok {
+			if u["username"] == "bob_rocker" {
+				foundBob = true
+				break
+			}
+		}
+	}
+	if !foundBob {
+		t.Errorf("Expected real registered user 'bob_rocker' in candidates list, got: %+v", resp.Candidates)
+	}
+}
+
+// -------------------------------------------------------------
+// R5.4: Matching Auth, Swipes, Mutual Matches & Public Key API
+// -------------------------------------------------------------
+func TestMatching_AuthSwipesAndPublicKey(t *testing.T) {
+	setupTestDB(t)
+
+	db.DB.Exec("DELETE FROM users")
+	db.DB.Exec("DELETE FROM swipes")
+	db.DB.Exec("DELETE FROM matches")
+
+	// Unauthenticated /matching/candidates must fail with 401
+	reqUnauth := httptest.NewRequest("GET", "/matching/candidates/user_a", nil)
+	recUnauth := httptest.NewRecorder()
+	MatchCandidatesHandler(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 Unauthorized for unauthenticated /matching/candidates, got %d", recUnauth.Code)
+	}
+
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password) VALUES (?, ?, ?, ?)",
+		"user_a", "a@test.com", "alice", "hash")
+	db.DB.Exec("INSERT INTO users (id, email, username, hashed_password) VALUES (?, ?, ?, ?)",
+		"user_b", "b@test.com", "bob", "hash")
+
+	tokenA, _ := createToken("user_a", "a@test.com")
+	tokenB, _ := createToken("user_b", "b@test.com")
+
+	// Alice likes Bob -> not matched yet
+	reqSwipe1 := httptest.NewRequest("POST", "/matching/swipe", strings.NewReader(`{"target_id":"user_b","action":"like"}`))
+	reqSwipe1.Header.Set("Authorization", "Bearer "+tokenA)
+	recSwipe1 := httptest.NewRecorder()
+	MatchSwipeHandler(recSwipe1, reqSwipe1)
+	if recSwipe1.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK on swipe 1, got %d", recSwipe1.Code)
+	}
+	var sw1 map[string]interface{}
+	json.Unmarshal(recSwipe1.Body.Bytes(), &sw1)
+	if sw1["matched"] != false {
+		t.Errorf("Expected matched=false before mutual like, got %v", sw1["matched"])
+	}
+
+	// Bob likes Alice -> mutual match!
+	reqSwipe2 := httptest.NewRequest("POST", "/matching/swipe", strings.NewReader(`{"target_id":"user_a","action":"like"}`))
+	reqSwipe2.Header.Set("Authorization", "Bearer "+tokenB)
+	recSwipe2 := httptest.NewRecorder()
+	MatchSwipeHandler(recSwipe2, reqSwipe2)
+	if recSwipe2.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK on swipe 2, got %d", recSwipe2.Code)
+	}
+	var sw2 map[string]interface{}
+	json.Unmarshal(recSwipe2.Body.Bytes(), &sw2)
+	if sw2["matched"] != true {
+		t.Errorf("Expected matched=true on mutual like, got %v", sw2["matched"])
+	}
+
+	// Alice should no longer see Bob in /matching/candidates
+	reqCandAfter := httptest.NewRequest("GET", "/matching/candidates/user_a", nil)
+	reqCandAfter.Header.Set("Authorization", "Bearer "+tokenA)
+	recCandAfter := httptest.NewRecorder()
+	MatchCandidatesHandler(recCandAfter, reqCandAfter)
+	var respAfter struct {
+		Candidates []map[string]interface{} `json:"candidates"`
+	}
+	json.Unmarshal(recCandAfter.Body.Bytes(), &respAfter)
+	for _, c := range respAfter.Candidates {
+		if u, ok := c["user"].(map[string]interface{}); ok && u["id"] == "user_b" {
+			t.Errorf("Swiped user_b should be excluded from candidates")
+		}
+	}
+
+	// PublicKey update & retrieval (32 zero bytes base64)
+	validKey := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	reqPK := httptest.NewRequest("POST", "/auth/public-key", strings.NewReader(`{"public_key":"`+validKey+`"}`))
+	reqPK.Header.Set("Authorization", "Bearer "+tokenA)
+	recPK := httptest.NewRecorder()
+	PublicKeyHandler(recPK, reqPK)
+	if recPK.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK on /auth/public-key POST, got %d", recPK.Code)
+	}
+
+	reqGetPK := httptest.NewRequest("GET", "/auth/public-key?user_id=user_a", nil)
+	reqGetPK.Header.Set("Authorization", "Bearer "+tokenB)
+	recGetPK := httptest.NewRecorder()
+	PublicKeyHandler(recGetPK, reqGetPK)
+	if recGetPK.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK on /auth/public-key GET, got %d", recGetPK.Code)
+	}
+	var pkResp map[string]string
+	json.Unmarshal(recGetPK.Body.Bytes(), &pkResp)
+	if pkResp["public_key"] != validKey {
+		t.Errorf("Expected public_key %s, got %s", validKey, pkResp["public_key"])
+	}
+}
+
+// -------------------------------------------------------------
+// R5.5: Security Hardening Regression Tests (URL Token, Profile XSS/SSRF, Key Validation)
+// -------------------------------------------------------------
+func TestSecurityHardening_QueryTokenAndProfileValidation(t *testing.T) {
+	setupTestDB(t)
+
+	token, _ := createToken("sec_user_1", "sec@test.com")
+
+	// 1. Query-string ?token= must be rejected on HTTP endpoints (prevent token leakage in logs)
+	reqMeQuery := httptest.NewRequest("GET", "/auth/me?token="+token, nil)
+	recMeQuery := httptest.NewRecorder()
+	MeHandler(recMeQuery, reqMeQuery)
+	if recMeQuery.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 when passing JWT via ?token= on /auth/me, got %d", recMeQuery.Code)
+	}
+
+	reqUsersQuery := httptest.NewRequest("GET", "/chat/users?token="+token, nil)
+	recUsersQuery := httptest.NewRecorder()
+	ChatUsersHandler(recUsersQuery, reqUsersQuery)
+	if recUsersQuery.Code != http.StatusUnauthorized {
+		t.Errorf("Expected 401 when passing JWT via ?token= on /chat/users, got %d", recUsersQuery.Code)
+	}
+
+	// 2. Dangerous avatar_url scheme (javascript:/http:) must be rejected
+	reqBadAvatar := httptest.NewRequest("POST", "/matching/profile", strings.NewReader(`{"age":22,"avatar_url":"javascript:alert(1)","genres":["Rock"]}`))
+	reqBadAvatar.Header.Set("Authorization", "Bearer "+token)
+	recBadAvatar := httptest.NewRecorder()
+	MatchProfileHandler(recBadAvatar, reqBadAvatar)
+	if recBadAvatar.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 Bad Request for javascript: avatar_url, got %d", recBadAvatar.Code)
+	}
+
+	// 3. Invalid X25519 public_key during registration must be rejected
+	reqBadReg := httptest.NewRequest("POST", "/auth/register", strings.NewReader(`{"email":"validuser99@gmail.com","username":"validuser99","password":"Password123!","public_key":"not-valid-base64-key"}`))
+	recBadReg := httptest.NewRecorder()
+	RegisterHandler(recBadReg, reqBadReg)
+	if recBadReg.Code != http.StatusBadRequest {
+		t.Errorf("Expected 400 Bad Request for invalid public_key on register, got %d", recBadReg.Code)
 	}
 }
 

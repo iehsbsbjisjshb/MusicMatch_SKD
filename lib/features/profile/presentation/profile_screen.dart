@@ -1,8 +1,11 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
+import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/presentation/liquid_glass.dart';
 
@@ -19,6 +22,184 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _highQuality = true;
   bool _bgSync = true;
   bool _soundEnabled = true;
+
+  int _age = 22;
+  String _city = '';
+  String _bio = '';
+  List<String> _genres = ['Инди-рок', 'Электроника'];
+  List<String> _artists = [];
+  bool _savingProfile = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefs();
+    Future.microtask(_loadMatchingProfile);
+  }
+
+  void _loadPrefs() {
+    if (!Hive.isBoxOpen('user_prefs')) return;
+    final box = Hive.box('user_prefs');
+    setState(() {
+      _autoPlay = box.get('pref_auto_play', defaultValue: true) as bool;
+      _highQuality = box.get('pref_high_quality', defaultValue: true) as bool;
+      _bgSync = box.get('pref_bg_sync', defaultValue: true) as bool;
+      _soundEnabled = box.get('pref_sound_enabled', defaultValue: true) as bool;
+    });
+  }
+
+  void _setPref(String key, bool val) {
+    if (Hive.isBoxOpen('user_prefs')) {
+      Hive.box('user_prefs').put(key, val);
+    }
+  }
+
+  Future<void> _loadMatchingProfile() async {
+    try {
+      final baseUrl = ref.read(apiBaseUrlProvider);
+      final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
+      final token = user?.token;
+      if (token == null || token.isEmpty) return;
+
+      final resp = await Dio(BaseOptions(connectTimeout: const Duration(seconds: 5))).get(
+        '$baseUrl/matching/profile',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      if (resp.statusCode == 200 && resp.data is Map && mounted) {
+        final data = Map<String, dynamic>.from(resp.data as Map);
+        setState(() {
+          _age = (data['age'] as num?)?.toInt() ?? 22;
+          _city = data['city']?.toString() ?? '';
+          _bio = data['bio']?.toString() ?? '';
+          _genres = (data['genres'] as List?)?.map((e) => e.toString()).toList() ?? [];
+          _artists = (data['artists'] as List?)?.map((e) => e.toString()).toList() ?? [];
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _showEditProfileDialog() async {
+    final ageCtrl = TextEditingController(text: _age.toString());
+    final cityCtrl = TextEditingController(text: _city);
+    final bioCtrl = TextEditingController(text: _bio);
+    final genresCtrl = TextEditingController(text: _genres.join(', '));
+    final artistsCtrl = TextEditingController(text: _artists.join(', '));
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xEE161426),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
+        ),
+        title: const Text('Анкета для знакомств', style: TextStyle(color: Colors.white, fontSize: 17)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: ageCtrl,
+                keyboardType: TextInputType.number,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(labelText: 'Возраст', labelStyle: TextStyle(color: Colors.white60)),
+              ),
+              TextField(
+                controller: cityCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(labelText: 'Город', labelStyle: TextStyle(color: Colors.white60)),
+              ),
+              TextField(
+                controller: bioCtrl,
+                maxLines: 2,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(labelText: 'О себе', labelStyle: TextStyle(color: Colors.white60)),
+              ),
+              TextField(
+                controller: genresCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'Любимые жанры (через запятую)',
+                  labelStyle: TextStyle(color: Colors.white60),
+                ),
+              ),
+              TextField(
+                controller: artistsCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'Исполнители (через запятую)',
+                  labelStyle: TextStyle(color: Colors.white60),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            onPressed: _savingProfile
+                ? null
+                : () async {
+                    final parsedAge = int.tryParse(ageCtrl.text.trim()) ?? 22;
+                    final parsedGenres = genresCtrl.text
+                        .split(',')
+                        .map((e) => e.trim())
+                        .where((e) => e.isNotEmpty)
+                        .toList();
+                    final parsedArtists = artistsCtrl.text
+                        .split(',')
+                        .map((e) => e.trim())
+                        .where((e) => e.isNotEmpty)
+                        .toList();
+
+                    setState(() => _savingProfile = true);
+                    try {
+                      final baseUrl = ref.read(apiBaseUrlProvider);
+                      final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
+                      final token = user?.token ?? '';
+                      await Dio().post(
+                        '$baseUrl/matching/profile',
+                        data: {
+                          'age': parsedAge,
+                          'city': cityCtrl.text.trim(),
+                          'bio': bioCtrl.text.trim(),
+                          'genres': parsedGenres,
+                          'artists': parsedArtists,
+                        },
+                        options: Options(headers: {'Authorization': 'Bearer $token'}),
+                      );
+                      if (mounted) {
+                        setState(() {
+                          _age = parsedAge;
+                          _city = cityCtrl.text.trim();
+                          _bio = bioCtrl.text.trim();
+                          _genres = parsedGenres;
+                          _artists = parsedArtists;
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Анкета сохранена на сервере')),
+                        );
+                      }
+                    } catch (_) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Не удалось сохранить анкету')),
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _savingProfile = false);
+                    }
+                  },
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _showLogoutDialog(BuildContext context) {
     showDialog(
@@ -221,6 +402,51 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
               const SizedBox(height: 22),
 
+              // 1.5 РАЗДЕЛ: АНКЕТА ДЛЯ ЗНАКОМСТВ
+              _SectionHeader(title: 'Музыкальный профиль (Знакомства)'),
+              const SizedBox(height: 10),
+              LiquidGlassContainer(
+                borderRadius: 18,
+                blur: 16,
+                opacity: 0.6,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '$_age лет${_city.isNotEmpty ? ' • $_city' : ''}',
+                          style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                        TextButton.icon(
+                          onPressed: _showEditProfileDialog,
+                          icon: const Icon(Icons.edit, size: 16, color: Color(0xFF00E5FF)),
+                          label: const Text('Изменить', style: TextStyle(color: Color(0xFF00E5FF), fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                    if (_bio.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(_bio, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      'Жанры: ${_genres.isNotEmpty ? _genres.join(', ') : 'не указаны'}',
+                      style: const TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Исполнители: ${_artists.isNotEmpty ? _artists.take(5).join(', ') : 'пополняются из плеера'}',
+                      style: const TextStyle(color: Colors.white54, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 22),
+
               // 2. РАЗДЕЛ: НАСТРОЙКИ МУЗЫКИ И ВОСПРОИЗВЕДЕНИЯ (LIQUID GLASS)
               _SectionHeader(title: 'Музыка и плеер'),
               const SizedBox(height: 10),
@@ -242,7 +468,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         style: TextStyle(color: Colors.white38, fontSize: 11),
                       ),
                       value: _autoPlay,
-                      onChanged: (val) => setState(() => _autoPlay = val),
+                      onChanged: (val) {
+                        setState(() => _autoPlay = val);
+                        _setPref('pref_auto_play', val);
+                      },
                     ),
                     const Divider(color: Colors.white10, height: 1),
                     SwitchListTile(
@@ -256,7 +485,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         style: TextStyle(color: Colors.white38, fontSize: 11),
                       ),
                       value: _highQuality,
-                      onChanged: (val) => setState(() => _highQuality = val),
+                      onChanged: (val) {
+                        setState(() => _highQuality = val);
+                        _setPref('pref_high_quality', val);
+                      },
                     ),
                   ],
                 ),
@@ -285,7 +517,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         style: TextStyle(color: Colors.white38, fontSize: 11),
                       ),
                       value: _bgSync,
-                      onChanged: (val) => setState(() => _bgSync = val),
+                      onChanged: (val) {
+                        setState(() => _bgSync = val);
+                        _setPref('pref_bg_sync', val);
+                      },
                     ),
                     const Divider(color: Colors.white10, height: 1),
                     SwitchListTile(
@@ -299,7 +534,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         style: TextStyle(color: Colors.white38, fontSize: 11),
                       ),
                       value: _soundEnabled,
-                      onChanged: (val) => setState(() => _soundEnabled = val),
+                      onChanged: (val) {
+                        setState(() => _soundEnabled = val);
+                        _setPref('pref_sound_enabled', val);
+                      },
                     ),
                   ],
                 ),

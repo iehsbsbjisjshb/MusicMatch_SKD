@@ -19,10 +19,11 @@ func InitDB(dataSourceName string) error {
 		return fmt.Errorf("ошибка открытия БД: %w", err)
 	}
 
-	// Оптимизация SQLite для многопоточного чтения и записи (WAL mode)
-	if _, err := DB.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"); err != nil {
+	// Оптимизация SQLite для многопоточного чтения и записи (WAL mode + busy_timeout)
+	if _, err := DB.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;"); err != nil {
 		log.Printf("Предупреждение PRAGMA WAL: %v", err)
 	}
+	DB.SetMaxOpenConns(1)
 
 	createTableQuery := `
 	CREATE TABLE IF NOT EXISTS users (
@@ -53,6 +54,35 @@ func InitDB(dataSourceName string) error {
 		expires_at INTEGER NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_stream_cache_exp ON stream_cache(expires_at);
+
+	CREATE TABLE IF NOT EXISTS user_profiles (
+		user_id TEXT PRIMARY KEY,
+		age INTEGER DEFAULT 20,
+		city TEXT DEFAULT '',
+		bio TEXT DEFAULT '',
+		avatar_url TEXT DEFAULT '',
+		genres_json TEXT DEFAULT '[]',
+		artists_json TEXT DEFAULT '[]',
+		tracks_json TEXT DEFAULT '[]',
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS swipes (
+		user_id TEXT NOT NULL,
+		target_id TEXT NOT NULL,
+		action TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (user_id, target_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_swipes_target ON swipes(target_id, action);
+
+	CREATE TABLE IF NOT EXISTS matches (
+		id TEXT PRIMARY KEY,
+		user1_id TEXT NOT NULL,
+		user2_id TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(user1_id, user2_id)
+	);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {
@@ -101,6 +131,14 @@ func SetCachedStreamURL(videoID, directURL string, expiresAt int64) {
 	)
 }
 
+// DeleteCachedStreamURL удаляет протухший или нерабочий URL из БД
+func DeleteCachedStreamURL(videoID string) {
+	if DB == nil || videoID == "" {
+		return
+	}
+	_, _ = DB.Exec("DELETE FROM stream_cache WHERE video_id = ?", videoID)
+}
+
 // LoadValidStreamCache загружает все активные кешированные ссылки в память при старте
 func LoadValidStreamCache(now int64) map[string]struct {
 	URL       string
@@ -130,4 +168,88 @@ func LoadValidStreamCache(now int64) map[string]struct {
 		}
 	}
 	return result
+}
+
+// ============================================================
+// ИНТЕРФЕЙСЫ ХРАНИЛИЩ (для масштабирования на PostgreSQL / Redis)
+// ============================================================
+
+// MessageStore определяет контракт хранения и доставки офлайн-сообщений
+type MessageStore interface {
+	SaveMessage(id, senderID, recipientID, payload, timestamp string, isDelivered int) error
+	GetUndeliveredMessages(recipientID string) ([]struct {
+		ID        string
+		SenderID  string
+		ToID      string
+		Payload   string
+		Timestamp string
+	}, error)
+	MarkDelivered(ids []string) error
+}
+
+// SQLiteMessageStore реализует MessageStore поверх SQLite (или любой SQL БД)
+type SQLiteMessageStore struct{}
+
+var DefaultMessageStore MessageStore = &SQLiteMessageStore{}
+
+func (s *SQLiteMessageStore) SaveMessage(id, senderID, recipientID, payload, timestamp string, isDelivered int) error {
+	if DB == nil || id == "" {
+		return nil
+	}
+	_, err := DB.Exec(
+		"INSERT INTO messages (id, sender_id, recipient_id, payload, timestamp, is_delivered) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+		id, senderID, recipientID, payload, timestamp, isDelivered,
+	)
+	return err
+}
+
+func (s *SQLiteMessageStore) GetUndeliveredMessages(recipientID string) ([]struct {
+	ID        string
+	SenderID  string
+	ToID      string
+	Payload   string
+	Timestamp string
+}, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	rows, err := DB.Query(
+		"SELECT id, sender_id, recipient_id, payload, timestamp FROM messages WHERE recipient_id = ? AND is_delivered = 0 ORDER BY timestamp ASC LIMIT 200",
+		recipientID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []struct {
+		ID        string
+		SenderID  string
+		ToID      string
+		Payload   string
+		Timestamp string
+	}
+	for rows.Next() {
+		var item struct {
+			ID        string
+			SenderID  string
+			ToID      string
+			Payload   string
+			Timestamp string
+		}
+		if err := rows.Scan(&item.ID, &item.SenderID, &item.ToID, &item.Payload, &item.Timestamp); err == nil {
+			list = append(list, item)
+		}
+	}
+	return list, nil
+}
+
+func (s *SQLiteMessageStore) MarkDelivered(ids []string) error {
+	if DB == nil || len(ids) == 0 {
+		return nil
+	}
+	for _, id := range ids {
+		_, _ = DB.Exec("UPDATE messages SET is_delivered = 1 WHERE id = ?", id)
+	}
+	return nil
 }

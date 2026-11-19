@@ -33,6 +33,7 @@ type AuthResponse struct {
 	UserID      string `json:"user_id"`
 	Username    string `json:"username"`
 	Email       string `json:"email"`
+	PublicKey   string `json:"public_key,omitempty"`
 }
 
 // Сообщения чата
@@ -81,8 +82,12 @@ type Track struct {
 
 // Модели матчинга
 type UserMusicProfile struct {
-	UserID  string   `json:"user_id"`
-	Genres  []string `json:"genres"`
-	Artists []string `json:"artists"`
-	Tracks  []string `json:"tracks"`
+	UserID    string   `json:"user_id"`
+	Age       int      `json:"age,omitempty"`
+	City      string   `json:"city,omitempty"`
+	Bio       string   `json:"bio,omitempty"`
+	AvatarURL string   `json:"avatar_url,omitempty"`
+	Genres    []string `json:"genres"`
+	Artists   []string `json:"artists"`
+	Tracks    []string `json:"tracks"`
 }

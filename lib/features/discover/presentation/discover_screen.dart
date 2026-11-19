@@ -2,6 +2,7 @@
 // ЭКРАН ЗНАКОМСТВ — Tinder-свайп по музыкальному вкусу
 // ============================================================
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_card_swiper/flutter_card_swiper.dart';
@@ -9,6 +10,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/domain/user.dart';
+import '../../../core/services/api_config.dart';
+import '../../../core/services/auth_service.dart';
 
 // Мок-данные (будут заменены реальным API)
 final _mockProfiles = [
@@ -68,6 +71,50 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   final List<MatchProfile> _profiles = List.from(_mockProfiles);
   int _currentIndex = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(_loadCandidatesFromServer);
+  }
+
+  Future<void> _loadCandidatesFromServer() async {
+    try {
+      final baseUrl = ref.read(apiBaseUrlProvider);
+      final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
+      final token = user?.token;
+      final userId = (user?.userId != null && user!.userId.isNotEmpty) ? user.userId : 'me';
+
+      final resp = await Dio(
+        BaseOptions(connectTimeout: const Duration(seconds: 6)),
+      ).get(
+        '$baseUrl/matching/candidates/$userId',
+        options: token != null && token.isNotEmpty
+            ? Options(headers: {'Authorization': 'Bearer $token'})
+            : null,
+      );
+
+      if (resp.statusCode == 200 && resp.data is Map) {
+        final rawList = resp.data['candidates'];
+        if (rawList is List && rawList.isNotEmpty) {
+          final loaded = rawList
+              .whereType<Map>()
+              .map((m) => MatchProfile.fromJson(Map<String, dynamic>.from(m)))
+              .toList();
+          if (loaded.isNotEmpty && mounted) {
+            setState(() {
+              _profiles
+                ..clear()
+                ..addAll(loaded);
+              _currentIndex = 0;
+            });
+          }
+        }
+      }
+    } catch (_) {
+      // Оставляем демо-анкеты, если сервер временно недоступен
+    }
+  }
+
   void _onLike() {
     _swiperController.swipe(CardSwiperDirection.right);
   }
@@ -82,17 +129,43 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     CardSwiperDirection direction,
   ) {
     final profile = _profiles[previousIndex];
-    if (direction == CardSwiperDirection.right) {
-      _showMatchDialog(profile);
-    }
+    final action = switch (direction) {
+      CardSwiperDirection.right => 'like',
+      CardSwiperDirection.top => 'superlike',
+      _ => 'pass',
+    };
+    _sendSwipeToServer(profile, action);
     setState(() => _currentIndex = currentIndex ?? _currentIndex);
     return true;
+  }
+
+  Future<void> _sendSwipeToServer(MatchProfile profile, String action) async {
+    try {
+      final baseUrl = ref.read(apiBaseUrlProvider);
+      final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
+      final token = user?.token;
+      if (token == null || token.isEmpty) return;
+
+      final resp = await Dio(
+        BaseOptions(connectTimeout: const Duration(seconds: 5)),
+      ).post(
+        '$baseUrl/matching/swipe',
+        data: {'target_id': profile.user.id, 'action': action},
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+
+      if (resp.statusCode == 200 && resp.data is Map && resp.data['matched'] == true) {
+        if (mounted) {
+          _showMatchDialog(profile);
+        }
+      }
+    } catch (_) {}
   }
 
   void _showMatchDialog(MatchProfile profile) {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogCtx) => AlertDialog(
         backgroundColor: const Color(0xEE161426),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
@@ -127,15 +200,14 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 TextButton(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
                   child: const Text('Позже'),
                 ),
                 ElevatedButton.icon(
                   onPressed: () {
-                    Navigator.pop(context);
+                    Navigator.of(dialogCtx).pop();
                     context.push(
-                      '/chat/${profile.user.id}',
-                      extra: {'name': profile.user.username},
+                      '/chat/${profile.user.id}?name=${Uri.encodeComponent(profile.user.username)}',
                     );
                   },
                   icon: const Icon(Icons.chat_bubble_outline, size: 16),
@@ -156,8 +228,9 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         title: const Text('Знакомства'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.tune),
-            onPressed: () {}, // Фильтры
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Обновить анкеты',
+            onPressed: _loadCandidatesFromServer,
           ),
         ],
       ),

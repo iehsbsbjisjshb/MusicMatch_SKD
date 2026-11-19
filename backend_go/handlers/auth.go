@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -59,6 +60,15 @@ func getJWTSecret() []byte {
 
 var jwtSecret = getJWTSecret()
 
+// Предвычисленный bcrypt-хеш для защиты от timing-атаки (enumeration пользователей в LoginHandler)
+var dummyBcryptHash = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+
+// decodeJSONLimited ограничивает размер тела запроса (защита от DoS по памяти)
+func decodeJSONLimited(w http.ResponseWriter, r *http.Request, dst interface{}, maxBytes int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	return json.NewDecoder(r.Body).Decode(dst)
+}
+
 // Вспомогательная функция для возврата JSON ошибок
 func sendJSONError(w http.ResponseWriter, message string, statusCode int) {
 	w.Header().Set("Content-Type", "application/json")
@@ -104,9 +114,18 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.RegisterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSONLimited(w, r, &req, 64*1024); err != nil {
 		sendJSONError(w, "Неверный JSON запрос", http.StatusBadRequest)
 		return
+	}
+
+	req.PublicKey = strings.TrimSpace(req.PublicKey)
+	if req.PublicKey != "" {
+		decodedPK, err := base64.StdEncoding.DecodeString(req.PublicKey)
+		if err != nil || len(decodedPK) != 32 {
+			sendJSONError(w, "Неверный формат публичного ключа X25519", http.StatusBadRequest)
+			return
+		}
 	}
 
 	// 1. Проверка honeypot-ловушки (если скрытые поля заполнены — это бот)
@@ -197,7 +216,7 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.LoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSONLimited(w, r, &req, 16*1024); err != nil {
 		sendJSONError(w, "Неверный JSON запрос", http.StatusBadRequest)
 		return
 	}
@@ -206,11 +225,13 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	var user models.User
 	err := db.DB.QueryRow(
-		"SELECT id, email, username, hashed_password FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
+		"SELECT id, email, username, hashed_password, COALESCE(public_key, '') FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
 		identifier, identifier,
-	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword)
+	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.PublicKey)
 
 	if err == sql.ErrNoRows {
+		// Выполняем фиктивное сравнение bcrypt, чтобы время ответа не выдавало наличие аккаунта
+		_ = bcrypt.CompareHashAndPassword(dummyBcryptHash, []byte(req.Password))
 		sendJSONError(w, "Неверный логин или пароль", http.StatusUnauthorized)
 		return
 	} else if err != nil {
@@ -236,6 +257,7 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		UserID:      user.ID,
 		Username:    user.Username,
 		Email:       user.Email,
+		PublicKey:   user.PublicKey,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -245,12 +267,10 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 // Получить себя: GET /auth/me
 func MeHandler(w http.ResponseWriter, r *http.Request) {
-	tokenStr := r.URL.Query().Get("token")
-	if tokenStr == "" {
-		authHeader := r.Header.Get("Authorization")
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
-		}
+	var tokenStr string
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
 	}
 
 	if tokenStr == "" {
@@ -282,5 +302,70 @@ func MeHandler(w http.ResponseWriter, r *http.Request) {
 		"user_id":  user.ID,
 		"username": user.Username,
 		"email":    user.Email,
+	})
+}
+
+// POST /auth/public-key — обновить свой публичный E2E-ключ
+// GET /auth/public-key?user_id=... — получить публичный ключ пользователя
+func PublicKeyHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	callerID := extractBearerUserID(r)
+	if callerID == "" {
+		sendJSONError(w, "Требуется авторизация", http.StatusUnauthorized)
+		return
+	}
+
+	if r.Method == http.MethodGet {
+		targetID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+		if targetID == "" {
+			targetID = callerID
+		}
+		var pubKey string
+		err := db.DB.QueryRow("SELECT COALESCE(public_key, '') FROM users WHERE id = ? LIMIT 1", targetID).Scan(&pubKey)
+		if err != nil {
+			sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{
+			"user_id":    targetID,
+			"public_key": pubKey,
+		})
+		return
+	}
+
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req struct {
+		PublicKey string `json:"public_key"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 16*1024); err != nil {
+		sendJSONError(w, "Неверный JSON запрос", http.StatusBadRequest)
+		return
+	}
+
+	pubKey := strings.TrimSpace(req.PublicKey)
+	if pubKey == "" {
+		sendJSONError(w, "Публичный ключ не может быть пустым", http.StatusBadRequest)
+		return
+	}
+	decoded, err := base64.StdEncoding.DecodeString(pubKey)
+	if err != nil || len(decoded) != 32 {
+		sendJSONError(w, "Неверный формат публичного ключа X25519", http.StatusBadRequest)
+		return
+	}
+
+	if _, err := db.DB.Exec("UPDATE users SET public_key = ? WHERE id = ?", pubKey, callerID); err != nil {
+		sendJSONError(w, "Ошибка обновления ключа", http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(map[string]string{
+		"status":     "ok",
+		"user_id":    callerID,
+		"public_key": pubKey,
 	})
 }

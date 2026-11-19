@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"musicmatch-backend/db"
 	"musicmatch-backend/handlers"
@@ -51,11 +57,15 @@ func main() {
 	log.Println("  MusicMatch Go Backend (Ultra-fast & Lightweight)")
 	log.Println("========================================================")
 
-	// Инициализация SQLite
-	if err := db.InitDB("musicmatch.db"); err != nil {
-		log.Fatalf("Ошибка инициализации базы данных: %v", err)
+	// Инициализация SQLite (путь настраивается через DB_PATH для Docker / облака)
+	dbPath := strings.TrimSpace(os.Getenv("DB_PATH"))
+	if dbPath == "" {
+		dbPath = "musicmatch.db"
 	}
-	log.Println("База данных SQLite подключена успешно.")
+	if err := db.InitDB(dbPath); err != nil {
+		log.Fatalf("Ошибка инициализации базы данных (%s): %v", dbPath, err)
+	}
+	log.Printf("База данных SQLite (%s) подключена успешно.\n", dbPath)
 
 	// Инициализация кеша аудиопотоков и фоновый прогрев топ-треков
 	handlers.InitStreamCache()
@@ -88,6 +98,7 @@ func main() {
 	))
 	mux.HandleFunc("/auth/login", authLimiter.Limit(handlers.LoginHandler))
 	mux.HandleFunc("/auth/me", apiLimiter.Limit(handlers.MeHandler))
+	mux.HandleFunc("/auth/public-key", apiLimiter.Limit(handlers.PublicKeyHandler))
 
 	// WebSocket Чат (E2E Relay) - защищен apiLimiter при установлении соединения
 	mux.HandleFunc("/messaging/ws", apiLimiter.Limit(handlers.WebSocketHandler))
@@ -98,6 +109,9 @@ func main() {
 
 	// Matching эндпоинты
 	mux.HandleFunc("/matching/score", apiLimiter.Limit(handlers.MatchScoreHandler))
+	mux.HandleFunc("/matching/profile", apiLimiter.Limit(handlers.MatchProfileHandler))
+	mux.HandleFunc("/matching/swipe", apiLimiter.Limit(handlers.MatchSwipeHandler))
+	mux.HandleFunc("/matching/listen", apiLimiter.Limit(handlers.MatchListenHandler))
 	mux.HandleFunc("/matching/candidates/", apiLimiter.Limit(handlers.MatchCandidatesHandler))
 
 	// Music эндпоинты (защищены apiLimiter)
@@ -121,9 +135,38 @@ func main() {
 
 	handler := securityAndCORSMiddleware(mux)
 
-	addr := ":8000"
-	log.Printf("Сервер запущен и слушает на http://localhost%s\n", addr)
-	if err := http.ListenAndServe(addr, handler); err != nil {
-		log.Fatalf("Ошибка работы сервера: %v", err)
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = "8000"
 	}
+	addr := ":" + strings.TrimPrefix(port, ":")
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		log.Printf("Сервер запущен и слушает на http://0.0.0.0%s\n", addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Ошибка работы сервера: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("Получен сигнал остановки, корректно завершаем работу сервера...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Ошибка при остановке HTTP-сервера: %v", err)
+	}
+	if db.DB != nil {
+		_ = db.DB.Close()
+	}
+	log.Println("Сервер остановлен.")
 }
