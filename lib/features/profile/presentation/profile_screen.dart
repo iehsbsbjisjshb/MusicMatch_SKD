@@ -94,44 +94,66 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
         ),
         title: const Text('Анкета для знакомств', style: TextStyle(color: Colors.white, fontSize: 17)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: ageCtrl,
-                keyboardType: TextInputType.number,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: const InputDecoration(labelText: 'Возраст', labelStyle: TextStyle(color: Colors.white60)),
-              ),
-              TextField(
-                controller: cityCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: const InputDecoration(labelText: 'Город', labelStyle: TextStyle(color: Colors.white60)),
-              ),
-              TextField(
-                controller: bioCtrl,
-                maxLines: 2,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: const InputDecoration(labelText: 'О себе', labelStyle: TextStyle(color: Colors.white60)),
-              ),
-              TextField(
-                controller: genresCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: const InputDecoration(
-                  labelText: 'Любимые жанры (через запятую)',
-                  labelStyle: TextStyle(color: Colors.white60),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 320, maxWidth: 420),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: ageCtrl,
+                  keyboardType: TextInputType.number,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'Возраст',
+                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
                 ),
-              ),
-              TextField(
-                controller: artistsCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: const InputDecoration(
-                  labelText: 'Исполнители (через запятую)',
-                  labelStyle: TextStyle(color: Colors.white60),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: cityCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'Город',
+                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 14),
+                TextField(
+                  controller: bioCtrl,
+                  maxLines: 2,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'О себе',
+                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: genresCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'Любимые жанры (через запятую)',
+                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: artistsCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'Исполнители (через запятую)',
+                    labelStyle: TextStyle(color: Colors.white60, fontSize: 13),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         actions: [
