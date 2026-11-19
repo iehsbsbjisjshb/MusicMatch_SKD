@@ -45,11 +45,25 @@ class MusicService {
   // Поиск треков через YouTube Music (без ключей!)
   // Бэкенд использует ytmusicapi — анонимный доступ
   // -----------------------------------------------------------
-  Future<List<Track>> search(String query) async {
+  Future<List<Track>> search(
+    String query, {
+    String source = 'all',
+    int? minDurationSeconds,
+    int? maxDurationSeconds,
+    String sort = 'relevance',
+  }) async {
     try {
+      final params = <String, dynamic>{
+        'q': query,
+        'limit': 25,
+        if (source != 'all') 'source': source,
+        if (minDurationSeconds != null && minDurationSeconds > 0) 'min_dur': minDurationSeconds,
+        if (maxDurationSeconds != null && maxDurationSeconds > 0) 'max_dur': maxDurationSeconds,
+        if (sort != 'relevance') 'sort': sort,
+      };
       final response = await _dio.get(
         '/music/search',
-        queryParameters: {'q': query, 'limit': 20},
+        queryParameters: params,
       );
       final data = _parseMap(response.data);
       final results = (data['results'] as List?) ?? [];

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -582,10 +583,14 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 	return tracks, nil
 }
 
-// Главная функция поиска музыки (комбинирует YouTube Music и SoundCloud параллельно)
-func searchMusic(query string, limit int) ([]models.Track, error) {
+// Главная функция поиска музыки (поддерживает source: all, youtube, soundcloud)
+func searchMusicWithSource(query, source string, limit int) ([]models.Track, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
+	}
+	source = strings.ToLower(strings.TrimSpace(source))
+	if source != "youtube" && source != "soundcloud" {
+		source = "all"
 	}
 
 	var (
@@ -594,37 +599,42 @@ func searchMusic(query string, limit int) ([]models.Track, error) {
 		wg       sync.WaitGroup
 	)
 
-	wg.Add(2)
-
-	// Параллельный запрос к YouTube Music
-	go func() {
-		defer wg.Done()
-		tracks, err := searchYouTubeMusic(query, limit)
-		if err != nil || len(tracks) == 0 {
-			tracks, _ = searchYouTubeFallback(query, limit)
-		}
-		for i := range tracks {
-			if tracks[i].Source == "" {
-				tracks[i].Source = "youtube"
+	if source == "all" || source == "youtube" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tracks, err := searchYouTubeMusic(query, limit)
+			if err != nil || len(tracks) == 0 {
+				tracks, _ = searchYouTubeFallback(query, limit)
 			}
-		}
-		ytTracks = tracks
-	}()
+			for i := range tracks {
+				if tracks[i].Source == "" {
+					tracks[i].Source = "youtube"
+				}
+			}
+			ytTracks = tracks
+		}()
+	}
 
-	// Параллельный запрос к SoundCloud
-	go func() {
-		defer wg.Done()
-		scLimit := limit / 2
-		if scLimit < 5 {
-			scLimit = 5
-		}
-		tracks, err := searchSoundCloud(query, scLimit)
-		if err == nil {
-			scTracks = tracks
-		} else {
-			log.Printf("[Music] Ошибка поиска SoundCloud: %v", err)
-		}
-	}()
+	if source == "all" || source == "soundcloud" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			scLimit := limit
+			if source == "all" {
+				scLimit = limit / 2
+				if scLimit < 5 {
+					scLimit = 5
+				}
+			}
+			tracks, err := searchSoundCloud(query, scLimit)
+			if err == nil {
+				scTracks = tracks
+			} else {
+				log.Printf("[Music] Ошибка поиска SoundCloud: %v", err)
+			}
+		}()
+	}
 
 	wg.Wait()
 
@@ -883,7 +893,7 @@ func extractAudioURL(videoID string) (string, error) {
 	return directURL, nil
 }
 
-// GET /music/search?q=...&limit=20
+// GET /music/search?q=...&source=all|youtube|soundcloud&min_dur=...&max_dur=...&sort=...&limit=20
 func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
 	q := sanitizeServerPayload(r.URL.Query().Get("q"))
 	if q == "" {
@@ -903,12 +913,47 @@ func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	tracks, err := searchMusic(q, limit)
+	source := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
+	tracks, err := searchMusicWithSource(q, source, limit)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"detail": fmt.Sprintf("Ошибка поиска: %s", err.Error())})
 		return
+	}
+
+	// Фильтр по длительности (min_dur / max_dur в секундах)
+	minDur, _ := strconv.Atoi(r.URL.Query().Get("min_dur"))
+	maxDur, _ := strconv.Atoi(r.URL.Query().Get("max_dur"))
+	if minDur > 0 || maxDur > 0 {
+		filtered := make([]models.Track, 0, len(tracks))
+		for _, t := range tracks {
+			if minDur > 0 && t.DurationSeconds < minDur {
+				continue
+			}
+			if maxDur > 0 && t.DurationSeconds > maxDur {
+				continue
+			}
+			filtered = append(filtered, t)
+		}
+		tracks = filtered
+	}
+
+	// Сортировка результатов
+	sortParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sort")))
+	switch sortParam {
+	case "duration_asc":
+		sort.SliceStable(tracks, func(i, j int) bool {
+			return tracks[i].DurationSeconds < tracks[j].DurationSeconds
+		})
+	case "duration_desc":
+		sort.SliceStable(tracks, func(i, j int) bool {
+			return tracks[i].DurationSeconds > tracks[j].DurationSeconds
+		})
+	case "title":
+		sort.SliceStable(tracks, func(i, j int) bool {
+			return strings.ToLower(tracks[i].Title) < strings.ToLower(tracks[j].Title)
+		})
 	}
 
 	// Сразу в фоне прогреваем первые 3 трека из результатов поиска
@@ -917,6 +962,7 @@ func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"query":   q,
+		"source":  source,
 		"results": tracks,
 	})
 }
