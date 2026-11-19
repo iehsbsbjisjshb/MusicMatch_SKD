@@ -6,9 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
-import '../providers/player_provider.dart';
-import '../widgets/vinyl_disc_widget.dart';
-import '../../../core/widgets/liquid_glass.dart';
+import 'player_provider.dart';
+import 'vinyl_disc_widget.dart';
+import '../../../core/presentation/liquid_glass.dart';
 
 class PlayerScreen extends ConsumerWidget {
   const PlayerScreen({super.key});

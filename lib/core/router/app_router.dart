@@ -2,16 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/player/screens/home_screen.dart';
-import '../../features/player/screens/search_screen.dart';
-import '../../features/player/screens/player_screen.dart';
-import '../../features/discover/screens/discover_screen.dart';
-import '../../features/chat/screens/chats_list_screen.dart';
-import '../../features/chat/screens/chat_screen.dart';
-import '../../features/profile/screens/profile_screen.dart';
+import '../../features/player/presentation/home_screen.dart';
+import '../../features/player/presentation/search_screen.dart';
+import '../../features/player/presentation/player_screen.dart';
+import '../../features/discover/presentation/discover_screen.dart';
+import '../../features/chat/presentation/chats_list_screen.dart';
+import '../../features/chat/presentation/chat_screen.dart';
+import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
 import '../services/auth_service.dart';
-import '../widgets/main_scaffold.dart';
+import '../presentation/main_scaffold.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   // ValueNotifier — простой способ уведомить GoRouter об изменении авторизации

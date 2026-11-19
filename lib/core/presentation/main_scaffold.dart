@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/player/widgets/mini_player_bar.dart';
-import '../../features/chat/providers/chat_provider.dart';
+import '../../features/player/presentation/mini_player_bar.dart';
+import '../../features/chat/presentation/chat_provider.dart';
 import 'liquid_glass.dart';
 
 class MainScaffold extends ConsumerWidget {

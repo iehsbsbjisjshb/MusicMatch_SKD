@@ -6,9 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
-import '../../../core/models/track.dart';
+import '../../../core/domain/track.dart';
 import '../../../core/services/music_service.dart';
-import '../providers/player_provider.dart';
+import 'player_provider.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});

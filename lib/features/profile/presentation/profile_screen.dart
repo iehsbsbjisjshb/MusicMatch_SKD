@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/services/auth_service.dart';
-import '../../../core/widgets/liquid_glass.dart';
+import '../../../core/presentation/liquid_glass.dart';
 
 /// Экран профиля и настроек пользователя
 class ProfileScreen extends ConsumerStatefulWidget {

@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/models/user.dart';
-import '../../../core/providers/user_provider.dart';
+import '../../../core/domain/user.dart';
+import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/e2e_service.dart';
-import '../providers/chat_provider.dart';
+import 'chat_provider.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String userId;

@@ -9,6 +9,9 @@ import (
 )
 
 func TestMusicEndpointsStress(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping live server stress test in -short mode")
+	}
 	const concurrentRequests = 50
 	const urlSearch = "http://localhost:8000/music/search?q=test"
 	const urlStream = "http://localhost:8000/music/stream-url?v=test_id"

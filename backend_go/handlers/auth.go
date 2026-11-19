@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"regexp"
@@ -45,6 +46,14 @@ func getJWTSecret() []byte {
 	if secret := os.Getenv("JWT_SECRET"); secret != "" {
 		return []byte(secret)
 	}
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("ENV")))
+	if env == "" {
+		env = strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
+	}
+	if env == "production" || env == "prod" {
+		log.Fatal("[FATAL] JWT_SECRET environment variable must be set in production")
+	}
+	log.Println("[WARN] JWT_SECRET is not set; using insecure development fallback secret")
 	return []byte("musicmatch-super-secret-key-change-in-production")
 }
 

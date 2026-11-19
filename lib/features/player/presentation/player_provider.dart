@@ -6,7 +6,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
-import '../../../core/models/track.dart';
+import '../../../core/domain/track.dart';
 import '../../../core/services/music_service.dart';
 
 // Состояние плеера

@@ -7,11 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/models/track.dart';
+import '../../../core/domain/track.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/auth_service.dart';
-import '../../../core/widgets/server_settings_dialog.dart';
-import '../providers/player_provider.dart';
+import '../../../core/presentation/server_settings_dialog.dart';
+import 'player_provider.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});

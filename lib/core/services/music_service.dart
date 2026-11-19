@@ -10,7 +10,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
-import '../models/track.dart';
+import '../domain/track.dart';
 import 'api_config.dart';
 
 final musicServiceProvider = Provider<MusicService>((ref) {

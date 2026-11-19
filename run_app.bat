@@ -3,13 +3,13 @@ cd /d "%~dp0"
 set "PATH=%PATH%;C:\src\flutter\bin"
 
 echo ========================================================
-echo   MusicMatch Flutter Web (Edge)
+echo   MusicMatch Flutter Web (Launching in Chrome)
 echo ========================================================
 echo.
-echo Launching MusicMatch in Edge browser...
-echo Press R in this console to hot-reload, Q to quit.
+echo Launching Flutter in Chrome...
+echo Note: Flutter does not officially support direct 'firefox' target in 'flutter run'.
+echo Please copy the localhost URL from the output below and paste it into Firefox.
 echo.
 
-flutter run -d edge
-
+flutter run -d chrome
 pause

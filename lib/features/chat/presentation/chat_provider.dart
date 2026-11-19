@@ -9,8 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
-import '../../../core/models/user.dart';
-import '../../../core/providers/user_provider.dart';
+import '../../../core/domain/user.dart';
+import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/api_config.dart';
 
 /// Санитизация контента сообщений для защиты от XSS, протокольных инъекций и спецсимволов
