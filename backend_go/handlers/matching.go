@@ -285,9 +285,6 @@ func MatchCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 				if len(artists) == 0 {
 					artists = []string{"The Weeknd", "Daft Punk"}
 				}
-				if avatarURL == "" {
-					avatarURL = "https://i.pravatar.cc/300?img=" + string(rune('0'+(idx%9)+1))
-				}
 				idx++
 
 				otherProfile := models.UserMusicProfile{
@@ -339,7 +336,7 @@ func MatchCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 					"age":             23,
 					"city":            "Москва",
 					"bio":             "Люблю инди-рок и джаз в хороший дождливый день ☔",
-					"avatar_url":      "https://i.pravatar.cc/300?img=1",
+					"avatar_url":      "",
 					"favorite_genres": []string{"Инди-рок", "Джаз"},
 					"public_key":      "mock_public_key_base64",
 				},
@@ -354,7 +351,7 @@ func MatchCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 					"age":             26,
 					"city":            "Санкт-Петербург",
 					"bio":             "Электронная музыка и техно — моё всё 🎛️",
-					"avatar_url":      "https://i.pravatar.cc/300?img=3",
+					"avatar_url":      "",
 					"favorite_genres": []string{"Техно", "Электроника"},
 					"public_key":      "mock_public_key_base64_2",
 				},

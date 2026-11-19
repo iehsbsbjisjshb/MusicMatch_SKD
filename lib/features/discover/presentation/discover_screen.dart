@@ -19,7 +19,6 @@ final _mockProfiles = [
     user: const UserProfile(
       id: '1',
       username: 'Алёна К.',
-      avatarUrl: 'https://i.pravatar.cc/300?img=1',
       age: 23,
       city: 'Москва',
       bio: 'Люблю инди-рок и джаз в хороший дождливый день ☔',
@@ -33,7 +32,6 @@ final _mockProfiles = [
     user: const UserProfile(
       id: '2',
       username: 'Дмитрий В.',
-      avatarUrl: 'https://i.pravatar.cc/300?img=3',
       age: 26,
       city: 'Санкт-Петербург',
       bio: 'Электронная музыка и техно — моё всё 🎛️',
@@ -47,7 +45,6 @@ final _mockProfiles = [
     user: const UserProfile(
       id: '3',
       username: 'Мария Л.',
-      avatarUrl: 'https://i.pravatar.cc/300?img=5',
       age: 21,
       city: 'Казань',
       bio: 'K-pop и аниме OST — признаю, не стесняюсь 🎌',
@@ -336,15 +333,27 @@ class _ProfileCard extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Фото профиля
-            CachedNetworkImage(
-              imageUrl: user.avatarUrl ?? '',
-              fit: BoxFit.cover,
-              errorWidget: (_, __, ___) => Container(
-                color: const Color(0xFF1E1E2E),
-                child: const Icon(Icons.person, size: 80, color: Colors.white24),
+            // Фото профиля (если задан URL, иначе стильный градиентный плейсхолдер без CORS-ошибок)
+            if (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
+              CachedNetworkImage(
+                imageUrl: user.avatarUrl!,
+                fit: BoxFit.cover,
+                errorWidget: (_, __, ___) => Container(
+                  color: const Color(0xFF1E1E2E),
+                  child: const Icon(Icons.person, size: 80, color: Colors.white24),
+                ),
+              )
+            else
+              Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF282046), Color(0xFF151525)],
+                  ),
+                ),
+                child: const Icon(Icons.person, size: 88, color: Colors.white24),
               ),
-            ),
 
             // Градиент снизу
             const DecoratedBox(

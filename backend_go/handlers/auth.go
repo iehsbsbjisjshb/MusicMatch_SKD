@@ -23,6 +23,7 @@ import (
 // AllowedOriginPatterns defines the strict CORS whitelist for web & WS
 var AllowedOriginPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^https://musicmatch\.gribocekgrib810\.workers\.dev$`),
+	regexp.MustCompile(`^https://musicmatch\.iehsbsbjisjshbb\.workers\.dev$`),
 	regexp.MustCompile(`^http://localhost(:[0-9]+)?$`),
 	regexp.MustCompile(`^http://127\.0\.0\.1(:[0-9]+)?$`),
 }
