@@ -74,3 +74,6 @@ backend_go/audio_cache/
 
 # Agent / teamwork artifacts
 .agents/
+
+# Reference copy of original main branch
+MusicMatch-main/
