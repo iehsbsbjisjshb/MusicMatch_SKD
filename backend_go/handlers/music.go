@@ -70,6 +70,10 @@ var (
 	// Singleflight для лент главной страницы (исключает дублирование тяжёлых запросов)
 	feedInflightMu sync.Mutex
 	feedInflight   = make(map[string]*feedCallGroup)
+
+	// Кеш результатов поиска (TTL 15 минут)
+	searchCache   = make(map[string]homeFeedCacheItem)
+	searchCacheMu sync.RWMutex
 )
 
 type feedCallGroup struct {
@@ -698,6 +702,9 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 		if thumbURL == "" && len(thumbs) > 0 {
 			thumbURL = thumbs[len(thumbs)-1].URL
 		}
+		if strings.Contains(thumbURL, "default_avatar") {
+			thumbURL = ""
+		}
 
 		tracks = append(tracks, models.Track{
 			ID:              trackID,
@@ -717,7 +724,7 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 	return tracks, nil
 }
 
-// Главная функция поиска музыки (поддерживает source: all, youtube, soundcloud)
+// Главная функция поиска музыки (поддерживает source: all, youtube, soundcloud + RAM-кэш + таймаут SoundCloud)
 func searchMusicWithSource(query, source string, limit int) ([]models.Track, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
@@ -727,16 +734,24 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 		source = "all"
 	}
 
+	cacheKey := source + ":" + strings.ToLower(strings.TrimSpace(query))
+	searchCacheMu.RLock()
+	cachedItem, hasCached := searchCache[cacheKey]
+	searchCacheMu.RUnlock()
+	if hasCached && len(cachedItem.tracks) > 0 && time.Now().Before(cachedItem.expiresAt) {
+		return sliceLimitTracks(cachedItem.tracks, limit), nil
+	}
+
 	var (
 		ytTracks []models.Track
 		scTracks []models.Track
-		wg       sync.WaitGroup
+		ytDone   = make(chan struct{})
+		scDone   = make(chan struct{})
 	)
 
 	if source == "all" || source == "youtube" {
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
+			defer close(ytDone)
 			tracks, err := searchYouTubeMusic(query, limit)
 			if err != nil || len(tracks) == 0 {
 				tracks, _ = searchYouTubeFallback(query, limit)
@@ -748,15 +763,16 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 			}
 			ytTracks = tracks
 		}()
+	} else {
+		close(ytDone)
 	}
 
 	if source == "all" || source == "soundcloud" {
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
+			defer close(scDone)
 			scLimit := limit
-			if scLimit > 12 {
-				scLimit = 12
+			if scLimit > 10 {
+				scLimit = 10
 			}
 			if source == "all" {
 				scLimit = limit / 2
@@ -771,9 +787,21 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 				log.Printf("[Music] Ошибка поиска SoundCloud: %v", err)
 			}
 		}()
+	} else {
+		close(scDone)
 	}
 
-	wg.Wait()
+	<-ytDone
+	if source == "all" && len(ytTracks) > 0 {
+		// Если YouTube уже ответил, ждём SoundCloud максимум 6 секунд, чтобы не ронять весь поиск
+		select {
+		case <-scDone:
+		case <-time.After(6 * time.Second):
+			log.Printf("[Music] SoundCloud не успел за 6s для %q — отдаём YouTube", query)
+		}
+	} else {
+		<-scDone
+	}
 
 	// Чередование результатов для баланса двух платформ (1: YouTube, 2: SoundCloud, ...)
 	var combined []models.Track
@@ -794,6 +822,13 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 	if len(combined) == 0 {
 		return nil, fmt.Errorf("треки не найдены")
 	}
+
+	searchCacheMu.Lock()
+	searchCache[cacheKey] = homeFeedCacheItem{
+		tracks:    combined,
+		expiresAt: time.Now().Add(15 * time.Minute),
+	}
+	searchCacheMu.Unlock()
 
 	if limit > 0 && len(combined) > limit {
 		combined = combined[:limit]
