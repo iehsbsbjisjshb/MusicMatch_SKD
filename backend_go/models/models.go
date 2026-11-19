@@ -82,12 +82,20 @@ type Track struct {
 
 // Модели матчинга
 type UserMusicProfile struct {
-	UserID    string   `json:"user_id"`
-	Age       int      `json:"age,omitempty"`
-	City      string   `json:"city,omitempty"`
-	Bio       string   `json:"bio,omitempty"`
-	AvatarURL string   `json:"avatar_url,omitempty"`
-	Genres    []string `json:"genres"`
-	Artists   []string `json:"artists"`
-	Tracks    []string `json:"tracks"`
+	UserID       string   `json:"user_id"`
+	DisplayName  string   `json:"display_name,omitempty"`
+	Username     string   `json:"username,omitempty"`
+	Age          int      `json:"age,omitempty"`
+	Gender       string   `json:"gender,omitempty"`
+	TargetGender string   `json:"target_gender,omitempty"`
+	City         string   `json:"city,omitempty"`
+	Bio          string   `json:"bio,omitempty"`
+	Goal         string   `json:"goal,omitempty"`
+	AvatarURL    string   `json:"avatar_url,omitempty"`
+	Photos       []string `json:"photos,omitempty"`
+	Genres       []string `json:"genres"`
+	Artists      []string `json:"artists"`
+	Tracks       []string `json:"tracks"`
+	IsActive     bool     `json:"is_active"`
+	HasProfile   bool     `json:"has_profile"`
 }

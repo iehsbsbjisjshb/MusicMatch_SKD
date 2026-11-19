@@ -7,39 +7,64 @@ import 'track.dart';
 class UserProfile {
   final String id;
   final String username;
+  final String? displayName;
   final String? avatarUrl;
   final String? bio;
   final int age;
+  final String? gender;
   final String? city;
+  final String? goal;
   final List<String> favoriteGenres;
+  final List<String> favoriteArtists;
+  final List<String> photos;
   final List<Track> recentTracks;
   final String? publicKey; // Публичный ключ для E2E шифрования
   final double? matchScore; // Схожесть музыкальных вкусов (0.0 - 1.0)
+  final bool hasProfile;
 
   const UserProfile({
     required this.id,
     required this.username,
+    this.displayName,
     this.avatarUrl,
     this.bio,
     this.age = 18,
+    this.gender,
     this.city,
+    this.goal,
     this.favoriteGenres = const [],
+    this.favoriteArtists = const [],
+    this.photos = const [],
     this.recentTracks = const [],
     this.publicKey,
     this.matchScore,
+    this.hasProfile = true,
   });
+
+  String get effectiveName =>
+      (displayName != null && displayName!.trim().isNotEmpty)
+          ? displayName!.trim()
+          : username;
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     return UserProfile(
-      id: json['id'] as String,
-      username: json['username'] as String,
+      id: json['id'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      displayName: json['display_name'] as String?,
       avatarUrl: json['avatar_url'] as String?,
       bio: json['bio'] as String?,
       age: json['age'] as int? ?? 18,
+      gender: json['gender'] as String?,
       city: json['city'] as String?,
-      favoriteGenres: (json['favorite_genres'] as List?)?.cast<String>() ?? [],
+      goal: json['goal'] as String?,
+      favoriteGenres: (json['favorite_genres'] as List?)?.cast<String>() ??
+          (json['genres'] as List?)?.cast<String>() ??
+          [],
+      favoriteArtists: (json['artists'] as List?)?.cast<String>() ?? [],
+      photos: (json['photos'] as List?)?.cast<String>() ?? [],
       publicKey: json['public_key'] as String?,
       matchScore: (json['match_score'] as num?)?.toDouble(),
+      hasProfile: json['has_profile'] as bool? ?? true,
     );
   }
 }

@@ -98,6 +98,20 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("UPDATE users SET normalized_email = LOWER(email) WHERE normalized_email = '' OR normalized_email IS NULL")
 	}
 
+	// Миграция: расширение user_profiles для анкет поиска пар Tinder-формата
+	var hasGender int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('user_profiles') WHERE name='gender'").Scan(&hasGender)
+	if hasGender == 0 {
+		_, _ = DB.Exec("ALTER TABLE user_profiles ADD COLUMN gender TEXT DEFAULT ''")
+		_, _ = DB.Exec("ALTER TABLE user_profiles ADD COLUMN target_gender TEXT DEFAULT ''")
+		_, _ = DB.Exec("ALTER TABLE user_profiles ADD COLUMN goal TEXT DEFAULT 'Слушать музыку вместе 🎧'")
+		_, _ = DB.Exec("ALTER TABLE user_profiles ADD COLUMN photos_json TEXT DEFAULT '[]'")
+		_, _ = DB.Exec("ALTER TABLE user_profiles ADD COLUMN is_active INTEGER DEFAULT 1")
+	}
+
+	// Очистка возможных мок-данных из swipes
+	_, _ = DB.Exec("DELETE FROM swipes WHERE target_id LIKE 'mock_%' OR user_id LIKE 'mock_%'")
+
 	return nil
 }
 

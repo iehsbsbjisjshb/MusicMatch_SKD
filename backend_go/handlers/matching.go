@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"database/sql"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -138,24 +137,49 @@ func isSafeAvatarURL(raw string) bool {
 
 func loadUserMusicProfile(userID string) models.UserMusicProfile {
 	p := models.UserMusicProfile{
-		UserID:  userID,
-		Age:     22,
-		Genres:  []string{"Инди-рок", "Электроника", "Поп"},
-		Artists: []string{"Arctic Monkeys", "Daft Punk"},
-		Tracks:  []string{},
+		UserID:       userID,
+		Age:          22,
+		Gender:       "Не указан",
+		TargetGender: "Все",
+		Goal:         "Слушать музыку вместе 🎧",
+		Photos:       []string{},
+		Genres:       []string{},
+		Artists:      []string{},
+		Tracks:       []string{},
+		IsActive:     true,
+		HasProfile:   false,
 	}
 	if db.DB == nil || userID == "" {
 		return p
 	}
-	var genresJSON, artistsJSON, tracksJSON string
-	err := db.DB.QueryRow(
-		"SELECT age, city, bio, avatar_url, genres_json, artists_json, tracks_json FROM user_profiles WHERE user_id = ?",
-		userID,
-	).Scan(&p.Age, &p.City, &p.Bio, &p.AvatarURL, &genresJSON, &artistsJSON, &tracksJSON)
+
+	var username, displayName, userAvatar string
+	_ = db.DB.QueryRow("SELECT username, COALESCE(display_name, username), COALESCE(avatar_url, '') FROM users WHERE id = ?", userID).Scan(&username, &displayName, &userAvatar)
+	p.Username = username
+	p.DisplayName = displayName
+	p.AvatarURL = userAvatar
+
+	var genresJSON, artistsJSON, tracksJSON, photosJSON, gender, targetGender, goal string
+	var isActiveInt int
+	err := db.DB.QueryRow(`
+		SELECT age, city, bio, avatar_url, gender, target_gender, goal, photos_json, genres_json, artists_json, tracks_json, is_active
+		FROM user_profiles WHERE user_id = ?
+	`, userID).Scan(&p.Age, &p.City, &p.Bio, &p.AvatarURL, &gender, &targetGender, &goal, &photosJSON, &genresJSON, &artistsJSON, &tracksJSON, &isActiveInt)
 	if err == nil {
+		p.HasProfile = true
+		p.Gender = gender
+		p.TargetGender = targetGender
+		if goal != "" {
+			p.Goal = goal
+		}
+		p.IsActive = (isActiveInt == 1)
+		_ = json.Unmarshal([]byte(photosJSON), &p.Photos)
 		_ = json.Unmarshal([]byte(genresJSON), &p.Genres)
 		_ = json.Unmarshal([]byte(artistsJSON), &p.Artists)
 		_ = json.Unmarshal([]byte(tracksJSON), &p.Tracks)
+		if p.AvatarURL == "" {
+			p.AvatarURL = userAvatar
+		}
 	}
 	return p
 }
@@ -197,41 +221,80 @@ func MatchProfileHandler(w http.ResponseWriter, r *http.Request) {
 	if len(req.Bio) > 500 {
 		req.Bio = req.Bio[:500]
 	}
+	req.Gender = sanitizeServerPayload(req.Gender)
+	if len(req.Gender) > 50 {
+		req.Gender = req.Gender[:50]
+	}
+	req.TargetGender = sanitizeServerPayload(req.TargetGender)
+	if len(req.TargetGender) > 50 {
+		req.TargetGender = req.TargetGender[:50]
+	}
+	req.Goal = sanitizeServerPayload(req.Goal)
+	if len(req.Goal) > 100 {
+		req.Goal = req.Goal[:100]
+	}
+	if req.Goal == "" {
+		req.Goal = "Слушать музыку вместе 🎧"
+	}
 	req.AvatarURL = strings.TrimSpace(req.AvatarURL)
 	if !isSafeAvatarURL(req.AvatarURL) {
 		sendJSONError(w, "Недопустимый URL аватара (разрешен только HTTPS)", http.StatusBadRequest)
 		return
 	}
+
 	req.Genres = sanitizeStringSlice(req.Genres, 30, 80)
 	req.Artists = sanitizeStringSlice(req.Artists, 30, 80)
 	req.Tracks = sanitizeStringSlice(req.Tracks, 30, 80)
+	req.Photos = sanitizeStringSlice(req.Photos, 6, 512)
 
 	genresBytes, _ := json.Marshal(req.Genres)
 	artistsBytes, _ := json.Marshal(req.Artists)
 	tracksBytes, _ := json.Marshal(req.Tracks)
+	photosBytes, _ := json.Marshal(req.Photos)
+
+	isActiveInt := 1
+	if !req.IsActive && req.HasProfile {
+		isActiveInt = 0
+	}
 
 	if db.DB != nil {
+		// Если передано имя, обновляем и базовый профиль пользователя
+		if req.DisplayName != "" {
+			_, _ = db.DB.Exec("UPDATE users SET display_name = ? WHERE id = ?", sanitizeServerPayload(req.DisplayName), callerID)
+		}
+		if req.AvatarURL != "" {
+			_, _ = db.DB.Exec("UPDATE users SET avatar_url = ? WHERE id = ?", req.AvatarURL, callerID)
+		}
+
 		_, err := db.DB.Exec(`
-			INSERT INTO user_profiles (user_id, age, city, bio, avatar_url, genres_json, artists_json, tracks_json, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO user_profiles (user_id, age, city, bio, avatar_url, gender, target_gender, goal, photos_json, genres_json, artists_json, tracks_json, is_active, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 			ON CONFLICT(user_id) DO UPDATE SET
 				age = excluded.age,
 				city = excluded.city,
 				bio = excluded.bio,
 				avatar_url = excluded.avatar_url,
+				gender = excluded.gender,
+				target_gender = excluded.target_gender,
+				goal = excluded.goal,
+				photos_json = excluded.photos_json,
 				genres_json = excluded.genres_json,
 				artists_json = excluded.artists_json,
 				tracks_json = excluded.tracks_json,
-				updated_at = excluded.updated_at
+				is_active = excluded.is_active,
+				updated_at = CURRENT_TIMESTAMP
 		`, callerID, req.Age, strings.TrimSpace(req.City), strings.TrimSpace(req.Bio), strings.TrimSpace(req.AvatarURL),
-			string(genresBytes), string(artistsBytes), string(tracksBytes), time.Now().UTC())
+			strings.TrimSpace(req.Gender), strings.TrimSpace(req.TargetGender), strings.TrimSpace(req.Goal),
+			string(photosBytes), string(genresBytes), string(artistsBytes), string(tracksBytes), isActiveInt)
 		if err != nil {
-			sendJSONError(w, "Ошибка сохранения профиля", http.StatusInternalServerError)
+			sendJSONError(w, "Ошибка сохранения профиля: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
 
 	req.UserID = callerID
+	req.HasProfile = true
+	req.IsActive = (isActiveInt == 1)
 	json.NewEncoder(w).Encode(req)
 }
 
@@ -249,43 +312,46 @@ func MatchCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 	myProfile := loadUserMusicProfile(userID)
 	candidates := make([]map[string]interface{}, 0)
 
-	// 1. Загружаем реальных зарегистрированных пользователей из БД (исключая уже просмотренных) и считаем коэффициент Жаккара
+	// Загружаем только РЕАЛЬНЫХ пользователей, заполнивших анкету поиска (user_profiles)!
 	if db.DB != nil {
 		rows, err := db.DB.Query(`
-			SELECT u.id, u.username, COALESCE(u.public_key, ''),
-			       COALESCE(p.age, 22), COALESCE(p.city, 'MusicMatch'),
-			       COALESCE(p.bio, 'Слушаю музыку в MusicMatch 🎵'),
-			       COALESCE(p.avatar_url, ''),
-			       COALESCE(p.genres_json, '["Инди-рок","Электроника","Поп"]'),
-			       COALESCE(p.artists_json, '["Arctic Monkeys","Daft Punk"]')
+			SELECT u.id, u.username, COALESCE(u.display_name, u.username), COALESCE(u.public_key, ''),
+			       p.age, COALESCE(p.city, ''), COALESCE(p.bio, ''),
+			       COALESCE(p.avatar_url, u.avatar_url, ''),
+			       COALESCE(p.gender, ''), COALESCE(p.target_gender, ''),
+			       COALESCE(p.goal, 'Слушать музыку вместе 🎧'),
+			       COALESCE(p.photos_json, '[]'),
+			       COALESCE(p.genres_json, '[]'),
+			       COALESCE(p.artists_json, '[]')
 			FROM users u
-			LEFT JOIN user_profiles p ON u.id = p.user_id
+			INNER JOIN user_profiles p ON u.id = p.user_id
 			WHERE u.id != ?
+			  AND COALESCE(p.is_active, 1) = 1
 			  AND u.id NOT IN (SELECT target_id FROM swipes WHERE user_id = ?)
-			ORDER BY u.created_at DESC
+			ORDER BY p.updated_at DESC
 			LIMIT 50
 		`, userID, userID)
 		if err == nil {
 			defer rows.Close()
-			idx := 1
 			for rows.Next() {
 				var (
-					id, username, pubKey, city, bio, avatarURL, genresJSON, artistsJSON string
-					age                                                                 int
+					id, username, displayName, pubKey, city, bio, avatarURL string
+					gender, targetGender, goal, photosJSON, genresJSON, artistsJSON string
+					age                                                             int
 				)
-				if err := rows.Scan(&id, &username, &pubKey, &age, &city, &bio, &avatarURL, &genresJSON, &artistsJSON); err != nil {
+				if err := rows.Scan(
+					&id, &username, &displayName, &pubKey,
+					&age, &city, &bio, &avatarURL,
+					&gender, &targetGender, &goal,
+					&photosJSON, &genresJSON, &artistsJSON,
+				); err != nil {
 					continue
 				}
-				var genres, artists []string
+
+				var photos, genres, artists []string
+				_ = json.Unmarshal([]byte(photosJSON), &photos)
 				_ = json.Unmarshal([]byte(genresJSON), &genres)
 				_ = json.Unmarshal([]byte(artistsJSON), &artists)
-				if len(genres) == 0 {
-					genres = []string{"Поп", "Инди-рок", "Электроника"}
-				}
-				if len(artists) == 0 {
-					artists = []string{"The Weeknd", "Daft Punk"}
-				}
-				idx++
 
 				otherProfile := models.UserMusicProfile{
 					UserID:  id,
@@ -294,19 +360,27 @@ func MatchCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 				}
 				matchRes := calculateMatchScore(myProfile, otherProfile)
 				score, _ := matchRes["score"].(float64)
-				if score < 0.35 {
-					score = 0.55 // Базовая совместимость для новых пользователей без заполненной анкеты
+				if score < 0.20 && (len(genres) > 0 || len(artists) > 0) {
+					score = 0.45
+				} else if score < 0.10 {
+					score = 0.35
 				}
 
 				candidates = append(candidates, map[string]interface{}{
 					"user": map[string]interface{}{
 						"id":              id,
 						"username":        username,
+						"display_name":    displayName,
 						"age":             age,
+						"gender":          gender,
+						"target_gender":   targetGender,
 						"city":            city,
 						"bio":             bio,
+						"goal":            goal,
 						"avatar_url":      avatarURL,
+						"photos":          photos,
 						"favorite_genres": genres,
+						"artists":         artists,
 						"public_key":      pubKey,
 					},
 					"common_genres":  matchRes["common_genres"],
@@ -314,8 +388,6 @@ func MatchCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 					"score":          score,
 				})
 			}
-		} else if err != sql.ErrNoRows {
-			// игнорируем и переходим к демо-анкетам
 		}
 	}
 
@@ -326,47 +398,12 @@ func MatchCandidatesHandler(w http.ResponseWriter, r *http.Request) {
 		return si > sj
 	})
 
-	// 2. Дополняем демо-анкетами, если в базе пока мало пользователей
-	if len(candidates) < 2 {
-		demoCandidates := []map[string]interface{}{
-			{
-				"user": map[string]interface{}{
-					"id":              "mock_user_1",
-					"username":        "Алёна К.",
-					"age":             23,
-					"city":            "Москва",
-					"bio":             "Люблю инди-рок и джаз в хороший дождливый день ☔",
-					"avatar_url":      "",
-					"favorite_genres": []string{"Инди-рок", "Джаз"},
-					"public_key":      "mock_public_key_base64",
-				},
-				"common_genres":  []string{"Инди-рок"},
-				"common_artists": []string{"Arctic Monkeys"},
-				"score":          0.84,
-			},
-			{
-				"user": map[string]interface{}{
-					"id":              "mock_user_2",
-					"username":        "Дмитрий В.",
-					"age":             26,
-					"city":            "Санкт-Петербург",
-					"bio":             "Электронная музыка и техно — моё всё 🎛️",
-					"avatar_url":      "",
-					"favorite_genres": []string{"Техно", "Электроника"},
-					"public_key":      "mock_public_key_base64_2",
-				},
-				"common_genres":  []string{"Электроника"},
-				"common_artists": []string{"Daft Punk"},
-				"score":          0.72,
-			},
-		}
-		candidates = append(candidates, demoCandidates...)
-	}
-
+	// Возвращаем строго реальных пользователей, никаких моковых/демо-анкет
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"user_id":    userID,
-		"candidates": candidates,
+		"user_id":     userID,
+		"candidates":  candidates,
+		"has_profile": myProfile.HasProfile,
 	})
 }
 
@@ -418,9 +455,7 @@ func MatchSwipeHandler(w http.ResponseWriter, r *http.Request) {
 
 	matched := false
 	if req.Action == "like" || req.Action == "superlike" {
-		if strings.HasPrefix(req.TargetID, "mock_user_") {
-			matched = true
-		} else if db.DB != nil {
+		if db.DB != nil {
 			var dummy int
 			err := db.DB.QueryRow(
 				"SELECT 1 FROM swipes WHERE user_id = ? AND target_id = ? AND action IN ('like', 'superlike') LIMIT 1",

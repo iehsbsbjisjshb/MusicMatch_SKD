@@ -21,13 +21,42 @@ class AuthUser {
   final String username;
   final String email;
   final String token;
+  final String displayName;
+  final String avatarUrl;
+  final String bio;
 
   const AuthUser({
     required this.userId,
     required this.username,
     required this.email,
     required this.token,
+    this.displayName = '',
+    this.avatarUrl = '',
+    this.bio = '',
   });
+
+  String get effectiveName =>
+      displayName.trim().isNotEmpty ? displayName.trim() : username;
+
+  AuthUser copyWith({
+    String? userId,
+    String? username,
+    String? email,
+    String? token,
+    String? displayName,
+    String? avatarUrl,
+    String? bio,
+  }) {
+    return AuthUser(
+      userId: userId ?? this.userId,
+      username: username ?? this.username,
+      email: email ?? this.email,
+      token: token ?? this.token,
+      displayName: displayName ?? this.displayName,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      bio: bio ?? this.bio,
+    );
+  }
 }
 
 class AuthService {
@@ -97,6 +126,9 @@ class AuthService {
       userId: box.get('user_id') as String? ?? '',
       username: box.get('username') as String? ?? '',
       email: box.get('email') as String? ?? '',
+      displayName: box.get('display_name') as String? ?? '',
+      avatarUrl: box.get('avatar_url') as String? ?? '',
+      bio: box.get('bio') as String? ?? '',
     );
   }
 
@@ -116,15 +148,21 @@ class AuthService {
     }
 
     final box = Hive.box('user_prefs');
-    final token = data['access_token']?.toString() ?? '';
-    final userId = data['user_id']?.toString() ?? '';
-    final username = data['username']?.toString() ?? '';
-    final email = data['email']?.toString() ?? '';
+    final token = data['access_token']?.toString() ?? box.get('token') as String? ?? '';
+    final userId = data['user_id']?.toString() ?? box.get('user_id') as String? ?? '';
+    final username = data['username']?.toString() ?? box.get('username') as String? ?? '';
+    final email = data['email']?.toString() ?? box.get('email') as String? ?? '';
+    final displayName = data['display_name']?.toString() ?? box.get('display_name') as String? ?? '';
+    final avatarUrl = data['avatar_url']?.toString() ?? box.get('avatar_url') as String? ?? '';
+    final bio = data['bio']?.toString() ?? box.get('bio') as String? ?? '';
 
     box.put('token', token);
     box.put('user_id', userId);
     box.put('username', username);
     box.put('email', email);
+    box.put('display_name', displayName);
+    box.put('avatar_url', avatarUrl);
+    box.put('bio', bio);
     // Сохраняем user_id как my_user_id для WebSocket чата
     box.put('my_user_id', userId);
     return AuthUser(
@@ -132,6 +170,9 @@ class AuthService {
       userId: userId,
       username: username,
       email: email,
+      displayName: displayName,
+      avatarUrl: avatarUrl,
+      bio: bio,
     );
   }
 }
