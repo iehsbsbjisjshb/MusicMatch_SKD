@@ -3,8 +3,9 @@
 # Включает Go 1.24+, Python3, ffmpeg и yt-dlp (актуальный бинарник)
 # ============================================================
 
-FROM golang:1.24-alpine AS builder
+FROM golang:alpine AS builder
 
+ENV GOTOOLCHAIN=auto
 WORKDIR /src
 COPY backend_go/go.mod backend_go/go.sum ./
 RUN go mod download
@@ -38,9 +39,7 @@ ENV PORT=8000 \
 
 EXPOSE 8000
 
-VOLUME ["/app/data", "/app/audio_cache"]
-
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/health || exit 1
 
-CMD ["/app/musicmatch-server"]
+CMD ["sh", "-c", "mkdir -p /app/data/chat_uploads /app/data/audio_cache && ln -sfn /app/data/chat_uploads /app/chat_uploads && ln -sfn /app/data/audio_cache /app/audio_cache && exec /app/musicmatch-server"]

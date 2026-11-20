@@ -39,6 +39,7 @@ var allowedUploadExtensions = map[string]struct {
 	".m4a":  {mime: "audio/mp4", isImage: false},
 	".ogg":  {mime: "audio/ogg", isImage: false},
 	".wav":  {mime: "audio/wav", isImage: false},
+	".enc":  {mime: "application/octet-stream", isImage: false},
 }
 
 func signFileAccess(fileID string, exp int64) string {

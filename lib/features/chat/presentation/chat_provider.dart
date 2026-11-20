@@ -14,6 +14,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../../../core/domain/user.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/api_config.dart';
+import '../../../core/services/auth_service.dart';
 import '../../../core/services/e2e_service.dart';
 import '../domain/chat_rich_payload.dart';
 
@@ -59,6 +60,7 @@ class ChatState {
   final Set<String> typingUserIds;
   final String searchQuery;
   final bool isConnected;
+  final bool isAuthError;
   final bool isLoadingUsers;
   final bool isSearching;
 
@@ -69,6 +71,7 @@ class ChatState {
     this.typingUserIds = const {},
     this.searchQuery = '',
     this.isConnected = false,
+    this.isAuthError = false,
     this.isLoadingUsers = false,
     this.isSearching = false,
   });
@@ -81,6 +84,7 @@ class ChatState {
     Set<String>? typingUserIds,
     String? searchQuery,
     bool? isConnected,
+    bool? isAuthError,
     bool? isLoadingUsers,
     bool? isSearching,
   }) {
@@ -91,6 +95,7 @@ class ChatState {
       typingUserIds: typingUserIds ?? this.typingUserIds,
       searchQuery: searchQuery ?? this.searchQuery,
       isConnected: isConnected ?? this.isConnected,
+      isAuthError: isAuthError ?? this.isAuthError,
       isLoadingUsers: isLoadingUsers ?? this.isLoadingUsers,
       isSearching: isSearching ?? this.isSearching,
     );
@@ -99,7 +104,15 @@ class ChatState {
 
 final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
-  final notifier = ChatNotifier(baseUrl: baseUrl);
+  final notifier = ChatNotifier(
+    baseUrl: baseUrl,
+    onSessionExpired: () {
+      Future.microtask(() {
+        ref.read(authServiceProvider).logout();
+        ref.read(authUserProvider.notifier).state = null;
+      });
+    },
+  );
   final myUserId = ref.watch(myUserIdProvider);
   if (myUserId.isNotEmpty) {
     notifier.connect(myUserId);
@@ -110,6 +123,7 @@ final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>((ref) {
 
 class ChatNotifier extends StateNotifier<ChatState> {
   final String baseUrl;
+  final void Function()? onSessionExpired;
   final E2EService _e2e = E2EService();
   final Map<String, String> _peerPublicKeys = {};
   final Map<String, Timer> _typingTimers = {};
@@ -120,10 +134,23 @@ class ChatNotifier extends StateNotifier<ChatState> {
   Timer? _syncTimer;
   Timer? _pingTimer;
   bool _isSyncing = false;
+  bool _handledExpiry = false;
+  int _reconnectAttempt = 0;
 
-  ChatNotifier({String? baseUrl})
+  ChatNotifier({String? baseUrl, this.onSessionExpired})
       : baseUrl = baseUrl ?? ApiConfig.resolveBaseUrl(),
         super(const ChatState());
+
+  void _triggerSessionExpired() {
+    if (_handledExpiry) return;
+    _handledExpiry = true;
+    _reconnectTimer?.cancel();
+    _syncTimer?.cancel();
+    _pingTimer?.cancel();
+    _channel?.sink.close();
+    _channel = null;
+    onSessionExpired?.call();
+  }
 
   String _hiveKey(String peerId) {
     final me = _myUserId ?? '';
@@ -232,7 +259,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
       return;
     }
     _reconnectTimer?.cancel();
-    _channel?.sink.close();
+    final prevChannel = _channel;
+    _channel = null;
+    prevChannel?.sink.close();
 
     try {
       final token = Hive.isBoxOpen('user_prefs')
@@ -243,25 +272,26 @@ class ChatNotifier extends StateNotifier<ChatState> {
       const wsPath = '/messaging/ws';
       final wsUrl = ApiConfig.toWebSocketUrl(baseUrl, wsPath);
       final uri = Uri.parse(wsUrl);
-      _channel = WebSocketChannel.connect(uri);
-      state = state.copyWith(isConnected: true);
+      final channel = WebSocketChannel.connect(uri);
+      _channel = channel;
 
       // Отправляем аутентификационный handshake в первом сообщении
-      if (token.isNotEmpty) {
-        _channel!.sink.add(json.encode({'type': 'auth', 'token': token}));
-      }
+      channel.sink.add(json.encode({'type': 'auth', 'token': token}));
 
-      _channel!.stream.listen(
+      channel.stream.listen(
         (event) {
+          if (!identical(_channel, channel)) return;
           try {
             final data = json.decode(event as String) as Map<String, dynamic>;
             final type = data['type'] as String?;
 
             if (type == 'auth_ok') {
-              state = state.copyWith(isConnected: true);
+              _reconnectAttempt = 0;
+              state = state.copyWith(isConnected: true, isAuthError: false);
               return;
             } else if (type == 'auth_error') {
-              state = state.copyWith(isConnected: false);
+              state = state.copyWith(isConnected: false, isAuthError: true);
+              _triggerSessionExpired();
               return;
             }
 
@@ -310,10 +340,14 @@ class ChatNotifier extends StateNotifier<ChatState> {
           } catch (_) {}
         },
         onDone: () {
+          if (!identical(_channel, channel)) return;
+          _channel = null;
           state = state.copyWith(isConnected: false);
           _scheduleReconnect();
         },
         onError: (_) {
+          if (!identical(_channel, channel)) return;
+          _channel = null;
           state = state.copyWith(isConnected: false);
           _scheduleReconnect();
         },
@@ -348,7 +382,16 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
   void _scheduleReconnect() {
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(const Duration(seconds: 3), () {
+    final token = _getAuthToken();
+    if (token.isEmpty) return;
+    final delaySec = switch (_reconnectAttempt) {
+      0 => 3,
+      1 => 6,
+      2 => 12,
+      _ => 25,
+    };
+    _reconnectAttempt++;
+    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
       if (_myUserId != null && _myUserId!.isNotEmpty) {
         connect(_myUserId!);
       }
@@ -460,6 +503,21 @@ class ChatNotifier extends StateNotifier<ChatState> {
       }
 
       state = state.copyWith(availableUsers: users, isLoadingUsers: false);
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 401) {
+        _triggerSessionExpired();
+        return;
+      }
+      if (!isBackground) {
+        final bot = const RegisteredChatUser(
+          id: 'bot',
+          username: 'MusicMatch Бот 🤖',
+          email: 'bot@musicmatch.app',
+          isOnline: true,
+        );
+        state = state.copyWith(availableUsers: [bot], isLoadingUsers: false);
+      }
     } catch (_) {
       if (!isBackground) {
         final bot = const RegisteredChatUser(
@@ -551,6 +609,11 @@ class ChatNotifier extends StateNotifier<ChatState> {
         if (hasChanges) {
           state = state.copyWith(messagesByUserId: updatedMap);
         }
+      }
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 401 || code == 403) {
+        _triggerSessionExpired();
       }
     } catch (_) {
       // Игнорируем временные сетевые сбои
@@ -659,19 +722,38 @@ class ChatNotifier extends StateNotifier<ChatState> {
   Future<Map<String, dynamic>?> uploadChatAttachment({
     required String filename,
     required Uint8List bytes,
+    bool encrypt = true,
   }) async {
     final token = _getAuthToken();
     if (token.isEmpty) return null;
     try {
+      Uint8List uploadBytes = bytes;
+      String uploadFilename = filename;
+      String? fileKeyBase64;
+
+      if (encrypt) {
+        final enc = await _e2e.encryptFileBytes(bytes);
+        uploadBytes = enc.encryptedBytes;
+        uploadFilename = '${const Uuid().v4()}.enc';
+        fileKeyBase64 = enc.keyBase64;
+      }
+
       final formData = FormData.fromMap({
-        'file': MultipartFile.fromBytes(bytes, filename: filename),
+        'file': MultipartFile.fromBytes(uploadBytes, filename: uploadFilename),
       });
       final resp = await Dio(BaseOptions(baseUrl: baseUrl)).post(
         '/chat/upload',
         data: formData,
         options: Options(headers: {'Authorization': 'Bearer $token'}),
       );
-      return _decodeJsonMap(resp.data);
+      final result = _decodeJsonMap(resp.data);
+      if (result != null && encrypt && fileKeyBase64 != null) {
+        result['name'] = filename;
+        result['size'] = bytes.length;
+        result['e2e'] = true;
+        result['e2e_key'] = fileKeyBase64;
+      }
+      return result;
     } catch (_) {}
     return null;
   }

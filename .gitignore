@@ -49,6 +49,11 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
+# Runtime backend uploads & local SQLite data
+backend_go/chat_uploads/
+backend_go/uploads/
+backend_go/data/
+
 # Database files (contain user data and credentials)
 *.db
 *.db-wal

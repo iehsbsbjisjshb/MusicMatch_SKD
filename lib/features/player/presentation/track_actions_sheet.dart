@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/domain/track.dart';
+import '../../../core/presentation/app_toast.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/utils/web_actions.dart';
@@ -38,13 +39,7 @@ Future<void> downloadTrack(
       .getDownloadUrl(videoId, title: '${track.artist} - ${track.title}');
 
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Скачивание: ${track.title}'),
-        backgroundColor: const Color(0xFF7C4DFF),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    AppToast.info(context, 'Скачивание: ${track.title}');
   }
   await triggerFileDownload(url, filename);
 }
@@ -138,15 +133,12 @@ Future<void> showTrackOptionsSheet(
                         .read(likedTracksProvider.notifier)
                         .toggleLike(track);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            likedNow
-                                ? 'Добавлено в любимые: ${track.title}'
-                                : 'Удалено из любимых',
-                          ),
-                          duration: const Duration(seconds: 2),
-                        ),
+                      AppToast.like(
+                        context,
+                        likedNow
+                            ? 'Добавлено в любимые: ${track.title}'
+                            : 'Удалено из любимых',
+                        isLiked: likedNow,
                       );
                     }
                   },
@@ -207,15 +199,12 @@ Future<void> showTrackOptionsSheet(
                     final added =
                         cRef.read(playerProvider.notifier).addToQueue(track);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            added
-                                ? 'Трек добавлен в очередь'
-                                : 'Трек уже есть в очереди',
-                          ),
-                          duration: const Duration(seconds: 2),
-                        ),
+                      AppToast.show(
+                        context,
+                        added
+                            ? 'Трек добавлен в очередь'
+                            : 'Трек уже есть в очереди',
+                        type: added ? AppToastType.success : AppToastType.info,
                       );
                     }
                   },
@@ -237,12 +226,7 @@ Future<void> showTrackOptionsSheet(
                       ),
                     );
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Ссылка на трек скопирована'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
+                      AppToast.success(context, 'Ссылка на трек скопирована');
                     }
                   },
                 ),
@@ -359,12 +343,8 @@ class _ShareTrackSheet extends ConsumerWidget {
                         ),
                       );
                       if (context.mounted) {
+                        AppToast.success(context, 'Ссылка на трек скопирована');
                         Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Ссылка на трек скопирована'),
-                          ),
-                        );
                       }
                     },
                   ),
@@ -444,21 +424,16 @@ class _ShareTrackSheet extends ConsumerWidget {
                               );
                           if (context.mounted) {
                             final router = GoRouter.of(context);
-                            final messenger = ScaffoldMessenger.of(context);
-                            Navigator.pop(context);
-                            messenger.showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Трек отправлен пользователю ${peer.username}',
-                                ),
-                                action: SnackBarAction(
-                                  label: 'Открыть чат',
-                                  onPressed: () => router.push(
-                                    '/chat/${peer.id}?name=${Uri.encodeComponent(peer.username)}',
-                                  ),
-                                ),
+                            AppToast.show(
+                              context,
+                              'Трек отправлен пользователю ${peer.username}',
+                              type: AppToastType.success,
+                              actionLabel: 'Открыть чат',
+                              onAction: () => router.push(
+                                '/chat/${peer.id}?name=${Uri.encodeComponent(peer.username)}',
                               ),
                             );
+                            Navigator.pop(context);
                           }
                         },
                         child: const Text('Отправить'),

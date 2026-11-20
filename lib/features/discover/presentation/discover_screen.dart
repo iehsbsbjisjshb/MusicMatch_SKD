@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/domain/user.dart';
 import '../../../core/presentation/liquid_glass.dart';
+import '../../../core/presentation/music_animations.dart';
 import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
 import 'likes_received_sheet.dart';
@@ -519,17 +520,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               // Карточки для свайпа
               Expanded(
                 child: _isLoading
-                    ? const Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            CircularProgressIndicator(color: Color(0xFF7C4DFF), strokeWidth: 2.5),
-                            SizedBox(height: 16),
-                            Text('Ищем анкеты со схожим музыкальным вкусом...',
-                                style: TextStyle(color: Colors.white60, fontSize: 13)),
-                          ],
-                        ),
-                      )
+                    ? const Center(child: DiscoverRadarLoader())
                     : _errorMessage != null
                         ? Center(
                             child: Padding(
@@ -1013,7 +1004,7 @@ class _TinderActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: GestureDetector(
+      child: TapScaleButton(
         onTap: onTap,
         child: Container(
           width: size,

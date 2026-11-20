@@ -19,6 +19,23 @@ Future<bool> triggerFileDownload(String url, String filename) async {
   }
 }
 
+Future<bool> triggerBytesDownload(Uint8List bytes, String filename) async {
+  try {
+    final blob = html.Blob([bytes]);
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    final anchor = html.AnchorElement(href: url)
+      ..setAttribute('download', filename)
+      ..style.display = 'none';
+    html.document.body?.append(anchor);
+    anchor.click();
+    anchor.remove();
+    html.Url.revokeObjectUrl(url);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<PickedFileResult?> pickFileBytes({required String accept}) {
   final completer = Completer<PickedFileResult?>();
   final input = html.FileUploadInputElement()

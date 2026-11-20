@@ -7,9 +7,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/domain/user.dart';
+import '../../../core/presentation/music_animations.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/e2e_service.dart';
@@ -191,13 +193,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       children: [
                         if (isPeerTyping) ...[
                           const Text(
-                            'печатает...',
+                            'печатает',
                             style: TextStyle(
                               fontSize: 11,
                               color: Color(0xFF00E5FF),
                               fontWeight: FontWeight.w500,
                             ),
                           ),
+                          const SizedBox(width: 4),
+                          const TypingDotsIndicator(),
                         ] else ...[
                           Icon(
                             chatState.isConnected ? Icons.lock : Icons.lock_open,
@@ -206,10 +210,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ),
                           const SizedBox(width: 3),
                           Text(
-                            chatState.isConnected ? 'E2E зашифровано' : 'Нет соединения',
+                            chatState.isConnected
+                                ? 'E2E зашифровано'
+                                : (chatState.isAuthError
+                                    ? 'Сессия истекла'
+                                    : 'Подключение...'),
                             style: TextStyle(
                               fontSize: 10,
-                              color: chatState.isConnected ? const Color(0xFF03DAC6) : Colors.orange,
+                              color: chatState.isConnected
+                                  ? const Color(0xFF03DAC6)
+                                  : (chatState.isAuthError ? Colors.orange : Colors.white54),
                             ),
                           ),
                         ],
@@ -245,53 +255,71 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           constraints: const BoxConstraints(maxWidth: 680),
           child: Column(
             children: [
-              // Информационный баннер E2E / статус соединения
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-                color: const Color(0xFF12121A),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      chatState.isConnected ? Icons.lock_outline : Icons.wifi_off,
-                      size: 11,
-                      color: chatState.isConnected ? Colors.white38 : Colors.orange,
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        chatState.isConnected
-                            ? (isBot
-                                ? 'Тестовый чат с ботом через Go WebSocket relay'
-                                : 'Сообщения передаются в реальном времени через Go сервер')
-                            : 'Соединение потеряно — переподключение...',
-                        style: TextStyle(
-                          color: chatState.isConnected ? Colors.white38 : Colors.orange,
-                          fontSize: 10,
+              // Информационный баннер E2E / истёкшей сессии
+              if (chatState.isAuthError)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 14),
+                  color: Colors.orange.withValues(alpha: 0.14),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.lock_reset, size: 14, color: Colors.orange),
+                      const SizedBox(width: 8),
+                      const Flexible(
+                        child: Text(
+                          'Сессия устарела после обновления сервера. Войдите в аккаунт заново.',
+                          style: TextStyle(color: Colors.orange, fontSize: 11.5),
                         ),
                       ),
-                    ),
-                    if (!chatState.isConnected) ...[
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: () {
-                          final myId = ref.read(myUserIdProvider);
-                          ref.read(chatProvider.notifier).connect(myId);
+                      const SizedBox(width: 10),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          backgroundColor: Colors.orange.withValues(alpha: 0.2),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          minimumSize: Size.zero,
+                        ),
+                        onPressed: () {
+                          ref.read(authServiceProvider).logout();
+                          ref.read(authUserProvider.notifier).state = null;
+                          context.go('/login');
                         },
                         child: const Text(
-                          'Повторить',
-                          style: TextStyle(
-                            color: Color(0xFF7C4DFF),
+                          'Войти',
+                          style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (chatState.isConnected)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+                  color: const Color(0xFF12121A),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.lock_outline,
+                        size: 11,
+                        color: Colors.white38,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          isBot
+                              ? 'Тестовый чат с ботом через Go WebSocket relay'
+                              : 'Сообщения передаются в реальном времени (E2E)',
+                          style: const TextStyle(
+                            color: Colors.white38,
                             fontSize: 10,
-                            decoration: TextDecoration.underline,
                           ),
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
-              ),
 
               // Список сообщений
               Expanded(
@@ -321,10 +349,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         itemCount: messages.length,
                         itemBuilder: (context, index) {
                           final msg = messages[index];
-                          return _MessageBubble(
-                            message: msg,
-                            peerName: widget.userName,
-                            onReply: () => setState(() => _replyToMessage = msg),
+                          return AnimatedMessageEntrance(
+                            key: ValueKey('anim_${msg.id}'),
+                            isMe: msg.senderId == 'me',
+                            child: _MessageBubble(
+                              message: msg,
+                              peerName: widget.userName,
+                              onReply: () => setState(() => _replyToMessage = msg),
+                            ),
                           );
                         },
                       ),
@@ -390,6 +422,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               _ChatInputBar(
                 controller: _messageController,
                 isConnected: chatState.isConnected,
+                isAuthError: chatState.isAuthError,
                 isUploading: _isUploadingAttachment,
                 onAttach: () => _openAttachmentMenu(context),
                 onSend: _sendMessage,
@@ -936,6 +969,7 @@ class _MessageBubble extends StatelessWidget {
 class _ChatInputBar extends StatelessWidget {
   final TextEditingController controller;
   final bool isConnected;
+  final bool isAuthError;
   final bool isUploading;
   final VoidCallback onAttach;
   final VoidCallback onSend;
@@ -943,6 +977,7 @@ class _ChatInputBar extends StatelessWidget {
   const _ChatInputBar({
     required this.controller,
     required this.isConnected,
+    this.isAuthError = false,
     required this.isUploading,
     required this.onAttach,
     required this.onSend,
@@ -980,7 +1015,11 @@ class _ChatInputBar extends StatelessWidget {
               style: const TextStyle(color: Colors.white, fontSize: 13),
               enabled: isConnected,
               decoration: InputDecoration(
-                hintText: isConnected ? 'Сообщение...' : 'Подключение к серверу...',
+                hintText: isConnected
+                    ? 'Сообщение...'
+                    : (isAuthError
+                        ? 'Сессия истекла — войдите заново'
+                        : 'Подключение к серверу...'),
                 hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
                 filled: true,
                 isDense: true,

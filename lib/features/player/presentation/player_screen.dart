@@ -11,6 +11,8 @@ import 'liked_tracks_provider.dart';
 import 'track_actions_sheet.dart';
 import 'vinyl_disc_widget.dart';
 import '../../../core/presentation/liquid_glass.dart';
+import '../../../core/presentation/music_animations.dart';
+import '../../../core/presentation/streaming_logos.dart';
 
 class PlayerScreen extends ConsumerWidget {
   const PlayerScreen({super.key});
@@ -106,13 +108,20 @@ class PlayerScreen extends ConsumerWidget {
                                       borderRadius: BorderRadius.circular(6),
                                       border: Border.all(color: const Color(0xFFFF5500).withValues(alpha: 0.6), width: 0.8),
                                     ),
-                                    child: const Text(
-                                      'SoundCloud',
-                                      style: TextStyle(
-                                        color: Color(0xFFFF7733),
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        StreamingLogo(source: 'soundcloud', size: 12),
+                                        SizedBox(width: 5),
+                                        Text(
+                                          'SoundCloud',
+                                          style: TextStyle(
+                                            color: Color(0xFFFF7733),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ] else if (track.source == 'spotify') ...[
@@ -124,13 +133,20 @@ class PlayerScreen extends ConsumerWidget {
                                       borderRadius: BorderRadius.circular(6),
                                       border: Border.all(color: const Color(0xFF1DB954).withValues(alpha: 0.6), width: 0.8),
                                     ),
-                                    child: const Text(
-                                      'Spotify',
-                                      style: TextStyle(
-                                        color: Color(0xFF1ED760),
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        StreamingLogo(source: 'spotify', size: 12),
+                                        SizedBox(width: 5),
+                                        Text(
+                                          'Spotify',
+                                          style: TextStyle(
+                                            color: Color(0xFF1ED760),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ] else ...[
@@ -142,13 +158,20 @@ class PlayerScreen extends ConsumerWidget {
                                       borderRadius: BorderRadius.circular(6),
                                       border: Border.all(color: const Color(0xFFFF3333).withValues(alpha: 0.5), width: 0.8),
                                     ),
-                                    child: const Text(
-                                      'YouTube Music',
-                                      style: TextStyle(
-                                        color: Color(0xFFFF5555),
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        StreamingLogo(source: 'youtube', size: 12),
+                                        SizedBox(width: 5),
+                                        Text(
+                                          'YouTube Music',
+                                          style: TextStyle(
+                                            color: Color(0xFFFF5555),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ],
@@ -173,15 +196,9 @@ class PlayerScreen extends ConsumerWidget {
                           final isLiked = cRef.watch(
                             likedTracksProvider.select((s) => s.isTrackLiked(track)),
                           );
-                          return IconButton(
-                            icon: Icon(
-                              isLiked ? Icons.favorite : Icons.favorite_border,
-                              color: isLiked
-                                  ? Colors.pinkAccent
-                                  : Colors.white54,
-                              size: 24,
-                            ),
-                            tooltip: isLiked ? 'Убрать из любимых' : 'Нравится',
+                          return AnimatedLikeButton(
+                            isLiked: isLiked,
+                            iconSize: 24,
                             onPressed: () => cRef
                                 .read(likedTracksProvider.notifier)
                                 .toggleLike(track),

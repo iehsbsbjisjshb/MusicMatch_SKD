@@ -99,5 +99,21 @@ class AppTheme {
         elevation: 0,
       ),
     ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: const Color(0xF0151328),
+      contentTextStyle: const TextStyle(
+        color: Colors.white,
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+      ),
+      actionTextColor: _secondaryColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: glassBorderColor, width: 1),
+      ),
+      elevation: 10,
+      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 76),
+    ),
   );
 }

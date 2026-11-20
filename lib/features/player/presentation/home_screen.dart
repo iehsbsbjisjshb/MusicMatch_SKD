@@ -9,6 +9,8 @@ import 'package:go_router/go_router.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/domain/track.dart';
+import '../../../core/presentation/music_animations.dart';
+import '../../../core/presentation/streaming_logos.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/presentation/server_settings_dialog.dart';
@@ -599,8 +601,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               if (_searchLoading)
                 const SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 40),
-                    child: Center(child: CircularProgressIndicator()),
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: HomeVerticalFeedSkeleton(count: 6),
                   ),
                 )
               else if (_searchError != null)
@@ -771,12 +773,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   if (snap.hasError || (snap.hasData && snap.data!.isEmpty)) {
                     return _RetryTracksWidget(onRetry: () => setState(_loadData));
                   }
-                  return const SizedBox(
-                    height: 148,
-                    child: Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  );
+                  return const HomeHorizontalFeedSkeleton();
                 },
               ),
             ),
@@ -788,8 +785,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
                   child: Row(
                     children: [
+                      StreamingLogo(source: 'soundcloud', size: 18),
+                      SizedBox(width: 8),
                       Text(
-                        '☁️ SoundCloud: Phonk & Underground',
+                        'SoundCloud: Phonk & Underground',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 15,
@@ -820,19 +819,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      _selectedSource == 'all'
-                          ? '✨ Смешанные рекомендации'
-                          : _selectedSource == 'spotify'
-                              ? '🟢 Spotify: Топ чарты'
-                              : _selectedSource == 'soundcloud'
-                                  ? '🟠 SoundCloud: Трендовое'
-                                  : '🔴 YouTube Music: Хиты',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        StreamingLogo(source: _selectedSource, size: 18),
+                        const SizedBox(width: 8),
+                        Text(
+                          _selectedSource == 'all'
+                              ? 'Смешанные рекомендации'
+                              : _selectedSource == 'spotify'
+                                  ? 'Spotify: Топ чарты'
+                                  : _selectedSource == 'soundcloud'
+                                      ? 'SoundCloud: Трендовое'
+                                      : 'YouTube Music: Хиты',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
                     ),
                     const Text(
                       'Все треки',
@@ -863,10 +869,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 }
                 return const SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: HomeVerticalFeedSkeleton(count: 6),
                   ),
                 );
               },
@@ -895,20 +899,16 @@ class _PlatformBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     Color color;
     String label;
-    IconData icon;
 
     if (source == 'soundcloud') {
       color = const Color(0xFFFF5500);
       label = 'SoundCloud';
-      icon = Icons.cloud_outlined;
     } else if (source == 'spotify') {
       color = const Color(0xFF1ED760);
       label = 'Spotify';
-      icon = Icons.graphic_eq;
     } else {
       color = const Color(0xFFFF4444);
       label = 'YouTube';
-      icon = Icons.play_circle_outline;
     }
 
     if (isMini) {
@@ -922,8 +922,8 @@ class _PlatformBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 9),
-            const SizedBox(width: 3),
+            StreamingLogo(source: source, size: 10),
+            const SizedBox(width: 4),
             Text(
               label,
               style: TextStyle(
@@ -945,13 +945,20 @@ class _PlatformBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         border: Border.all(color: color.withValues(alpha: 0.55), width: 0.8),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 9.5,
-          fontWeight: FontWeight.w600,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StreamingLogo(source: source, size: 10),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -970,69 +977,219 @@ class _StreamingSourceSelector extends StatelessWidget {
   });
 
   static const _sources = [
-    ('⚡', 'Все стриминги (Микс)', 'all'),
-    ('❤️', 'Любимые', 'liked'),
-    ('🟢', 'Spotify Hits', 'spotify'),
-    ('🟠', 'SoundCloud', 'soundcloud'),
-    ('🔴', 'YouTube Music', 'youtube'),
+    ('Все стриминги (Микс)', 'all'),
+    ('Любимые', 'liked'),
+    ('Spotify Hits', 'spotify'),
+    ('SoundCloud', 'soundcloud'),
+    ('YouTube Music', 'youtube'),
   ];
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       height: 38,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        itemCount: _sources.length,
-        itemBuilder: (context, index) {
-          final item = _sources[index];
-          final isSelected = selectedSource == item.$3;
+      child: _HorizontalScrollControls(
+        arrowTop: 5,
+        arrowSize: 28,
+        builder: (controller) => ListView.builder(
+          controller: controller,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          itemCount: _sources.length,
+          itemBuilder: (context, index) {
+            final item = _sources[index];
+            final isSelected = selectedSource == item.$2;
 
-          return GestureDetector(
-            onTap: () => onSourceChanged(item.$3),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? const Color(0xFF7C4DFF).withValues(alpha: 0.32)
-                    : Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
+            return GestureDetector(
+              onTap: () => onSourceChanged(item.$2),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
                   color: isSelected
-                      ? const Color(0xFF00E5FF)
-                      : Colors.white.withValues(alpha: 0.12),
-                  width: isSelected ? 1.5 : 1.0,
-                ),
-                boxShadow: isSelected
-                    ? [
-                        BoxShadow(
-                          color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        )
-                      ]
-                    : null,
-              ),
-              child: Row(
-                children: [
-                  Text(item.$1, style: const TextStyle(fontSize: 12)),
-                  const SizedBox(width: 6),
-                  Text(
-                    item.$2,
-                    style: TextStyle(
-                      color: isSelected ? Colors.white : Colors.white70,
-                      fontSize: 12,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                    ),
+                      ? const Color(0xFF7C4DFF).withValues(alpha: 0.32)
+                      : Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: isSelected
+                        ? const Color(0xFF00E5FF)
+                        : Colors.white.withValues(alpha: 0.12),
+                    width: isSelected ? 1.5 : 1.0,
                   ),
-                ],
+                  boxShadow: isSelected
+                      ? [
+                          BoxShadow(
+                            color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
+                            blurRadius: 10,
+                            offset: const Offset(0, 2),
+                          )
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  children: [
+                    StreamingLogo(source: item.$2, size: 17),
+                    const SizedBox(width: 7),
+                    Text(
+                      item.$1,
+                      style: TextStyle(
+                        color: isSelected ? Colors.white : Colors.white70,
+                        fontSize: 12,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+// -----------------------------------------------------------
+// Обёртка для горизонтальных списков: добавляет кнопки < и > при переполнении
+// -----------------------------------------------------------
+class _HorizontalScrollControls extends StatefulWidget {
+  final Widget Function(ScrollController controller) builder;
+  final double arrowTop;
+  final double arrowSize;
+
+  const _HorizontalScrollControls({
+    required this.builder,
+    this.arrowTop = 38,
+    this.arrowSize = 32,
+  });
+
+  @override
+  State<_HorizontalScrollControls> createState() =>
+      _HorizontalScrollControlsState();
+}
+
+class _HorizontalScrollControlsState extends State<_HorizontalScrollControls> {
+  final ScrollController _controller = ScrollController();
+  bool _canScrollLeft = false;
+  bool _canScrollRight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_updateArrows);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateArrows());
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_updateArrows);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _updateArrows() {
+    if (!mounted || !_controller.hasClients) return;
+    final pos = _controller.position;
+    final left = pos.pixels > 4;
+    final right = pos.pixels < pos.maxScrollExtent - 4;
+    if (left != _canScrollLeft || right != _canScrollRight) {
+      setState(() {
+        _canScrollLeft = left;
+        _canScrollRight = right;
+      });
+    }
+  }
+
+  void _scrollBy(double delta) {
+    if (!_controller.hasClients) return;
+    final pos = _controller.position;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    _controller.animateTo(
+      target,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _updateArrows());
+        return false;
+      },
+      child: Stack(
+        children: [
+          widget.builder(_controller),
+          if (_canScrollLeft)
+            Positioned(
+              left: 6,
+              top: widget.arrowTop,
+              child: _ScrollArrowButton(
+                icon: Icons.chevron_left_rounded,
+                size: widget.arrowSize,
+                onTap: () => _scrollBy(-260),
               ),
             ),
-          );
-        },
+          if (_canScrollRight)
+            Positioned(
+              right: 6,
+              top: widget.arrowTop,
+              child: _ScrollArrowButton(
+                icon: Icons.chevron_right_rounded,
+                size: widget.arrowSize,
+                onTap: () => _scrollBy(260),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScrollArrowButton extends StatelessWidget {
+  final IconData icon;
+  final double size;
+  final VoidCallback onTap;
+
+  const _ScrollArrowButton({
+    required this.icon,
+    required this.size,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(size),
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xD916142A),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.22),
+              width: 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.45),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Icon(
+            icon,
+            color: Colors.white,
+            size: size * 0.68,
+          ),
+        ),
       ),
     );
   }
@@ -1050,10 +1207,14 @@ class _HorizontalTrackList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return SizedBox(
       height: 152,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        itemCount: tracks.length,
+      child: _HorizontalScrollControls(
+        arrowTop: 38,
+        arrowSize: 32,
+        builder: (controller) => ListView.builder(
+          controller: controller,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          itemCount: tracks.length,
         itemBuilder: (context, index) {
           final track = tracks[index];
           return GestureDetector(
@@ -1141,6 +1302,7 @@ class _HorizontalTrackList extends ConsumerWidget {
             ),
           );
         },
+        ),
       ),
     );
   }
@@ -1212,8 +1374,8 @@ class _TrackTile extends ConsumerWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (isCurrentTrack && playerState.isPlaying)
-            const Icon(Icons.equalizer, color: Color(0xFF7C4DFF), size: 16),
+          if (isCurrentTrack)
+            MiniEqualizerBars(isPlaying: playerState.isPlaying, size: 15),
           const SizedBox(width: 6),
           Text(
             _formatDuration(track.duration),
@@ -1224,15 +1386,9 @@ class _TrackTile extends ConsumerWidget {
               final isLiked = cRef.watch(
                 likedTracksProvider.select((s) => s.isTrackLiked(track)),
               );
-              return IconButton(
+              return AnimatedLikeButton(
+                isLiked: isLiked,
                 iconSize: 18,
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                tooltip: isLiked ? 'Убрать из любимых' : 'Нравится',
-                icon: Icon(
-                  isLiked ? Icons.favorite : Icons.favorite_border,
-                  color: isLiked ? Colors.pinkAccent : Colors.white54,
-                ),
                 onPressed: () =>
                     cRef.read(likedTracksProvider.notifier).toggleLike(track),
               );

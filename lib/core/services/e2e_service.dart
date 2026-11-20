@@ -12,6 +12,7 @@
 
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -325,6 +326,60 @@ class E2EService {
       chunks.add(numStr);
     }
     return chunks.join(' ');
+  }
+
+  // -----------------------------------------------------------
+  // E2E шифрование и расшифровка бинарных файлов (фото / документы)
+  // Формат: [12 байт nonce] + [ciphertext] + [16 байт MAC]
+  // -----------------------------------------------------------
+  Future<({Uint8List encryptedBytes, String keyBase64})> encryptFileBytes(
+    Uint8List plainBytes,
+  ) async {
+    final secretKey = await _aesgcm.newSecretKey();
+    final keyBytes = await secretKey.extractBytes();
+    final nonce = _aesgcm.newNonce();
+    final box = await _aesgcm.encrypt(
+      plainBytes,
+      secretKey: secretKey,
+      nonce: nonce,
+    );
+
+    final out = Uint8List(
+      nonce.length + box.cipherText.length + box.mac.bytes.length,
+    );
+    out.setRange(0, nonce.length, nonce);
+    out.setRange(
+      nonce.length,
+      nonce.length + box.cipherText.length,
+      box.cipherText,
+    );
+    out.setRange(
+      nonce.length + box.cipherText.length,
+      out.length,
+      box.mac.bytes,
+    );
+
+    return (encryptedBytes: out, keyBase64: base64.encode(keyBytes));
+  }
+
+  Future<Uint8List> decryptFileBytes(
+    Uint8List encryptedBytes, {
+    required String keyBase64,
+  }) async {
+    if (encryptedBytes.length < 28) {
+      throw Exception('Повреждённый зашифрованный файл');
+    }
+    final nonce = encryptedBytes.sublist(0, 12);
+    final mac = Mac(encryptedBytes.sublist(encryptedBytes.length - 16));
+    final cipherText = encryptedBytes.sublist(12, encryptedBytes.length - 16);
+    final secretKey = await _aesgcm.newSecretKeyFromBytes(
+      base64.decode(keyBase64),
+    );
+    final plain = await _aesgcm.decrypt(
+      SecretBox(cipherText, nonce: nonce, mac: mac),
+      secretKey: secretKey,
+    );
+    return Uint8List.fromList(plain);
   }
 
   // -----------------------------------------------------------
