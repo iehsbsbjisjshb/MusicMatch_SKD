@@ -1,0 +1,24 @@
+{
+  "name": "musicmatch-discord-bot",
+  "version": "1.0.0",
+  "description": "Production Discord Voice Music Bot for MusicMatch (DAVE E2EE compliant)",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "check": "node --check src/index.js src/config.js src/musicApi.js src/queueManager.js src/voiceEngine.js src/embeds.js src/bridge.js src/commands.js"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "@snazzah/davey": "^0.1.12",
+    "discord.js": "^14.25.1",
+    "libsodium-wrappers": "^0.8.4",
+    "opusscript": "^0.0.8",
+    "prism-media": "^1.3.5"
+  }
+}

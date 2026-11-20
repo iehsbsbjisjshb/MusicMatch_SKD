@@ -1,0 +1,969 @@
+import crypto from 'node:crypto';
+import {
+  EmbedBuilder,
+  MessageFlags,
+  SlashCommandBuilder,
+} from 'discord.js';
+import { config } from './config.js';
+import {
+  COLOR_BLURPLE,
+  COLOR_CYAN,
+  COLOR_ERROR,
+  COLOR_SUCCESS,
+  buildHelpEmbed,
+  buildNowPlayingEmbed,
+  buildPlayerControls,
+  buildPlaylistSelectComponents,
+  buildQueueEmbed,
+  buildSearchSelectComponents,
+  formatDuration,
+} from './embeds.js';
+import { getTrending, resolveQueryOrUrl, searchTracks } from './musicApi.js';
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+export function buildSlashCommands() {
+  return [
+    new SlashCommandBuilder()
+      .setName('play')
+      .setDescription('Включить трек по названию или ссылке (YouTube / Spotify / SoundCloud)')
+      .addStringOption((opt) =>
+        opt
+          .setName('query')
+          .setDescription('Название трека, исполнитель или ссылка')
+          .setRequired(true)
+      )
+      .addBooleanOption((opt) =>
+        opt
+          .setName('play_now')
+          .setDescription('Включить немедленно, не дожидаясь очереди')
+          .setRequired(false)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('search')
+      .setDescription('Найти треки в MusicMatch и выбрать нужный из списка')
+      .addStringOption((opt) =>
+        opt
+          .setName('query')
+          .setDescription('Поисковый запрос')
+          .setRequired(true)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('trending')
+      .setDescription('Показать популярные треки MusicMatch')
+      .addStringOption((opt) =>
+        opt
+          .setName('source')
+          .setDescription('Источник чарта')
+          .setRequired(false)
+          .addChoices(
+            { name: 'Все источники', value: 'all' },
+            { name: 'YouTube', value: 'youtube' },
+            { name: 'Spotify', value: 'spotify' },
+            { name: 'SoundCloud', value: 'soundcloud' }
+          )
+      )
+      .addBooleanOption((opt) =>
+        opt
+          .setName('play_all')
+          .setDescription('Сразу добавить подборку в очередь')
+          .setRequired(false)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('skip')
+      .setDescription('Пропустить текущий трек'),
+
+    new SlashCommandBuilder()
+      .setName('previous')
+      .setDescription('Вернуться к предыдущему треку'),
+
+    new SlashCommandBuilder()
+      .setName('pause')
+      .setDescription('Поставить воспроизведение на паузу'),
+
+    new SlashCommandBuilder()
+      .setName('resume')
+      .setDescription('Продолжить воспроизведение'),
+
+    new SlashCommandBuilder()
+      .setName('stop')
+      .setDescription('Остановить воспроизведение и очистить очередь'),
+
+    new SlashCommandBuilder()
+      .setName('join')
+      .setDescription('Подключить бота к вашему голосовому каналу'),
+
+    new SlashCommandBuilder()
+      .setName('leave')
+      .setDescription('Отключить бота от голосового канала'),
+
+    new SlashCommandBuilder()
+      .setName('queue')
+      .setDescription('Показать текущую очередь треков')
+      .addIntegerOption((opt) =>
+        opt
+          .setName('page')
+          .setDescription('Номер страницы очереди')
+          .setMinValue(1)
+          .setRequired(false)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('nowplaying')
+      .setDescription('Показать текущий трек и пульт управления'),
+
+    new SlashCommandBuilder()
+      .setName('volume')
+      .setDescription('Изменить громкость плеера (0–200%)')
+      .addIntegerOption((opt) =>
+        opt
+          .setName('level')
+          .setDescription('Уровень громкости от 0 до 200')
+          .setMinValue(0)
+          .setMaxValue(200)
+          .setRequired(true)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('loop')
+      .setDescription('Выбрать режим повтора')
+      .addStringOption((opt) =>
+        opt
+          .setName('mode')
+          .setDescription('Режим повтора')
+          .setRequired(true)
+          .addChoices(
+            { name: 'Выкл (off)', value: 'off' },
+            { name: 'Текущий трек (track)', value: 'track' },
+            { name: 'Вся очередь (queue)', value: 'queue' }
+          )
+      ),
+
+    new SlashCommandBuilder()
+      .setName('shuffle')
+      .setDescription('Перемешать треки в очереди'),
+
+    new SlashCommandBuilder()
+      .setName('remove')
+      .setDescription('Удалить трек из очереди по номеру')
+      .addIntegerOption((opt) =>
+        opt
+          .setName('position')
+          .setDescription('Номер трека в очереди (начиная с 1)')
+          .setMinValue(1)
+          .setRequired(true)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('clear')
+      .setDescription('Очистить предстоящую очередь (текущий трек продолжит играть)'),
+
+    new SlashCommandBuilder()
+      .setName('link')
+      .setDescription('Привязать аккаунт MusicMatch по одноразовому коду из Профиля')
+      .addStringOption((opt) =>
+        opt
+          .setName('code')
+          .setDescription('Код привязки, например MM-4K9X2P')
+          .setRequired(true)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('unlink')
+      .setDescription('Отвязать аккаунт MusicMatch от вашего Discord'),
+
+    new SlashCommandBuilder()
+      .setName('likes')
+      .setDescription('Включить ваши любимые треки из MusicMatch'),
+
+    new SlashCommandBuilder()
+      .setName('playlist')
+      .setDescription('Выбрать и включить ваш плейлист из MusicMatch'),
+
+    new SlashCommandBuilder()
+      .setName('help')
+      .setDescription('Показать список всех команд MusicMatch Discord Bot'),
+  ];
+}
+
+export function getSlashCommandsJson() {
+  return buildSlashCommands().map((cmd) => cmd.toJSON());
+}
+
+export class InteractionRouter {
+  constructor({
+    voiceEngine,
+    bridge,
+    apiUrl = config.musicmatchApiUrl,
+    appUrl = config.appPublicUrl,
+  }) {
+    this.voiceEngine = voiceEngine;
+    this.bridge = bridge;
+    this.apiUrl = apiUrl;
+    this.appUrl = appUrl;
+    this.searchCache = new Map();
+    this.playlistCache = new Map();
+  }
+
+  _pruneCache(map) {
+    const now = Date.now();
+    for (const [k, v] of map.entries()) {
+      if (v.expiresAt <= now) {
+        map.delete(k);
+      }
+    }
+  }
+
+  _storeSearch(tracks, userId) {
+    this._pruneCache(this.searchCache);
+    const token = crypto.randomBytes(6).toString('hex');
+    this.searchCache.set(token, {
+      tracks,
+      userId,
+      expiresAt: Date.now() + CACHE_TTL_MS,
+    });
+    return token;
+  }
+
+  _storePlaylists(playlists, userId) {
+    this._pruneCache(this.playlistCache);
+    const token = crypto.randomBytes(6).toString('hex');
+    this.playlistCache.set(token, {
+      playlists,
+      userId,
+      expiresAt: Date.now() + CACHE_TTL_MS,
+    });
+    return token;
+  }
+
+  async _replyEphemeral(interaction, content) {
+    const payload = { content, flags: MessageFlags.Ephemeral };
+    if (interaction.deferred || interaction.replied) {
+      return interaction.followUp(payload);
+    }
+    return interaction.reply(payload);
+  }
+
+  _getMemberVoiceChannel(interaction) {
+    return interaction.member?.voice?.channel || null;
+  }
+
+  _checkSameVoiceChannel(interaction, { requireBotConnected = true } = {}) {
+    const userVc = this._getMemberVoiceChannel(interaction);
+    if (!userVc) {
+      return {
+        ok: false,
+        error: '🔊 Сначала зайдите в голосовой канал!',
+      };
+    }
+    const botChannelId = this.voiceEngine.getGuildChannelId(interaction.guildId);
+    if (requireBotConnected && !botChannelId) {
+      return {
+        ok: false,
+        error: 'Бот сейчас не находится в голосовом канале.',
+      };
+    }
+    if (botChannelId && botChannelId !== userVc.id) {
+      return {
+        ok: false,
+        error: '🔊 Вы должны находиться в том же голосовом канале, что и бот!',
+      };
+    }
+    return { ok: true, voiceChannel: userVc };
+  }
+
+  async handleInteraction(interaction) {
+    try {
+      if (interaction.isChatInputCommand()) {
+        await this.handleSlashCommand(interaction);
+      } else if (interaction.isButton()) {
+        await this.handleButton(interaction);
+      } else if (interaction.isStringSelectMenu()) {
+        await this.handleSelectMenu(interaction);
+      }
+    } catch (err) {
+      console.error('[Commands] Interaction error:', err);
+      const message = `❌ Произошла ошибка: ${err?.message || 'неизвестная ошибка'}`;
+      try {
+        if (interaction.deferred) {
+          await interaction.editReply({ content: message, embeds: [], components: [] });
+        } else if (interaction.replied) {
+          await interaction.followUp({ content: message, flags: MessageFlags.Ephemeral });
+        } else {
+          await interaction.reply({ content: message, flags: MessageFlags.Ephemeral });
+        }
+      } catch {
+        // interaction expired or already handled
+      }
+    }
+  }
+
+  async handleSlashCommand(interaction) {
+    const name = interaction.commandName;
+
+    if (name === 'help') {
+      await interaction.reply({
+        embeds: [buildHelpEmbed(this.appUrl)],
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    if (name === 'link') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const code = interaction.options.getString('code', true).trim();
+      try {
+        const res = await this.bridge.consumeLink({
+          code,
+          discordUserId: interaction.user.id,
+          discordUsername: interaction.user.tag || interaction.user.username,
+          guildId: interaction.guildId || '',
+          guildName: interaction.guild?.name || '',
+        });
+        const embed = new EmbedBuilder()
+          .setColor(COLOR_SUCCESS)
+          .setTitle('✅ Аккаунт MusicMatch успешно привязан!')
+          .setDescription(
+            `Ваш Discord связан с аккаунтом **${res.username || 'MusicMatch'}**.\nТеперь вы можете запускать треки прямо с сайта и использовать \`/likes\` и \`/playlist\`!`
+          );
+        await interaction.editReply({ embeds: [embed] });
+      } catch (err) {
+        const embed = new EmbedBuilder()
+          .setColor(COLOR_ERROR)
+          .setTitle('❌ Не удалось привязать аккаунт')
+          .setDescription(err?.message || 'Код недействителен или истёк.');
+        await interaction.editReply({ embeds: [embed] });
+      }
+      return;
+    }
+
+    if (name === 'unlink') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      try {
+        await this.bridge.unlinkUser(interaction.user.id);
+        await interaction.editReply({
+          content: '✅ Аккаунт MusicMatch успешно отвязан от вашего Discord.',
+        });
+      } catch (err) {
+        await interaction.editReply({
+          content: `❌ Не удалось отвязать аккаунт: ${err?.message || 'ошибка сервера'}`,
+        });
+      }
+      return;
+    }
+
+    if (!interaction.inGuild()) {
+      await this._replyEphemeral(interaction, 'Эта команда доступна только на сервере Discord.');
+      return;
+    }
+
+    const guildId = interaction.guildId;
+    const requester = interaction.member?.displayName || interaction.user.username;
+
+    switch (name) {
+      case 'join': {
+        const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: false });
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        await interaction.deferReply();
+        await this.voiceEngine.ensureConnection(check.voiceChannel, interaction.channelId);
+        await interaction.editReply({
+          content: `🔊 Подключился к голосовому каналу **${check.voiceChannel.name}**! Используйте \`/play\`, чтобы включить музыку.`,
+        });
+        return;
+      }
+
+      case 'leave': {
+        const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: true });
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.leave(guildId);
+        await interaction.reply({ content: res.message });
+        return;
+      }
+
+      case 'play': {
+        const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: false });
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        await interaction.deferReply();
+
+        const query = interaction.options.getString('query', true);
+        const playNow = interaction.options.getBoolean('play_now') || false;
+
+        const tracks = await resolveQueryOrUrl(query, {
+          apiUrl: this.apiUrl,
+          limit: 5,
+          requestedBy: requester,
+        });
+        if (!tracks.length) {
+          await interaction.editReply({
+            content: `🔍 По запросу **${query}** ничего не найдено.`,
+          });
+          return;
+        }
+
+        const track = tracks[0];
+        const res = await this.voiceEngine.playTrack(check.voiceChannel, track, {
+          playNow,
+          textChannelId: interaction.channelId,
+        });
+
+        if (res.startedImmediately) {
+          await interaction.editReply({
+            embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+            components: buildPlayerControls(res.queue),
+          });
+        } else {
+          const addedEmbed = new EmbedBuilder()
+            .setColor(COLOR_BLURPLE)
+            .setTitle('➕ Добавлено в очередь')
+            .setDescription(
+              `**${track.title}** — ${track.artist}\nПозиция в очереди: **#${res.position}**${
+                track.durationSeconds > 0 ? ` • \`${formatDuration(track.durationSeconds)}\`` : ''
+              }`
+            )
+            .setFooter({ text: `Запросил: ${requester}` });
+          if (track.thumbnailUrl) {
+            addedEmbed.setThumbnail(track.thumbnailUrl);
+          }
+          await interaction.editReply({ embeds: [addedEmbed] });
+        }
+        return;
+      }
+
+      case 'search': {
+        await interaction.deferReply();
+        const query = interaction.options.getString('query', true);
+        const tracks = await searchTracks(query, 10, {
+          apiUrl: this.apiUrl,
+          requestedBy: requester,
+        });
+        if (!tracks.length) {
+          await interaction.editReply({
+            content: `🔍 По запросу **${query}** ничего не найдено.`,
+          });
+          return;
+        }
+
+        const token = this._storeSearch(tracks, interaction.user.id);
+        const list = tracks
+          .map(
+            (t, idx) =>
+              `\`${idx + 1}.\` **${t.title}** — ${t.artist} \`[${
+                t.durationSeconds > 0 ? formatDuration(t.durationSeconds) : '--:--'
+              }]\``
+          )
+          .join('\n');
+
+        const embed = new EmbedBuilder()
+          .setColor(COLOR_CYAN)
+          .setTitle(`🔍 Результаты поиска: ${query}`)
+          .setDescription(list)
+          .setFooter({ text: 'Выберите трек из меню ниже (действует 5 минут)' });
+
+        await interaction.editReply({
+          embeds: [embed],
+          components: buildSearchSelectComponents(tracks, token),
+        });
+        return;
+      }
+
+      case 'trending': {
+        await interaction.deferReply();
+        const source = interaction.options.getString('source') || 'all';
+        const playAll = interaction.options.getBoolean('play_all') || false;
+        const tracks = await getTrending(source, 10, {
+          apiUrl: this.apiUrl,
+          requestedBy: requester,
+        });
+        if (!tracks.length) {
+          await interaction.editReply({
+            content: '⚠️ Не удалось загрузить популярные треки. Попробуйте позже.',
+          });
+          return;
+        }
+
+        if (playAll) {
+          const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: false });
+          if (!check.ok) {
+            await interaction.editReply({ content: check.error });
+            return;
+          }
+          const res = await this.voiceEngine.playTracks(check.voiceChannel, tracks, {
+            textChannelId: interaction.channelId,
+          });
+          await interaction.editReply({
+            content: `🔥 Добавлено популярных треков в очередь: **${res.added}**!`,
+            embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+            components: buildPlayerControls(res.queue),
+          });
+          return;
+        }
+
+        const token = this._storeSearch(tracks, interaction.user.id);
+        const list = tracks
+          .map(
+            (t, idx) =>
+              `\`${idx + 1}.\` **${t.title}** — ${t.artist} \`[${
+                t.durationSeconds > 0 ? formatDuration(t.durationSeconds) : '--:--'
+              }]\``
+          )
+          .join('\n');
+
+        const embed = new EmbedBuilder()
+          .setColor(COLOR_CYAN)
+          .setTitle(`🔥 Популярные треки (${source})`)
+          .setDescription(list)
+          .setFooter({ text: 'Выберите трек из меню ниже или используйте play_all: True' });
+
+        await interaction.editReply({
+          embeds: [embed],
+          components: buildSearchSelectComponents(tracks, token),
+        });
+        return;
+      }
+
+      case 'skip': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.skip(guildId);
+        if (!res.ok) {
+          await this._replyEphemeral(interaction, res.message);
+          return;
+        }
+        const queue = this.voiceEngine.getQueue(guildId);
+        if (queue.current) {
+          await interaction.reply({
+            content: res.message,
+            embeds: [buildNowPlayingEmbed(queue, this.appUrl)],
+            components: buildPlayerControls(queue),
+          });
+        } else {
+          await interaction.reply({ content: res.message });
+        }
+        return;
+      }
+
+      case 'previous': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.previous(guildId);
+        if (!res.ok) {
+          await this._replyEphemeral(interaction, res.message);
+          return;
+        }
+        const queue = this.voiceEngine.getQueue(guildId);
+        await interaction.reply({
+          content: res.message,
+          embeds: [buildNowPlayingEmbed(queue, this.appUrl)],
+          components: buildPlayerControls(queue),
+        });
+        return;
+      }
+
+      case 'pause': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.pause(guildId);
+        await interaction.reply({
+          content: res.message,
+          flags: res.ok ? undefined : MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      case 'resume': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.resume(guildId);
+        await interaction.reply({
+          content: res.message,
+          flags: res.ok ? undefined : MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      case 'stop': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.stop(guildId);
+        await interaction.reply({
+          content: res.message,
+          flags: res.ok ? undefined : MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      case 'queue': {
+        const page = interaction.options.getInteger('page') || 1;
+        const queue = this.voiceEngine.getQueue(guildId);
+        const { embed, components } = buildQueueEmbed(queue, page);
+        await interaction.reply({ embeds: [embed], components });
+        return;
+      }
+
+      case 'nowplaying': {
+        const queue = this.voiceEngine.getQueue(guildId);
+        await interaction.reply({
+          embeds: [buildNowPlayingEmbed(queue, this.appUrl)],
+          components: buildPlayerControls(queue),
+        });
+        return;
+      }
+
+      case 'volume': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const level = interaction.options.getInteger('level', true);
+        const res = this.voiceEngine.setVolume(guildId, level);
+        await interaction.reply({ content: res.message });
+        return;
+      }
+
+      case 'loop': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const mode = interaction.options.getString('mode', true);
+        const res = this.voiceEngine.setLoop(guildId, mode);
+        await interaction.reply({ content: res.message });
+        return;
+      }
+
+      case 'shuffle': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.shuffle(guildId);
+        await interaction.reply({
+          content: res.message,
+          flags: res.ok ? undefined : MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      case 'remove': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const position = interaction.options.getInteger('position', true);
+        const res = this.voiceEngine.remove(guildId, position);
+        await interaction.reply({
+          content: res.message,
+          flags: res.ok ? undefined : MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      case 'clear': {
+        const check = this._checkSameVoiceChannel(interaction);
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        const res = this.voiceEngine.clear(guildId);
+        await interaction.reply({
+          content: res.message,
+          flags: res.ok ? undefined : MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      case 'likes': {
+        const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: false });
+        if (!check.ok) {
+          await this._replyEphemeral(interaction, check.error);
+          return;
+        }
+        await interaction.deferReply();
+        let data;
+        try {
+          data = await this.bridge.getUserLikes(interaction.user.id);
+        } catch (err) {
+          if (err?.status === 404) {
+            await interaction.editReply({
+              content:
+                '🔗 Ваш аккаунт MusicMatch ещё не привязан. Получите код в Профиле на сайте и выполните `/link <код>`.',
+            });
+            return;
+          }
+          throw err;
+        }
+
+        if (!data.tracks.length) {
+          await interaction.editReply({
+            content: '💔 У вас пока нет любимых треков в MusicMatch.',
+          });
+          return;
+        }
+
+        const tagged = data.tracks.slice(0, 25).map((t) => ({ ...t, requestedBy: requester }));
+        const res = await this.voiceEngine.playTracks(check.voiceChannel, tagged, {
+          textChannelId: interaction.channelId,
+        });
+        await interaction.editReply({
+          content: `❤️ Загружены любимые треки **${data.username || requester}** (${res.added} шт.)!`,
+          embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+          components: buildPlayerControls(res.queue),
+        });
+        return;
+      }
+
+      case 'playlist': {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        let data;
+        try {
+          data = await this.bridge.getUserPlaylists(interaction.user.id);
+        } catch (err) {
+          if (err?.status === 404) {
+            await interaction.editReply({
+              content:
+                '🔗 Ваш аккаунт MusicMatch ещё не привязан. Получите код в Профиле на сайте и выполните `/link <код>`.',
+            });
+            return;
+          }
+          throw err;
+        }
+
+        if (!data.playlists.length) {
+          await interaction.editReply({
+            content: '📂 У вас пока нет плейлистов в MusicMatch.',
+          });
+          return;
+        }
+
+        const token = this._storePlaylists(data.playlists, interaction.user.id);
+        const embed = new EmbedBuilder()
+          .setColor(COLOR_BLURPLE)
+          .setTitle(`📂 Ваши плейлисты MusicMatch (${data.playlists.length})`)
+          .setDescription('Выберите плейлист из меню ниже, чтобы включить его в голосовом канале.');
+
+        await interaction.editReply({
+          embeds: [embed],
+          components: buildPlaylistSelectComponents(data.playlists, token),
+        });
+        return;
+      }
+
+      default:
+        await this._replyEphemeral(interaction, `Неизвестная команда: /${name}`);
+    }
+  }
+
+  async handleButton(interaction) {
+    const id = interaction.customId || '';
+    if (!id.startsWith('mm:')) {
+      return;
+    }
+    if (!interaction.inGuild()) {
+      await this._replyEphemeral(interaction, 'Кнопки управления работают только на сервере.');
+      return;
+    }
+
+    const guildId = interaction.guildId;
+    const queue = this.voiceEngine.getQueue(guildId);
+
+    if (id.startsWith('mm:qpage:')) {
+      const page = Number.parseInt(id.slice('mm:qpage:'.length), 10) || 1;
+      const { embed, components } = buildQueueEmbed(queue, page);
+      await interaction.update({ embeds: [embed], components });
+      return;
+    }
+
+    if (id === 'mm:queue') {
+      const { embed, components } = buildQueueEmbed(queue, 1);
+      await interaction.reply({
+        embeds: [embed],
+        components,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: true });
+    if (!check.ok) {
+      await this._replyEphemeral(interaction, check.error);
+      return;
+    }
+
+    let res;
+    switch (id) {
+      case 'mm:prev':
+        res = this.voiceEngine.previous(guildId);
+        break;
+      case 'mm:toggle':
+        res = this.voiceEngine.togglePause(guildId);
+        break;
+      case 'mm:skip':
+        res = this.voiceEngine.skip(guildId);
+        break;
+      case 'mm:loop':
+        res = this.voiceEngine.cycleLoop(guildId);
+        break;
+      case 'mm:shuffle':
+        res = this.voiceEngine.shuffle(guildId);
+        break;
+      case 'mm:voldown':
+        res = this.voiceEngine.setVolume(guildId, queue.volume - 15);
+        break;
+      case 'mm:volup':
+        res = this.voiceEngine.setVolume(guildId, queue.volume + 15);
+        break;
+      case 'mm:stop':
+        res = this.voiceEngine.stop(guildId);
+        break;
+      case 'mm:leave': {
+        res = this.voiceEngine.leave(guildId);
+        await interaction.update({
+          content: res.message,
+          embeds: [buildNowPlayingEmbed(this.voiceEngine.getQueue(guildId), this.appUrl)],
+          components: [],
+        });
+        return;
+      }
+      default:
+        await this._replyEphemeral(interaction, 'Неизвестное действие кнопки.');
+        return;
+    }
+
+    if (!res.ok) {
+      await this._replyEphemeral(interaction, res.message);
+      return;
+    }
+
+    const updatedQueue = this.voiceEngine.getQueue(guildId);
+    await interaction.update({
+      embeds: [buildNowPlayingEmbed(updatedQueue, this.appUrl)],
+      components: buildPlayerControls(updatedQueue),
+    });
+  }
+
+  async handleSelectMenu(interaction) {
+    const id = interaction.customId || '';
+    if (!id.startsWith('mm:')) {
+      return;
+    }
+    if (!interaction.inGuild()) {
+      await this._replyEphemeral(interaction, 'Выбор доступен только на сервере Discord.');
+      return;
+    }
+
+    const requester = interaction.member?.displayName || interaction.user.username;
+
+    if (id.startsWith('mm:pick:')) {
+      const token = id.slice('mm:pick:'.length);
+      this._pruneCache(this.searchCache);
+      const entry = this.searchCache.get(token);
+      if (!entry) {
+        await this._replyEphemeral(
+          interaction,
+          '⏳ Список результатов устарел. Выполните `/search` или `/trending` ещё раз.'
+        );
+        return;
+      }
+
+      const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: false });
+      if (!check.ok) {
+        await this._replyEphemeral(interaction, check.error);
+        return;
+      }
+
+      const idx = Number.parseInt(interaction.values?.[0] ?? '', 10);
+      const chosen = entry.tracks[idx];
+      if (!chosen) {
+        await this._replyEphemeral(interaction, 'Трек не найден в списке.');
+        return;
+      }
+
+      await interaction.deferReply();
+      const track = { ...chosen, requestedBy: requester };
+      const res = await this.voiceEngine.playTrack(check.voiceChannel, track, {
+        textChannelId: interaction.channelId,
+      });
+
+      if (res.startedImmediately) {
+        await interaction.editReply({
+          embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+          components: buildPlayerControls(res.queue),
+        });
+      } else {
+        await interaction.editReply({
+          content: `➕ Добавлено в очередь (#${res.position}): **${track.title}** — ${track.artist}`,
+        });
+      }
+      return;
+    }
+
+    if (id.startsWith('mm:playlist:')) {
+      const token = id.slice('mm:playlist:'.length);
+      this._pruneCache(this.playlistCache);
+      const entry = this.playlistCache.get(token);
+      if (!entry) {
+        await this._replyEphemeral(
+          interaction,
+          '⏳ Список плейлистов устарел. Выполните `/playlist` ещё раз.'
+        );
+        return;
+      }
+
+      const check = this._checkSameVoiceChannel(interaction, { requireBotConnected: false });
+      if (!check.ok) {
+        await this._replyEphemeral(interaction, check.error);
+        return;
+      }
+
+      const idx = Number.parseInt(interaction.values?.[0] ?? '', 10);
+      const playlist = entry.playlists[idx];
+      if (!playlist || !playlist.tracks?.length) {
+        await this._replyEphemeral(interaction, 'В выбранном плейлисте нет треков.');
+        return;
+      }
+
+      await interaction.deferReply();
+      const tracks = playlist.tracks.slice(0, 25).map((t) => ({ ...t, requestedBy: requester }));
+      const res = await this.voiceEngine.playTracks(check.voiceChannel, tracks, {
+        textChannelId: interaction.channelId,
+      });
+
+      await interaction.editReply({
+        content: `📂 Плейлист **«${playlist.name}»** добавлен в очередь (${res.added} треков)!`,
+        embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+        components: buildPlayerControls(res.queue),
+      });
+    }
+  }
+}

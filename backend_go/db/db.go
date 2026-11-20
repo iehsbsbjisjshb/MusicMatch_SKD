@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -142,6 +143,22 @@ func InitDB(dataSourceName string) error {
 		video_id TEXT PRIMARY KEY,
 		file_id TEXT NOT NULL,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS discord_links (
+		user_id TEXT PRIMARY KEY,
+		discord_user_id TEXT UNIQUE NOT NULL,
+		discord_username TEXT DEFAULT '',
+		guild_id TEXT DEFAULT '',
+		guild_name TEXT DEFAULT '',
+		linked_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_discord_links_duid ON discord_links(discord_user_id);
+
+	CREATE TABLE IF NOT EXISTS discord_link_tokens (
+		code TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		expires_at INTEGER NOT NULL
 	);
 	`
 
@@ -484,4 +501,158 @@ func DeleteTelegramCachedFileID(videoID string) {
 		return
 	}
 	_, _ = DB.Exec("DELETE FROM telegram_audio_cache WHERE video_id = ?", videoID)
+}
+
+// ============================================================
+// DISCORD BOT ПРИВЯЗКА АККАУНТОВ
+// ============================================================
+
+func CreateDiscordLinkToken(code, userID string, expiresAt int64) error {
+	if DB == nil {
+		return fmt.Errorf("DB not initialized")
+	}
+	normCode := strings.ToUpper(strings.TrimSpace(code))
+	uid := strings.TrimSpace(userID)
+	if normCode == "" || uid == "" {
+		return fmt.Errorf("code and userID must not be empty")
+	}
+	_, _ = DB.Exec("DELETE FROM discord_link_tokens WHERE expires_at <= ?", time.Now().Unix())
+	_, err := DB.Exec(
+		"INSERT OR REPLACE INTO discord_link_tokens (code, user_id, expires_at) VALUES (?, ?, ?)",
+		normCode, uid, expiresAt,
+	)
+	return err
+}
+
+func ConsumeDiscordLinkToken(code string) (userID string, ok bool) {
+	if DB == nil {
+		return "", false
+	}
+	normCode := strings.ToUpper(strings.TrimSpace(code))
+	if normCode == "" {
+		return "", false
+	}
+
+	tx, err := DB.Begin()
+	if err != nil {
+		return "", false
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	var uid string
+	var expiresAt int64
+	if err := tx.QueryRow(
+		"SELECT user_id, expires_at FROM discord_link_tokens WHERE code = ?",
+		normCode,
+	).Scan(&uid, &expiresAt); err != nil {
+		return "", false
+	}
+
+	res, err := tx.Exec("DELETE FROM discord_link_tokens WHERE code = ?", normCode)
+	if err != nil {
+		return "", false
+	}
+	affected, err := res.RowsAffected()
+	if err != nil || affected == 0 {
+		return "", false
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", false
+	}
+
+	if expiresAt <= time.Now().Unix() {
+		return "", false
+	}
+	return uid, true
+}
+
+func SaveDiscordLink(userID, discordUserID, discordUsername, guildID, guildName string) error {
+	if DB == nil {
+		return fmt.Errorf("DB not initialized")
+	}
+	uid := strings.TrimSpace(userID)
+	duid := strings.TrimSpace(discordUserID)
+	if uid == "" || duid == "" {
+		return fmt.Errorf("userID and discordUserID must not be empty")
+	}
+
+	tx, err := DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	if _, err := tx.Exec(
+		"DELETE FROM discord_links WHERE discord_user_id = ? AND user_id != ?",
+		duid, uid,
+	); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(
+		`INSERT INTO discord_links (user_id, discord_user_id, discord_username, guild_id, guild_name, linked_at)
+		 VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT(user_id) DO UPDATE SET
+		     discord_user_id = excluded.discord_user_id,
+		     discord_username = excluded.discord_username,
+		     guild_id = excluded.guild_id,
+		     guild_name = excluded.guild_name,
+		     linked_at = CURRENT_TIMESTAMP`,
+		uid, duid, strings.TrimSpace(discordUsername), strings.TrimSpace(guildID), strings.TrimSpace(guildName),
+	); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+func GetDiscordLink(userID string) (discordUserID, discordUsername, guildID, guildName, linkedAt string, ok bool) {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return "", "", "", "", "", false
+	}
+	err := DB.QueryRow(
+		`SELECT discord_user_id, COALESCE(discord_username, ''), COALESCE(guild_id, ''), COALESCE(guild_name, ''), COALESCE(linked_at, '')
+		 FROM discord_links WHERE user_id = ?`,
+		strings.TrimSpace(userID),
+	).Scan(&discordUserID, &discordUsername, &guildID, &guildName, &linkedAt)
+	if err != nil || discordUserID == "" {
+		return "", "", "", "", "", false
+	}
+	return discordUserID, discordUsername, guildID, guildName, linkedAt, true
+}
+
+func GetDiscordLinkByDiscordID(discordUserID string) (userID, discordUsername string, ok bool) {
+	if DB == nil || strings.TrimSpace(discordUserID) == "" {
+		return "", "", false
+	}
+	err := DB.QueryRow(
+		`SELECT user_id, COALESCE(discord_username, '')
+		 FROM discord_links WHERE discord_user_id = ?`,
+		strings.TrimSpace(discordUserID),
+	).Scan(&userID, &discordUsername)
+	if err != nil || userID == "" {
+		return "", "", false
+	}
+	return userID, discordUsername, true
+}
+
+func DeleteDiscordLink(userID string) error {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	_, err := DB.Exec("DELETE FROM discord_links WHERE user_id = ?", strings.TrimSpace(userID))
+	return err
+}
+
+func DeleteDiscordLinkByDiscordID(discordUserID string) error {
+	if DB == nil || strings.TrimSpace(discordUserID) == "" {
+		return nil
+	}
+	_, err := DB.Exec("DELETE FROM discord_links WHERE discord_user_id = ?", strings.TrimSpace(discordUserID))
+	return err
 }

@@ -83,3 +83,8 @@ backend_go/audio_cache/
 
 # Reference copy of original main branch
 MusicMatch-main/
+
+# Discord voice bot dependencies & local secrets
+discord_bot/node_modules/
+discord_bot/.env
+

@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/domain/track.dart';
 import '../../../core/presentation/app_toast.dart';
 import '../../../core/presentation/user_provider.dart';
+import '../../../core/services/discord_service.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/telegram_service.dart';
 import '../../../core/utils/web_actions.dart';
@@ -230,6 +231,54 @@ Future<void> showTrackOptionsSheet(
                     );
                   },
                 ),
+                Builder(
+                  builder: (_) {
+                    final vid = DiscordService.trackKey(track);
+                    final isSending =
+                        cRef.watch(discordSendingIdsProvider).contains(vid);
+                    final isSent =
+                        cRef.watch(discordSentIdsProvider).contains(vid);
+                    return ListTile(
+                      leading: isSending
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: kDiscordBlurple,
+                              ),
+                            )
+                          : Icon(
+                              isSent
+                                  ? Icons.check_circle_rounded
+                                  : Icons.headset_mic_rounded,
+                              color: isSent
+                                  ? const Color(0xFF10B981)
+                                  : kDiscordBlurple,
+                            ),
+                      title: Text(
+                        isSending
+                            ? 'Включаем в Discord...'
+                            : isSent
+                                ? 'Включено в Discord!'
+                                : 'Включить в Discord',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      subtitle: const Text(
+                        'Добавить трек в ваш голосовой канал Discord',
+                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                      onTap: isSending
+                          ? null
+                          : () {
+                              Navigator.pop(sheetCtx);
+                              ref
+                                  .read(discordServiceProvider)
+                                  .playTrackWithUi(context, ref, track);
+                            },
+                    );
+                  },
+                ),
                 ListTile(
                   leading: const Icon(
                     Icons.queue_music,
@@ -448,6 +497,74 @@ class _ShareTrackSheet extends ConsumerWidget {
                               ? 'Трек отправлен в Telegram!'
                               : 'Отправить аудиофайл себе в Telegram',
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            Builder(
+              builder: (_) {
+                final vid = DiscordService.trackKey(track);
+                final isSending =
+                    ref.watch(discordSendingIdsProvider).contains(vid);
+                final isSent = ref.watch(discordSentIdsProvider).contains(vid);
+                return SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: isSending
+                        ? null
+                        : () => ref
+                            .read(discordServiceProvider)
+                            .playTrackWithUi(context, ref, track),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isSent
+                          ? const Color(0xFF10B981).withValues(alpha: 0.22)
+                          : kDiscordBlurple.withValues(alpha: 0.22),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 11,
+                        horizontal: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color: (isSent
+                                  ? const Color(0xFF10B981)
+                                  : kDiscordBlurple)
+                              .withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ),
+                    icon: isSending
+                        ? const SizedBox(
+                            width: 17,
+                            height: 17,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: kDiscordBlurpleLight,
+                            ),
+                          )
+                        : Icon(
+                            isSent
+                                ? Icons.check_circle_rounded
+                                : Icons.headset_mic_rounded,
+                            color: isSent
+                                ? const Color(0xFF10B981)
+                                : kDiscordBlurpleLight,
+                            size: 20,
+                          ),
+                    label: Text(
+                      isSending
+                          ? 'Включаем в Discord...'
+                          : isSent
+                              ? 'Трек добавлен в Discord!'
+                              : 'Включить в Discord (голосовой канал)',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 );

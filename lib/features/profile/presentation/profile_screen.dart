@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../../../core/presentation/server_settings_dialog.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/discord_service.dart';
 import '../../../core/services/e2e_service.dart';
 import '../../../core/services/telegram_service.dart';
 import '../../chat/presentation/chat_provider.dart';
@@ -687,8 +689,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
               const SizedBox(height: 22),
 
-              // 4.5 TELEGRAM БОТ ДЛЯ ОТПРАВКИ ТРЕКОВ
-              const _SectionHeader(title: 'Интеграции (Telegram)'),
+              // 4.5 ИНТЕГРАЦИИ: TELEGRAM И DISCORD
+              const _SectionHeader(title: 'Интеграции (Telegram и Discord)'),
               const SizedBox(height: 10),
               Consumer(
                 builder: (context, tRef, _) {
@@ -878,6 +880,338 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                   ),
                                 ],
                               ),
+                          ],
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+
+              const SizedBox(height: 14),
+
+              // 4.6 DISCORD-БОТ (ГОЛОСОВОЙ КАНАЛ)
+              Consumer(
+                builder: (context, dRef, _) {
+                  final dcAsync = dRef.watch(discordStatusProvider);
+                  return LiquidGlassContainer(
+                    borderRadius: 18,
+                    blur: 16,
+                    opacity: 0.65,
+                    border: Border.all(
+                      color: kDiscordBlurple.withValues(alpha: 0.44),
+                    ),
+                    shadows: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
+                      ),
+                      BoxShadow(
+                        color: kDiscordBlurple.withValues(alpha: 0.2),
+                        blurRadius: 22,
+                      ),
+                    ],
+                    padding: const EdgeInsets.all(14),
+                    child: dcAsync.when(
+                      loading: () => const Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: kDiscordBlurple,
+                            ),
+                          ),
+                          SizedBox(width: 12),
+                          Text(
+                            'Проверка статуса Discord-бота...',
+                            style: TextStyle(color: Colors.white70, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                      error: (_, __) => Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Не удалось проверить статус Discord-бота',
+                              style: TextStyle(color: Colors.white54, fontSize: 13),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
+                            tooltip: 'Обновить статус',
+                            onPressed: () => dRef.invalidate(discordStatusProvider),
+                          ),
+                        ],
+                      ),
+                      data: (dc) {
+                        if (!dc.configured && !dc.botOnline) {
+                          return Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: kDiscordBlurple.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.headset_mic_rounded,
+                                  color: kDiscordBlurpleLight,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Discord-бот (Голосовой канал)',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    SizedBox(height: 2),
+                                    Text(
+                                      'Discord-бот временно недоступен на сервере',
+                                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
+                                tooltip: 'Обновить статус',
+                                onPressed: () => dRef.invalidate(discordStatusProvider),
+                              ),
+                            ],
+                          );
+                        }
+
+                        final statusColor = dc.botOnline
+                            ? const Color(0xFF10B981)
+                            : Colors.orangeAccent;
+                        final statusLabel =
+                            dc.botOnline ? 'Бот в сети' : 'Бот подключается...';
+
+                        final linkedLabel = dc.discordUsername.isNotEmpty
+                            ? (dc.guildName.isNotEmpty
+                                ? '@${dc.discordUsername} • ${dc.guildName}'
+                                : '@${dc.discordUsername}')
+                            : (dc.guildName.isNotEmpty
+                                ? 'Discord привязан • ${dc.guildName}'
+                                : 'Аккаунт Discord привязан');
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: kDiscordBlurple.withValues(alpha: 0.2),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(
+                                    Icons.headset_mic_rounded,
+                                    color: kDiscordBlurpleLight,
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        dc.botUsername.isNotEmpty
+                                            ? 'Discord-бот (${dc.botUsername})'
+                                            : 'Discord-бот (Голосовой канал)',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Row(
+                                        children: [
+                                          Container(
+                                            width: 7,
+                                            height: 7,
+                                            margin: const EdgeInsets.only(right: 6),
+                                            decoration: BoxDecoration(
+                                              color: statusColor,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          Text(
+                                            statusLabel,
+                                            style: TextStyle(
+                                              color: statusColor,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        dc.linked
+                                            ? linkedLabel
+                                            : 'Привяжите Discord, чтобы включать треки в голосовом канале',
+                                        style: TextStyle(
+                                          color: dc.linked
+                                              ? const Color(0xFF00E5FF)
+                                              : Colors.white54,
+                                          fontSize: 11.5,
+                                        ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
+                                  tooltip: 'Обновить статус',
+                                  onPressed: () => dRef.invalidate(discordStatusProvider),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            if (!dc.linked)
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  ElevatedButton.icon(
+                                    onPressed: () => dRef
+                                        .read(discordServiceProvider)
+                                        .showDiscordLinkDialog(context, dRef),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: kDiscordBlurple,
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.link, size: 17),
+                                    label: const Text(
+                                      'Привязать Discord',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  if (dc.inviteUrl.isNotEmpty)
+                                    OutlinedButton.icon(
+                                      onPressed: () => dRef
+                                          .read(discordServiceProvider)
+                                          .openInviteUrl(dc.inviteUrl),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: kDiscordBlurpleLight,
+                                        side: BorderSide(
+                                          color: kDiscordBlurple.withValues(alpha: 0.55),
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                                      label: const Text(
+                                        'Пригласить бота',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                ],
+                              )
+                            else
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  if (dc.inviteUrl.isNotEmpty)
+                                    ElevatedButton.icon(
+                                      onPressed: () => dRef
+                                          .read(discordServiceProvider)
+                                          .openInviteUrl(dc.inviteUrl),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: kDiscordBlurple,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 9,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                                      label: const Text(
+                                        'Пригласить на сервер',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => dRef.invalidate(discordStatusProvider),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF00E5FF),
+                                      side: BorderSide(
+                                        color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 9,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.refresh, size: 15),
+                                    label: const Text('Обновить', style: TextStyle(fontSize: 12)),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () => dRef
+                                        .read(discordServiceProvider)
+                                        .unlinkAccount(context, dRef),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.redAccent,
+                                      side: BorderSide(
+                                        color: Colors.redAccent.withValues(alpha: 0.45),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 9,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    child: const Text('Отвязать', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
+                              ),
+                            if (dc.voice.inVoice) ...[
+                              const SizedBox(height: 14),
+                              _DiscordVoiceMiniController(voice: dc.voice),
+                            ],
                           ],
                         );
                       },
@@ -1229,6 +1563,331 @@ class _SectionHeader extends StatelessWidget {
         fontWeight: FontWeight.bold,
         color: Colors.white38,
       ),
+    );
+  }
+}
+
+class _DiscordVoiceMiniController extends ConsumerWidget {
+  final DiscordVoiceState voice;
+
+  const _DiscordVoiceMiniController({required this.voice});
+
+  String _loopLabel(String mode) {
+    switch (mode) {
+      case 'track':
+        return 'Повтор: трек';
+      case 'queue':
+        return 'Повтор: очередь';
+      default:
+        return 'Без повтора';
+    }
+  }
+
+  String _nextLoopMode(String mode) {
+    switch (mode) {
+      case 'off':
+        return 'track';
+      case 'track':
+        return 'queue';
+      default:
+        return 'off';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final busy = ref.watch(discordControlBusyProvider);
+    final svc = ref.read(discordServiceProvider);
+    final np = voice.nowPlaying;
+    final channelLabel = voice.channelName.isNotEmpty
+        ? '🔊 ${voice.channelName}'
+        : '🔊 Голосовой канал';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            kDiscordBlurple.withValues(alpha: 0.18),
+            const Color(0xFF100E22).withValues(alpha: 0.85),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: kDiscordBlurple.withValues(alpha: 0.42),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  voice.guildName.isNotEmpty
+                      ? '$channelLabel • ${voice.guildName}'
+                      : channelLabel,
+                  style: const TextStyle(
+                    color: kDiscordBlurpleLight,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (busy)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: kDiscordBlurpleLight,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: np != null && np.thumbnailUrl.isNotEmpty
+                    ? CachedNetworkImage(
+                        imageUrl: np.thumbnailUrl,
+                        width: 38,
+                        height: 38,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, __, ___) => _miniPlaceholder(),
+                      )
+                    : _miniPlaceholder(),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: np != null && np.title.isNotEmpty
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            np.artist.isNotEmpty
+                                ? '${np.title} — ${np.artist}'
+                                : np.title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            voice.paused ? 'На паузе' : 'Сейчас играет',
+                            style: TextStyle(
+                              color: voice.paused
+                                  ? Colors.orangeAccent
+                                  : const Color(0xFF10B981),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      )
+                    : const Text(
+                        'Очередь пуста',
+                        style: TextStyle(
+                          color: Colors.white54,
+                          fontSize: 12.5,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _DiscordMiniPill(
+                icon: Icons.queue_music_rounded,
+                label: 'Очередь: ${voice.queueLength}',
+              ),
+              _DiscordMiniPill(
+                icon: Icons.volume_up_rounded,
+                label: '${voice.volume}%',
+              ),
+              _DiscordMiniPill(
+                icon: voice.loopMode == 'track'
+                    ? Icons.repeat_one_rounded
+                    : Icons.repeat_rounded,
+                label: _loopLabel(voice.loopMode),
+                highlighted: voice.loopMode != 'off',
+                onTap: busy
+                    ? null
+                    : () => svc.sendControlWithUi(
+                          context,
+                          ref,
+                          'loop',
+                          value: _nextLoopMode(voice.loopMode),
+                        ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.25),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                IconButton(
+                  icon: const Icon(
+                    Icons.skip_previous_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  tooltip: 'Предыдущий трек',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: busy
+                      ? null
+                      : () => svc.sendControlWithUi(context, ref, 'previous'),
+                ),
+                InkWell(
+                  onTap: busy
+                      ? null
+                      : () => svc.sendControlWithUi(
+                            context,
+                            ref,
+                            voice.paused ? 'resume' : 'pause',
+                          ),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: kDiscordBlurple.withValues(alpha: busy ? 0.45 : 0.9),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      voice.paused
+                          ? Icons.play_arrow_rounded
+                          : Icons.pause_rounded,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(
+                    Icons.skip_next_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  tooltip: 'Следующий трек',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: busy
+                      ? null
+                      : () => svc.sendControlWithUi(context, ref, 'skip'),
+                ),
+                IconButton(
+                  icon: const Icon(
+                    Icons.stop_rounded,
+                    color: Colors.white70,
+                    size: 21,
+                  ),
+                  tooltip: 'Остановить',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: busy
+                      ? null
+                      : () => svc.sendControlWithUi(context, ref, 'stop'),
+                ),
+                IconButton(
+                  icon: const Icon(
+                    Icons.call_end_rounded,
+                    color: Colors.redAccent,
+                    size: 20,
+                  ),
+                  tooltip: 'Выйти из голосового канала',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: busy
+                      ? null
+                      : () => svc.sendControlWithUi(context, ref, 'leave'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniPlaceholder() => Container(
+        width: 38,
+        height: 38,
+        color: kDiscordBlurple.withValues(alpha: 0.22),
+        child: const Icon(
+          Icons.music_note_rounded,
+          color: kDiscordBlurpleLight,
+          size: 20,
+        ),
+      );
+}
+
+class _DiscordMiniPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool highlighted;
+  final VoidCallback? onTap;
+
+  const _DiscordMiniPill({
+    required this.icon,
+    required this.label,
+    this.highlighted = false,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pillColor = highlighted
+        ? const Color(0xFF00E5FF)
+        : Colors.white70;
+    final content = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: (highlighted ? const Color(0xFF00E5FF) : Colors.white)
+            .withValues(alpha: highlighted ? 0.14 : 0.06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: (highlighted ? const Color(0xFF00E5FF) : Colors.white)
+              .withValues(alpha: highlighted ? 0.35 : 0.1),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12.5, color: pillColor),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: pillColor,
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return content;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: content,
     );
   }
 }

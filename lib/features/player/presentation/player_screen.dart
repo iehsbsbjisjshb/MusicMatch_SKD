@@ -13,6 +13,7 @@ import 'vinyl_disc_widget.dart';
 import '../../../core/presentation/liquid_glass.dart';
 import '../../../core/presentation/music_animations.dart';
 import '../../../core/presentation/streaming_logos.dart';
+import '../../../core/services/discord_service.dart';
 import '../../../core/services/telegram_service.dart';
 
 class PlayerScreen extends ConsumerWidget {
@@ -75,6 +76,42 @@ class PlayerScreen extends ConsumerWidget {
                     : () => tRef
                         .read(telegramServiceProvider)
                         .sendTrackToTelegram(context, tRef, track),
+              );
+            },
+          ),
+          Consumer(
+            builder: (ctx, dRef, _) {
+              final videoId = DiscordService.trackKey(track);
+              final isSending =
+                  dRef.watch(discordSendingIdsProvider).contains(videoId);
+              final isSent =
+                  dRef.watch(discordSentIdsProvider).contains(videoId);
+              return IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: isSending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: kDiscordBlurple,
+                        ),
+                      )
+                    : Icon(
+                        isSent
+                            ? Icons.check_circle_rounded
+                            : Icons.headset_mic_rounded,
+                        color: isSent
+                            ? const Color(0xFF10B981)
+                            : kDiscordBlurple,
+                        size: 22,
+                      ),
+                tooltip: 'Включить в Discord',
+                onPressed: isSending
+                    ? null
+                    : () => dRef
+                        .read(discordServiceProvider)
+                        .playTrackWithUi(context, dRef, track),
               );
             },
           ),

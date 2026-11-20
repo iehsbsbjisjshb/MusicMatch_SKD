@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/domain/track.dart';
 import '../../../core/presentation/liquid_glass.dart';
+import '../../../core/services/discord_service.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/telegram_service.dart';
 import '../../player/presentation/liked_tracks_provider.dart';
@@ -655,6 +656,15 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                                         name: pl.name,
                                         tracks: pl.tracks,
                                       );
+                                } else if (val == 'discord') {
+                                  await ref
+                                      .read(discordServiceProvider)
+                                      .playPlaylistWithUi(
+                                        context,
+                                        ref,
+                                        pl.name,
+                                        pl.tracks,
+                                      );
                                 } else if (val == 'copy') {
                                   final text = [
                                     '🎵 Плейлист: ${pl.name}',
@@ -683,6 +693,16 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                                       Icon(Icons.telegram, color: Color(0xFF29B6F6), size: 18),
                                       SizedBox(width: 8),
                                       Text('Отправить в Telegram', style: TextStyle(color: Colors.white)),
+                                    ],
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  value: 'discord',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.headset_mic_rounded, color: kDiscordBlurple, size: 18),
+                                      SizedBox(width: 8),
+                                      Text('Включить в Discord', style: TextStyle(color: Colors.white)),
                                     ],
                                   ),
                                 ),
@@ -773,6 +793,45 @@ class _LikedPlaylistDetailSheet extends ConsumerWidget {
                           name: 'Любимые треки',
                           tracks: likedTracks,
                         ),
+                  ),
+                  Builder(
+                    builder: (_) {
+                      final key = DiscordService.playlistKey('Любимые треки');
+                      final isSending =
+                          ref.watch(discordSendingIdsProvider).contains(key);
+                      final isSent =
+                          ref.watch(discordSentIdsProvider).contains(key);
+                      return IconButton(
+                        icon: isSending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: kDiscordBlurple,
+                                ),
+                              )
+                            : Icon(
+                                isSent
+                                    ? Icons.check_circle_rounded
+                                    : Icons.headset_mic_rounded,
+                                color: isSent
+                                    ? const Color(0xFF10B981)
+                                    : kDiscordBlurple,
+                              ),
+                        tooltip: 'Включить в Discord (до 25 треков)',
+                        onPressed: isSending
+                            ? null
+                            : () => ref
+                                .read(discordServiceProvider)
+                                .playPlaylistWithUi(
+                                  context,
+                                  ref,
+                                  'Любимые треки',
+                                  likedTracks,
+                                ),
+                      );
+                    },
                   ),
                   IconButton(
                     icon: const Icon(Icons.shuffle, color: Color(0xFF00E5FF)),
@@ -991,6 +1050,63 @@ class _CustomPlaylistDetailSheet extends ConsumerWidget {
                   onPressed: () => _openAddTracksPicker(context, ref, pl),
                   icon: const Icon(Icons.add, size: 16),
                   label: const Text('Добавить треки'),
+                ),
+                Builder(
+                  builder: (_) {
+                    final key = DiscordService.playlistKey(pl.name);
+                    final isSending =
+                        ref.watch(discordSendingIdsProvider).contains(key);
+                    final isSent =
+                        ref.watch(discordSentIdsProvider).contains(key);
+                    return OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: isSent
+                            ? const Color(0xFF10B981)
+                            : kDiscordBlurpleLight,
+                        side: BorderSide(
+                          color: (isSent
+                                  ? const Color(0xFF10B981)
+                                  : kDiscordBlurple)
+                              .withValues(alpha: 0.65),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: pl.tracks.isEmpty || isSending
+                          ? null
+                          : () => ref
+                              .read(discordServiceProvider)
+                              .playPlaylistWithUi(
+                                context,
+                                ref,
+                                pl.name,
+                                pl.tracks,
+                              ),
+                      icon: isSending
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: kDiscordBlurpleLight,
+                              ),
+                            )
+                          : Icon(
+                              isSent
+                                  ? Icons.check_circle_rounded
+                                  : Icons.headset_mic_rounded,
+                              size: 16,
+                            ),
+                      label: Text(
+                        isSending
+                            ? 'Отправка...'
+                            : isSent
+                                ? 'В Discord!'
+                                : 'Включить в Discord',
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
