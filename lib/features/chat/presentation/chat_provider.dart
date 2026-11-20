@@ -127,7 +127,11 @@ class ChatNotifier extends StateNotifier<ChatState> {
   final E2EService _e2e = E2EService();
   final Map<String, String> _peerPublicKeys = {};
   final Map<String, Timer> _typingTimers = {};
+  final StreamController<ChatRichPayload> _botEventController =
+      StreamController<ChatRichPayload>.broadcast();
   WebSocketChannel? _channel;
+
+  Stream<ChatRichPayload> get botEvents => _botEventController.stream;
   String? _myUserId;
   String? _lastSyncTimestamp;
   Timer? _reconnectTimer;
@@ -420,6 +424,13 @@ class ChatNotifier extends StateNotifier<ChatState> {
     _setTyping(fromId, false);
     _saveMessagesForUser(fromId, updatedList);
 
+    if (fromId == 'bot') {
+      final parsed = ChatRichPayload.tryParse(message.content);
+      if (parsed.kind == 'playlist' || parsed.kind == 'action') {
+        _botEventController.add(parsed);
+      }
+    }
+
     // Если отправителя еще нет в контактах, сразу запрашиваем список пользователей
     if (_myUserId != null && !state.availableUsers.any((u) => u.id == fromId)) {
       fetchUsers(_myUserId!, isBackground: true);
@@ -688,7 +699,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final updated = Set<String>.from(state.typingUserIds);
     if (isTyping) {
       updated.add(peerId);
-      _typingTimers[peerId] = Timer(const Duration(seconds: 5), () {
+      final ttl = peerId == 'bot' ? const Duration(seconds: 35) : const Duration(seconds: 5);
+      _typingTimers[peerId] = Timer(ttl, () {
         if (!mounted) return;
         final next = Set<String>.from(state.typingUserIds)..remove(peerId);
         state = state.copyWith(typingUserIds: next);
@@ -844,6 +856,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
         'to': toUserId,
         'payload': wirePayload,
       }));
+      if (toUserId == 'bot') {
+        _setTyping('bot', true);
+      }
     }
   }
 
@@ -856,6 +871,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       timer.cancel();
     }
     _typingTimers.clear();
+    _botEventController.close();
     _channel?.sink.close();
     super.dispose();
   }

@@ -29,12 +29,14 @@ class ChatReplyRef {
 class ChatRichPayload {
   static const String prefix = '::mm_msg::';
 
-  final String kind; // 'text', 'track', 'profile', 'image', 'file'
+  final String kind; // 'text', 'track', 'profile', 'image', 'file', 'playlist', 'action'
   final String text;
   final ChatReplyRef? replyTo;
   final Map<String, dynamic>? track;
   final Map<String, dynamic>? profile;
   final Map<String, dynamic>? attachment;
+  final Map<String, dynamic>? playlist;
+  final Map<String, dynamic>? action;
 
   const ChatRichPayload({
     this.kind = 'text',
@@ -43,12 +45,19 @@ class ChatRichPayload {
     this.track,
     this.profile,
     this.attachment,
+    this.playlist,
+    this.action,
   });
 
   bool get isRich => kind != 'text' || replyTo != null;
 
   String encode() {
-    if (!isRich && track == null && profile == null && attachment == null) {
+    if (!isRich &&
+        track == null &&
+        profile == null &&
+        attachment == null &&
+        playlist == null &&
+        action == null) {
       return text;
     }
     final map = <String, dynamic>{
@@ -58,6 +67,8 @@ class ChatRichPayload {
       if (track != null) 'track': track,
       if (profile != null) 'profile': profile,
       if (attachment != null) 'attachment': attachment,
+      if (playlist != null) 'playlist': playlist,
+      if (action != null) 'action': action,
     };
     return '$prefix${json.encode(map)}';
   }
@@ -87,6 +98,12 @@ class ChatRichPayload {
           attachment: map['attachment'] is Map
               ? Map<String, dynamic>.from(map['attachment'] as Map)
               : null,
+          playlist: map['playlist'] is Map
+              ? Map<String, dynamic>.from(map['playlist'] as Map)
+              : null,
+          action: map['action'] is Map
+              ? Map<String, dynamic>.from(map['action'] as Map)
+              : null,
         );
       }
     } catch (_) {}
@@ -100,6 +117,13 @@ class ChatRichPayload {
         final title = parsed.track?['title']?.toString() ?? 'Трек';
         final artist = parsed.track?['artist']?.toString() ?? '';
         return artist.isNotEmpty ? '🎵 $artist — $title' : '🎵 $title';
+      case 'playlist':
+        final name = parsed.playlist?['name']?.toString() ?? 'Плейлист';
+        final count = parsed.playlist?['track_count']?.toString() ?? '';
+        return count.isNotEmpty ? '🎶 Плейлист: $name ($count)' : '🎶 Плейлист: $name';
+      case 'action':
+        final label = parsed.action?['label']?.toString() ?? 'Команда';
+        return '⚡ $label';
       case 'profile':
         final name = parsed.profile?['display_name']?.toString().trim();
         final uname = parsed.profile?['username']?.toString() ?? 'Анкета';

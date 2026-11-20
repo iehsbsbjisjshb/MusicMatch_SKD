@@ -10,13 +10,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
+import '../../../core/domain/track.dart';
 import '../../../core/domain/user.dart';
+import '../../../core/presentation/app_toast.dart';
 import '../../../core/presentation/music_animations.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/e2e_service.dart';
 import '../../../core/utils/web_actions.dart';
+import '../../player/presentation/player_provider.dart';
 import '../../player/presentation/track_actions_sheet.dart';
+import '../../playlists/presentation/playlists_provider.dart';
 import '../domain/chat_rich_payload.dart';
 import 'chat_provider.dart';
 import 'chat_rich_widgets.dart';
@@ -39,21 +43,65 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   int _lastMsgCount = 0;
+  bool _wasPeerTyping = false;
   ChatMessage? _replyToMessage;
   bool _isUploadingAttachment = false;
   Timer? _typingTimer;
   bool _isTypingSent = false;
+  StreamSubscription<ChatRichPayload>? _botEventSub;
 
   @override
   void initState() {
     super.initState();
     _messageController.addListener(_handleTypingChanged);
+    if (widget.userId == 'bot') {
+      _botEventSub = ref.read(chatProvider.notifier).botEvents.listen(_handleBotEvent);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final myUserId = ref.read(myUserIdProvider);
       if (myUserId.isNotEmpty) {
         ref.read(chatProvider.notifier).syncMessages(myUserId);
       }
     });
+  }
+
+  void _handleBotEvent(ChatRichPayload payload) {
+    if (!mounted) return;
+    if (payload.kind == 'playlist' && payload.playlist != null) {
+      ref.read(playlistsProvider.notifier).refresh();
+      final name = payload.playlist!['name']?.toString() ?? 'Плейлист';
+      AppToast.success(context, 'Плейлист «$name» сохранён в Плейлисты');
+      return;
+    }
+    if (payload.kind == 'action' && payload.action != null) {
+      final action = payload.action!;
+      final type = action['type']?.toString() ?? '';
+      if (type == 'play_track' && action['track'] is Map) {
+        final track = Track.fromBackendJson(Map<String, dynamic>.from(action['track'] as Map));
+        ref.read(playerProvider.notifier).play(track, queue: [track]);
+        AppToast.info(context, 'Включаю: ${track.title}');
+      } else if (type == 'player_control') {
+        final cmd = action['command']?.toString() ?? '';
+        final notifier = ref.read(playerProvider.notifier);
+        final player = ref.read(playerProvider);
+        if (cmd == 'pause' && player.isPlaying) {
+          notifier.togglePlayPause();
+        } else if (cmd == 'resume' && !player.isPlaying && player.hasTrack) {
+          notifier.togglePlayPause();
+        } else if (cmd == 'next') {
+          notifier.skipNext();
+        } else if (cmd == 'prev') {
+          notifier.skipPrevious();
+        } else if (cmd == 'shuffle' && player.queue.isNotEmpty) {
+          notifier.playShuffled(player.queue);
+        }
+      } else if (type == 'telegram_sent' || type == 'discord_queued') {
+        final label = action['label']?.toString() ?? '';
+        if (label.isNotEmpty) {
+          AppToast.success(context, label);
+        }
+      }
+    }
   }
 
   void _handleTypingChanged() {
@@ -84,6 +132,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    _botEventSub?.cancel();
     _typingTimer?.cancel();
     if (_isTypingSent && widget.userId != 'bot') {
       ref.read(chatProvider.notifier).sendTyping(widget.userId, false);
@@ -156,7 +205,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _scrollToBottom();
     }
 
-    final isPeerTyping = !isBot && chatState.typingUserIds.contains(widget.userId);
+    final isPeerTyping = chatState.typingUserIds.contains(widget.userId);
+    if (isPeerTyping != _wasPeerTyping) {
+      _wasPeerTyping = isPeerTyping;
+      if (isPeerTyping) {
+        _scrollToBottom();
+      }
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -346,8 +401,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     : ListView.builder(
                         controller: _scrollController,
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        itemCount: messages.length,
+                        itemCount: messages.length + (isPeerTyping ? 1 : 0),
                         itemBuilder: (context, index) {
+                          if (isPeerTyping && index == messages.length) {
+                            return AnimatedMessageEntrance(
+                              key: ValueKey('typing_${widget.userId}'),
+                              isMe: false,
+                              child: BotTypingBubble(
+                                isBot: isBot,
+                                peerName: widget.userName,
+                              ),
+                            );
+                          }
                           final msg = messages[index];
                           return AnimatedMessageEntrance(
                             key: ValueKey('anim_${msg.id}'),
@@ -416,6 +481,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       ),
                     ],
                   ),
+                ),
+
+              if (isBot && !isPeerTyping)
+                _BotQuickPromptsBar(
+                  onSelect: (prompt) {
+                    _messageController.text = prompt;
+                    _sendMessage();
+                  },
                 ),
 
               // Поле ввода
@@ -1073,6 +1146,57 @@ class _ChatInputBar extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BotQuickPromptsBar extends StatelessWidget {
+  final ValueChanged<String> onSelect;
+  const _BotQuickPromptsBar({required this.onSelect});
+
+  static const List<(String label, String prompt)> _chips = [
+    ('✨ Собери плейлист', 'Собери мне новый плейлист из 5 треков под мой вкус'),
+    ('🚗 Ночная поездка', 'Собери плейлист для ночной поездки по городу'),
+    ('🎧 Под мой вкус', 'Посоветуй пару крутых треков под мой музыкальный вкус'),
+    ('🔥 Включи хит', 'Включи популярный динамичный трек прямо сейчас'),
+    ('🎛 В Discord', 'Включи энергичный трек мне в Discord'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+        itemCount: _chips.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (context, idx) {
+          final (label, prompt) = _chips[idx];
+          return InkWell(
+            onTap: () => onSelect(prompt),
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xFF00E5FF).withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: const Color(0xFF00E5FF).withValues(alpha: 0.28),
+                ),
+              ),
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: Color(0xFF00E5FF),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

@@ -427,10 +427,15 @@ class _DiscoverRadarLoaderState extends State<DiscoverRadarLoader>
   }
 }
 
-/// Три прыгающие точки статуса «печатает...» в чате
+/// Три прыгающие с пульсом и масштабированием точки статуса «печатает...» в чате
 class TypingDotsIndicator extends StatefulWidget {
   final Color color;
-  const TypingDotsIndicator({super.key, this.color = const Color(0xFF00E5FF)});
+  final double dotSize;
+  const TypingDotsIndicator({
+    super.key,
+    this.color = const Color(0xFF00E5FF),
+    this.dotSize = 5.0,
+  });
 
   @override
   State<TypingDotsIndicator> createState() => _TypingDotsIndicatorState();
@@ -464,22 +469,134 @@ class _TypingDotsIndicatorState extends State<TypingDotsIndicator>
           mainAxisSize: MainAxisSize.min,
           children: List.generate(3, (i) {
             final phase = (_ctrl.value * 2 * math.pi) - i * 0.9;
-            final dy = -2.2 * math.max(0.0, math.sin(phase));
+            final wave = math.max(0.0, math.sin(phase));
+            final dy = -3.2 * wave;
+            final scale = 0.8 + 0.4 * wave;
+            final alpha = 0.45 + 0.55 * wave;
             return Transform.translate(
               offset: Offset(0, dy),
-              child: Container(
-                width: 4,
-                height: 4,
-                margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                decoration: BoxDecoration(
-                  color: widget.color,
-                  shape: BoxShape.circle,
+              child: Transform.scale(
+                scale: scale,
+                child: Container(
+                  width: widget.dotSize,
+                  height: widget.dotSize,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  decoration: BoxDecoration(
+                    color: widget.color.withValues(alpha: alpha),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: widget.color.withValues(alpha: 0.45 * wave),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
           }),
         );
       },
+    );
+  }
+}
+
+/// Анимированный пузырь в списке сообщений «MusicMatch Bot печатает...»
+class BotTypingBubble extends StatefulWidget {
+  final bool isBot;
+  final String peerName;
+
+  const BotTypingBubble({
+    super.key,
+    required this.isBot,
+    required this.peerName,
+  });
+
+  @override
+  State<BotTypingBubble> createState() => _BotTypingBubbleState();
+}
+
+class _BotTypingBubbleState extends State<BotTypingBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _glowCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _glowCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _glowCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.isBot ? const Color(0xFF00E5FF) : const Color(0xFF7C4DFF);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: AnimatedBuilder(
+        animation: _glowCtrl,
+        builder: (_, child) {
+          final pulse = 0.22 + 0.35 * _glowCtrl.value;
+          return Container(
+            margin: const EdgeInsets.only(top: 4, bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  const Color(0xFF1A182D),
+                  accent.withValues(alpha: 0.10 + 0.06 * _glowCtrl.value),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(18),
+                topRight: Radius.circular(18),
+                bottomRight: Radius.circular(18),
+                bottomLeft: Radius.circular(4),
+              ),
+              border: Border.all(
+                color: accent.withValues(alpha: pulse),
+                width: 1.1,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: accent.withValues(alpha: 0.12 * _glowCtrl.value),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+            child: child,
+          );
+        },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.isBot) ...[
+              const Icon(Icons.auto_awesome, size: 15, color: Color(0xFF00E5FF)),
+              const SizedBox(width: 7),
+            ],
+            Text(
+              widget.isBot ? 'MusicMatch Bot печатает' : '${widget.peerName} печатает',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.85),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 8),
+            TypingDotsIndicator(color: accent, dotSize: 6.0),
+          ],
+        ),
+      ),
     );
   }
 }

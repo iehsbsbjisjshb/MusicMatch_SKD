@@ -12,7 +12,7 @@ import (
 	"musicmatch-backend/models"
 )
 
-func TestExtractPlainChatTextAndMarkers(t *testing.T) {
+func TestExtractPlainChatTextAndDirectives(t *testing.T) {
 	if got := extractPlainChatText("  привет бот  "); got != "привет бот" {
 		t.Fatalf("unexpected plain text: %q", got)
 	}
@@ -23,13 +23,36 @@ func TestExtractPlainChatTextAndMarkers(t *testing.T) {
 		t.Fatalf("unexpected rich text extraction: %q", gotRich)
 	}
 
-	rawAI := "Вот пара крутых треков для ночи:\n[TRACK: The Weeknd - Blinding Lights]\n[TRACK: Kavinsky - Nightcall]\n[TRACK: Extra - Ignored]"
-	clean, qs := parseAITrackMarkers(rawAI)
-	if strings.Contains(clean, "[TRACK:") {
-		t.Fatalf("expected track markers stripped from clean text: %q", clean)
+	plEnvelope := `::mm_msg::{"kind":"playlist","playlist":{"name":"Ночной вайб","track_count":4}}`
+	if gotPl := extractPlainChatText(plEnvelope); !strings.Contains(gotPl, "Ночной вайб") {
+		t.Fatalf("unexpected playlist summary: %q", gotPl)
 	}
-	if len(qs) != 2 || qs[0] != "The Weeknd - Blinding Lights" || qs[1] != "Kavinsky - Nightcall" {
-		t.Fatalf("unexpected parsed track queries: %+v", qs)
+
+	rawAI := `Собрал тебе плейлист и включил первый трек!
+[PLAYLIST: Ночная поездка | Синтвейв и электроника | Kavinsky - Nightcall ; The Weeknd - Blinding Lights ; M83 - Midnight City]
+[PLAY: Kavinsky - Nightcall]
+[CONTROL: shuffle]
+[TRACK: Daft Punk - Instant Crush]
+[NAVIGATE: /playlists]`
+
+	d := parseAIDirectives(rawAI)
+	if strings.Contains(d.CleanText, "[PLAYLIST:") || strings.Contains(d.CleanText, "[PLAY:") || strings.Contains(d.CleanText, "[CONTROL:") {
+		t.Fatalf("expected directive tags stripped from clean text: %q", d.CleanText)
+	}
+	if d.Playlist == nil || d.Playlist.Name != "Ночная поездка" || len(d.Playlist.TrackQueries) != 3 {
+		t.Fatalf("unexpected parsed playlist directive: %+v", d.Playlist)
+	}
+	if d.PlayQuery != "Kavinsky - Nightcall" {
+		t.Fatalf("unexpected play query: %q", d.PlayQuery)
+	}
+	if d.ControlCmd != "shuffle" {
+		t.Fatalf("unexpected control command: %q", d.ControlCmd)
+	}
+	if len(d.TrackQueries) != 1 || d.TrackQueries[0] != "Daft Punk - Instant Crush" {
+		t.Fatalf("unexpected track queries: %+v", d.TrackQueries)
+	}
+	if d.NavigateRoute != "/playlists" {
+		t.Fatalf("unexpected navigate route: %q", d.NavigateRoute)
 	}
 
 	card := buildTrackCardPayload(models.Track{
@@ -57,7 +80,7 @@ func TestRequestAIReplyAgainstMockWorker(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if req.Prompt != "Посоветуй синтвейв" || len(req.History) != 1 {
+		if req.Prompt != "Посоветуй синтвейв" || len(req.History) != 1 || !strings.Contains(req.System, "Любимые жанры: synthwave") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -77,7 +100,7 @@ func TestRequestAIReplyAgainstMockWorker(t *testing.T) {
 
 	ans, err := requestAIReply(context.Background(), "Посоветуй синтвейв", []aiHistoryItem{
 		{Role: "user", Text: "Привет"},
-	})
+	}, "Любимые жанры: synthwave")
 	if err != nil {
 		t.Fatalf("requestAIReply failed: %v", err)
 	}
