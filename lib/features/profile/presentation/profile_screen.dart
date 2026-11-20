@@ -11,6 +11,7 @@ import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/e2e_service.dart';
+import '../../../core/services/telegram_service.dart';
 import '../../chat/presentation/chat_provider.dart';
 
 /// Экран профиля и настроек пользователя (без раздела знакомств — он находится в «Знакомства»)
@@ -682,6 +683,207 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   ],
                 ),
+              ),
+
+              const SizedBox(height: 22),
+
+              // 4.5 TELEGRAM БОТ ДЛЯ ОТПРАВКИ ТРЕКОВ
+              const _SectionHeader(title: 'Интеграции (Telegram)'),
+              const SizedBox(height: 10),
+              Consumer(
+                builder: (context, tRef, _) {
+                  final tgAsync = tRef.watch(telegramStatusProvider);
+                  return LiquidGlassContainer(
+                    borderRadius: 18,
+                    blur: 16,
+                    opacity: 0.65,
+                    border: Border.all(
+                      color: const Color(0xFF29B6F6).withValues(alpha: 0.35),
+                    ),
+                    padding: const EdgeInsets.all(14),
+                    child: tgAsync.when(
+                      loading: () => const Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 12),
+                          Text(
+                            'Проверка статуса Telegram-бота...',
+                            style: TextStyle(color: Colors.white70, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                      error: (_, __) => const Text(
+                        'Не удалось проверить статус Telegram-бота',
+                        style: TextStyle(color: Colors.white54, fontSize: 13),
+                      ),
+                      data: (tg) {
+                        if (!tg.enabled) {
+                          return const Text(
+                            'Telegram-бот временно недоступен на сервере',
+                            style: TextStyle(color: Colors.white54, fontSize: 13),
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF29B6F6).withValues(alpha: 0.18),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(
+                                    Icons.telegram,
+                                    color: Color(0xFF29B6F6),
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        tg.linked
+                                            ? 'Telegram привязан'
+                                            : 'Telegram-бот (@${tg.botUsername})',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Row(
+                                        children: [
+                                          if (tg.linked) ...[
+                                            Container(
+                                              width: 7,
+                                              height: 7,
+                                              margin: const EdgeInsets.only(right: 6),
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xFF10B981),
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                          ],
+                                          Expanded(
+                                            child: Text(
+                                              tg.linked
+                                                  ? (tg.tgUsername.isNotEmpty
+                                                      ? '@${tg.tgUsername} • Треки прилетают в личку'
+                                                      : 'Подключён • Треки прилетают в личку')
+                                                  : 'Привяжите бота, чтобы скачивать треки прямо в Telegram',
+                                              style: TextStyle(
+                                                color: tg.linked
+                                                    ? const Color(0xFF10B981)
+                                                    : Colors.white54,
+                                                fontSize: 11.5,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
+                                  tooltip: 'Обновить статус',
+                                  onPressed: () => tRef.invalidate(telegramStatusProvider),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            if (!tg.linked)
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  onPressed: () => tRef
+                                      .read(telegramServiceProvider)
+                                      .showTelegramLinkDialog(context, tRef),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF29B6F6),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.link, size: 17),
+                                  label: const Text(
+                                    'Привязать Telegram',
+                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              )
+                            else
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  ElevatedButton.icon(
+                                    onPressed: () => tRef
+                                        .read(telegramServiceProvider)
+                                        .openBotChat(tRef, botUsernameOverride: tg.botUsername),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF29B6F6),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                                    label: const Text('Открыть бота', style: TextStyle(fontSize: 12)),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => tRef
+                                        .read(telegramServiceProvider)
+                                        .sendTestMessage(context, tRef),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF00E5FF),
+                                      side: BorderSide(
+                                        color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.notifications_active_outlined, size: 15),
+                                    label: const Text('Тест', style: TextStyle(fontSize: 12)),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () => tRef
+                                        .read(telegramServiceProvider)
+                                        .unlinkAccount(context, tRef),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.redAccent,
+                                      side: BorderSide(
+                                        color: Colors.redAccent.withValues(alpha: 0.45),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    child: const Text('Отвязать', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  );
+                },
               ),
 
               const SizedBox(height: 22),

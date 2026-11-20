@@ -6,6 +6,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 
 import '../../../core/domain/track.dart';
 import '../../../core/services/music_service.dart';
@@ -152,7 +153,20 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       }
 
       final streamUrl = _musicService.getStreamProxyUrl(track.youtubeId!);
-      final setUrlFuture = _player.setUrl(streamUrl);
+      final setUrlFuture = _player.setAudioSource(
+        AudioSource.uri(
+          Uri.parse(streamUrl),
+          tag: MediaItem(
+            id: track.id,
+            album: 'MusicMatch',
+            title: track.title,
+            artist: track.artist,
+            artUri: track.thumbnailUrl != null
+                ? Uri.tryParse(track.thumbnailUrl!)
+                : null,
+          ),
+        ),
+      );
       // Немедленно переводим плеер в статус воспроизведения без ожидания
       _player.play();
       await setUrlFuture;

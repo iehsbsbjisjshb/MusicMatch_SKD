@@ -275,6 +275,15 @@ class ChatNotifier extends StateNotifier<ChatState> {
       final channel = WebSocketChannel.connect(uri);
       _channel = channel;
 
+      // На Android/iOS IOWebSocketChannel.ready может выбросить SocketException асинхронно
+      channel.ready.catchError((_) {
+        if (identical(_channel, channel)) {
+          _channel = null;
+          state = state.copyWith(isConnected: false);
+          _scheduleReconnect();
+        }
+      });
+
       // Отправляем аутентификационный handshake в первом сообщении
       channel.sink.add(json.encode({'type': 'auth', 'token': token}));
 

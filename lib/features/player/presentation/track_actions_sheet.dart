@@ -8,6 +8,7 @@ import '../../../core/domain/track.dart';
 import '../../../core/presentation/app_toast.dart';
 import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/music_service.dart';
+import '../../../core/services/telegram_service.dart';
 import '../../../core/utils/web_actions.dart';
 import '../../chat/domain/chat_rich_payload.dart';
 import '../../chat/presentation/chat_provider.dart';
@@ -185,6 +186,50 @@ Future<void> showTrackOptionsSheet(
                     downloadTrack(context, cRef, track);
                   },
                 ),
+                Builder(
+                  builder: (_) {
+                    final vid = track.youtubeId ?? track.id;
+                    final isSending = cRef.watch(telegramSendingIdsProvider).contains(vid);
+                    final isSent = cRef.watch(telegramSentIdsProvider).contains(vid);
+                    return ListTile(
+                      leading: isSending
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFF29B6F6),
+                              ),
+                            )
+                          : Icon(
+                              isSent ? Icons.check_circle_rounded : Icons.telegram,
+                              color: isSent
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFF29B6F6),
+                            ),
+                      title: Text(
+                        isSending
+                            ? 'Отправка в Telegram...'
+                            : isSent
+                                ? 'Отправлено в Telegram!'
+                                : 'Отправить в Telegram',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                      subtitle: const Text(
+                        'Прислать аудиофайл прямо в личку бота',
+                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                      onTap: isSending
+                          ? null
+                          : () {
+                              Navigator.pop(sheetCtx);
+                              ref
+                                  .read(telegramServiceProvider)
+                                  .sendTrackToTelegram(context, ref, track);
+                            },
+                    );
+                  },
+                ),
                 ListTile(
                   leading: const Icon(
                     Icons.queue_music,
@@ -351,7 +396,64 @@ class _ShareTrackSheet extends ConsumerWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            Builder(
+              builder: (_) {
+                final vid = track.youtubeId ?? track.id;
+                final isSending = ref.watch(telegramSendingIdsProvider).contains(vid);
+                final isSent = ref.watch(telegramSentIdsProvider).contains(vid);
+                return SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: isSending
+                        ? null
+                        : () => ref
+                            .read(telegramServiceProvider)
+                            .sendTrackToTelegram(context, ref, track),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isSent
+                          ? const Color(0xFF10B981).withValues(alpha: 0.22)
+                          : const Color(0xFF29B6F6).withValues(alpha: 0.2),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color: (isSent ? const Color(0xFF10B981) : const Color(0xFF29B6F6))
+                              .withValues(alpha: 0.5),
+                        ),
+                      ),
+                    ),
+                    icon: isSending
+                        ? const SizedBox(
+                            width: 17,
+                            height: 17,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Color(0xFF29B6F6),
+                            ),
+                          )
+                        : Icon(
+                            isSent ? Icons.check_circle_rounded : Icons.telegram,
+                            color: isSent
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFF29B6F6),
+                            size: 20,
+                          ),
+                    label: Text(
+                      isSending
+                          ? 'Отправляем в Telegram...'
+                          : isSent
+                              ? 'Трек отправлен в Telegram!'
+                              : 'Отправить аудиофайл себе в Telegram',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 14),
             const Text(
               'Отправить в чат',
               style: TextStyle(

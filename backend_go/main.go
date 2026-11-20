@@ -67,8 +67,12 @@ func main() {
 	}
 	log.Printf("База данных SQLite (%s) подключена успешно.\n", dbPath)
 
-	// Инициализация кеша аудиопотоков и фоновый прогрев топ-треков
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Инициализация кеша аудиопотоков, Telegram-бота и фоновый прогрев топ-треков
 	handlers.InitStreamCache()
+	handlers.InitTelegramBot(ctx)
 	go handlers.WarmupTrending()
 
 	mux := http.NewServeMux()
@@ -121,6 +125,13 @@ func main() {
 	mux.HandleFunc("/playlists", apiLimiter.Limit(handlers.PlaylistsHandler))
 	mux.HandleFunc("/playlists/", apiLimiter.Limit(handlers.PlaylistItemHandler))
 
+	// Telegram-бот (привязка аккаунта, тест и отправка аудиофайлов/плейлистов)
+	mux.HandleFunc("/telegram/status", apiLimiter.Limit(handlers.TelegramStatusHandler))
+	mux.HandleFunc("/telegram/link", apiLimiter.Limit(handlers.TelegramLinkHandler))
+	mux.HandleFunc("/telegram/send-track", apiLimiter.Limit(handlers.TelegramSendTrackHandler))
+	mux.HandleFunc("/telegram/send-playlist", apiLimiter.Limit(handlers.TelegramSendPlaylistHandler))
+	mux.HandleFunc("/telegram/test", apiLimiter.Limit(handlers.TelegramTestHandler))
+
 	// Music эндпоинты (защищены apiLimiter)
 	mux.HandleFunc("/music/search", apiLimiter.Limit(handlers.MusicSearchHandler))
 	mux.HandleFunc("/music/stream-url", apiLimiter.Limit(handlers.MusicStreamURLHandler))
@@ -157,9 +168,6 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		log.Printf("Сервер запущен и слушает на http://0.0.0.0%s\n", addr)

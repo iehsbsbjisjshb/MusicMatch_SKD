@@ -124,6 +124,25 @@ func InitDB(dataSourceName string) error {
 		PRIMARY KEY (playlist_id, track_id)
 	);
 	CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pid ON playlist_tracks(playlist_id, position ASC, added_at DESC);
+
+	CREATE TABLE IF NOT EXISTS telegram_links (
+		user_id TEXT PRIMARY KEY,
+		chat_id INTEGER NOT NULL,
+		tg_username TEXT DEFAULT '',
+		linked_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS telegram_link_tokens (
+		token TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS telegram_audio_cache (
+		video_id TEXT PRIMARY KEY,
+		file_id TEXT NOT NULL,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {
@@ -316,4 +335,153 @@ func (s *SQLiteMessageStore) MarkDelivered(ids []string) error {
 		_, _ = DB.Exec("UPDATE messages SET is_delivered = 1 WHERE id = ?", id)
 	}
 	return nil
+}
+
+// ============================================================
+// TELEGRAM BOT ПРИВЯЗКА АККАУНТОВ
+// ============================================================
+
+func CreateTelegramLinkToken(token, userID string, expiresAt int64) error {
+	if DB == nil {
+		return fmt.Errorf("DB not initialized")
+	}
+	_, _ = DB.Exec("DELETE FROM telegram_link_tokens WHERE expires_at < ?", time.Now().Unix())
+	_, err := DB.Exec(
+		"INSERT OR REPLACE INTO telegram_link_tokens (token, user_id, expires_at) VALUES (?, ?, ?)",
+		token, userID, expiresAt,
+	)
+	return err
+}
+
+func ConsumeTelegramLinkToken(token string) (string, bool) {
+	if DB == nil || token == "" {
+		return "", false
+	}
+	var userID string
+	var exp int64
+	err := DB.QueryRow(
+		"SELECT user_id, expires_at FROM telegram_link_tokens WHERE token = ?",
+		token,
+	).Scan(&userID, &exp)
+	if err != nil {
+		return "", false
+	}
+	_, _ = DB.Exec("DELETE FROM telegram_link_tokens WHERE token = ?", token)
+	if time.Now().Unix() > exp {
+		return "", false
+	}
+	return userID, true
+}
+
+func SaveTelegramLink(userID string, chatID int64, tgUsername string) error {
+	if DB == nil {
+		return fmt.Errorf("DB not initialized")
+	}
+	_, err := DB.Exec(
+		`INSERT INTO telegram_links (user_id, chat_id, tg_username, linked_at)
+		 VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT(user_id) DO UPDATE SET chat_id = excluded.chat_id, tg_username = excluded.tg_username, linked_at = CURRENT_TIMESTAMP`,
+		userID, chatID, tgUsername,
+	)
+	return err
+}
+
+func GetTelegramLink(userID string) (int64, string, bool) {
+	if DB == nil || userID == "" {
+		return 0, "", false
+	}
+	var chatID int64
+	var tgUsername string
+	err := DB.QueryRow(
+		"SELECT chat_id, COALESCE(tg_username, '') FROM telegram_links WHERE user_id = ?",
+		userID,
+	).Scan(&chatID, &tgUsername)
+	if err != nil || chatID == 0 {
+		return 0, "", false
+	}
+	return chatID, tgUsername, true
+}
+
+func DeleteTelegramLink(userID string) error {
+	if DB == nil || userID == "" {
+		return nil
+	}
+	_, err := DB.Exec("DELETE FROM telegram_links WHERE user_id = ?", userID)
+	return err
+}
+
+func GetTelegramLinkWithMeta(userID string) (int64, string, string, bool) {
+	if DB == nil || userID == "" {
+		return 0, "", "", false
+	}
+	var chatID int64
+	var tgUsername, linkedAt string
+	err := DB.QueryRow(
+		"SELECT chat_id, COALESCE(tg_username, ''), COALESCE(linked_at, '') FROM telegram_links WHERE user_id = ?",
+		userID,
+	).Scan(&chatID, &tgUsername, &linkedAt)
+	if err != nil || chatID == 0 {
+		return 0, "", "", false
+	}
+	return chatID, tgUsername, linkedAt, true
+}
+
+func GetTelegramLinkByChatID(chatID int64) (string, string, string, bool) {
+	if DB == nil || chatID == 0 {
+		return "", "", "", false
+	}
+	var userID, username, linkedAt string
+	err := DB.QueryRow(
+		"SELECT t.user_id, COALESCE(u.username, ''), COALESCE(t.linked_at, '') FROM telegram_links t LEFT JOIN users u ON u.id = t.user_id WHERE t.chat_id = ? LIMIT 1",
+		chatID,
+	).Scan(&userID, &username, &linkedAt)
+	if err != nil || userID == "" {
+		return "", "", "", false
+	}
+	return userID, username, linkedAt, true
+}
+
+func DeleteTelegramLinkByChatID(chatID int64) error {
+	if DB == nil || chatID == 0 {
+		return nil
+	}
+	_, err := DB.Exec("DELETE FROM telegram_links WHERE chat_id = ?", chatID)
+	return err
+}
+
+func GetUsernameByID(userID string) string {
+	if DB == nil || userID == "" {
+		return ""
+	}
+	var username string
+	_ = DB.QueryRow("SELECT COALESCE(username, '') FROM users WHERE id = ?", userID).Scan(&username)
+	return username
+}
+
+func GetTelegramCachedFileID(videoID string) string {
+	if DB == nil || videoID == "" {
+		return ""
+	}
+	var fileID string
+	_ = DB.QueryRow("SELECT file_id FROM telegram_audio_cache WHERE video_id = ?", videoID).Scan(&fileID)
+	return fileID
+}
+
+func SaveTelegramCachedFileID(videoID, fileID string) {
+	if DB == nil || videoID == "" || fileID == "" {
+		return
+	}
+	_, _ = DB.Exec(
+		`INSERT INTO telegram_audio_cache (video_id, file_id, updated_at)
+		 VALUES (?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT(video_id) DO UPDATE SET file_id = excluded.file_id, updated_at = CURRENT_TIMESTAMP`,
+		videoID, fileID,
+	)
+}
+
+func DeleteTelegramCachedFileID(videoID string) {
+	if DB == nil || videoID == "" {
+		return
+	}
+	_, _ = DB.Exec("DELETE FROM telegram_audio_cache WHERE video_id = ?", videoID)
 }

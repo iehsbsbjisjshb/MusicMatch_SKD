@@ -74,10 +74,10 @@ class ApiUrlNotifier extends StateNotifier<String> {
         ? Hive.box('user_prefs')
         : await Hive.openBox('user_prefs');
     await box.delete('api_base_url');
-    final isRemote = kIsWeb &&
-        Uri.base.host.isNotEmpty &&
-        Uri.base.host != 'localhost' &&
-        Uri.base.host != '127.0.0.1';
+    final isRemote = !kIsWeb ||
+        (Uri.base.host.isNotEmpty &&
+            Uri.base.host != 'localhost' &&
+            Uri.base.host != '127.0.0.1');
     state = isRemote ? ApiConfig.defaultRemoteUrl : ApiConfig.defaultUrl;
   }
 }
@@ -161,16 +161,22 @@ class ApiConfig {
     if (Hive.isBoxOpen('user_prefs')) {
       final saved = Hive.box('user_prefs').get('api_base_url');
       if (saved is String && saved.trim().isNotEmpty) {
-        return cleanUrl(saved);
+        final cleaned = cleanUrl(saved);
+        final isLoopback = cleaned.contains('127.0.0.1') || cleaned.contains('localhost');
+        // На телефоне 127.0.0.1 указывает на сам телефон — игнорируем старый кэш
+        if (kIsWeb || !isLoopback) {
+          return cleaned;
+        }
       }
     }
 
-    // 4. На удаленном веб-домене (Cloudflare Workers/Pages) подключаем удаленный fallback
-    if (kIsWeb) {
-      final host = Uri.base.host;
-      if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') {
-        return defaultRemoteUrl;
-      }
+    // 4. На удаленном веб-домене или на мобильном устройстве подключаем Railway URL по умолчанию
+    if (!kIsWeb) {
+      return defaultRemoteUrl;
+    }
+    final host = Uri.base.host;
+    if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') {
+      return defaultRemoteUrl;
     }
 
     return defaultUrl;

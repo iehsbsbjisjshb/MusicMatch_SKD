@@ -1,0 +1,8 @@
+*.exe
+*.db
+*.db-shm
+*.db-wal
+audio_cache/
+chat_uploads/
+uploads/
+data/

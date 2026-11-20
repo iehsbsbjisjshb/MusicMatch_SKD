@@ -337,6 +337,8 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        centerTitle: false,
+        titleSpacing: 12,
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -348,12 +350,15 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 ),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.local_fire_department, size: 16, color: Colors.white),
+              child: const Icon(Icons.local_fire_department, size: 15, color: Colors.white),
             ),
-            const SizedBox(width: 8),
-            const Text(
-              'Знакомства',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+            const SizedBox(width: 7),
+            const Flexible(
+              child: Text(
+                'Знакомства',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
             ),
           ],
         ),
@@ -376,10 +381,12 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   ),
-                  icon: const Icon(Icons.favorite, size: 15, color: Color(0xFFFF4081)),
-                  label: const Text(
-                    'Кто лайкнул',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  icon: const Icon(Icons.favorite, size: 14, color: Color(0xFFFF4081)),
+                  label: Text(
+                    MediaQuery.of(context).size.width < 430
+                        ? 'Лайки'
+                        : 'Кто лайкнул',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                   ),
                   onPressed: () => showLikesReceivedSheet(
                     context,

@@ -13,6 +13,7 @@ import 'vinyl_disc_widget.dart';
 import '../../../core/presentation/liquid_glass.dart';
 import '../../../core/presentation/music_animations.dart';
 import '../../../core/presentation/streaming_logos.dart';
+import '../../../core/services/telegram_service.dart';
 
 class PlayerScreen extends ConsumerWidget {
   const PlayerScreen({super.key});
@@ -46,6 +47,36 @@ class PlayerScreen extends ConsumerWidget {
             icon: const Icon(Icons.download_outlined),
             tooltip: 'Скачать трек',
             onPressed: () => downloadTrack(context, ref, track),
+          ),
+          Consumer(
+            builder: (ctx, tRef, _) {
+              final videoId = track.youtubeId ?? track.id;
+              final isSending = tRef.watch(telegramSendingIdsProvider).contains(videoId);
+              final isSent = tRef.watch(telegramSentIdsProvider).contains(videoId);
+              return IconButton(
+                icon: isSending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Color(0xFF29B6F6),
+                        ),
+                      )
+                    : Icon(
+                        isSent ? Icons.check_circle_rounded : Icons.telegram,
+                        color: isSent
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFF29B6F6),
+                      ),
+                tooltip: 'Отправить в Telegram',
+                onPressed: isSending
+                    ? null
+                    : () => tRef
+                        .read(telegramServiceProvider)
+                        .sendTrackToTelegram(context, tRef, track),
+              );
+            },
           ),
           IconButton(
             icon: const Icon(Icons.send_rounded),

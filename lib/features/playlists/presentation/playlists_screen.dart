@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/domain/track.dart';
 import '../../../core/presentation/liquid_glass.dart';
 import '../../../core/services/music_service.dart';
+import '../../../core/services/telegram_service.dart';
 import '../../player/presentation/liked_tracks_provider.dart';
 import '../../player/presentation/player_provider.dart';
 import '../../player/presentation/track_actions_sheet.dart';
@@ -645,6 +646,15 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                               onSelected: (val) async {
                                 if (val == 'edit') {
                                   await showPlaylistEditorDialog(context, ref, existing: pl);
+                                } else if (val == 'telegram') {
+                                  await ref
+                                      .read(telegramServiceProvider)
+                                      .sendPlaylistToTelegram(
+                                        context,
+                                        ref,
+                                        name: pl.name,
+                                        tracks: pl.tracks,
+                                      );
                                 } else if (val == 'copy') {
                                   final text = [
                                     '🎵 Плейлист: ${pl.name}',
@@ -665,6 +675,16 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                                 PopupMenuItem(
                                   value: 'edit',
                                   child: Text('Редактировать', style: TextStyle(color: Colors.white)),
+                                ),
+                                PopupMenuItem(
+                                  value: 'telegram',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.telegram, color: Color(0xFF29B6F6), size: 18),
+                                      SizedBox(width: 8),
+                                      Text('Отправить в Telegram', style: TextStyle(color: Colors.white)),
+                                    ],
+                                  ),
                                 ),
                                 PopupMenuItem(
                                   value: 'copy',
@@ -742,6 +762,18 @@ class _LikedPlaylistDetailSheet extends ConsumerWidget {
                   ),
                 ),
                 if (likedTracks.isNotEmpty) ...[
+                  IconButton(
+                    icon: const Icon(Icons.telegram, color: Color(0xFF29B6F6)),
+                    tooltip: 'Отправить в Telegram (до 10 треков)',
+                    onPressed: () => ref
+                        .read(telegramServiceProvider)
+                        .sendPlaylistToTelegram(
+                          context,
+                          ref,
+                          name: 'Любимые треки',
+                          tracks: likedTracks,
+                        ),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.shuffle, color: Color(0xFF00E5FF)),
                     tooltip: 'Перемешать',
