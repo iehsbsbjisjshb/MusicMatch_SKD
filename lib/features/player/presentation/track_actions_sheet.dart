@@ -41,9 +41,16 @@ Future<void> downloadTrack(
       .getDownloadUrl(videoId, title: '${track.artist} - ${track.title}');
 
   if (context.mounted) {
-    AppToast.info(context, 'Скачивание: ${track.title}');
+    AppToast.info(context, 'Скачивание: ${track.title}...');
   }
-  await triggerFileDownload(url, filename);
+  final ok = await triggerFileDownload(url, filename);
+  if (context.mounted) {
+    if (ok) {
+      AppToast.success(context, 'Трек сохранён в Загрузки: $filename');
+    } else {
+      AppToast.error(context, 'Не удалось скачать трек');
+    }
+  }
 }
 
 Future<void> showShareTrackSheet(

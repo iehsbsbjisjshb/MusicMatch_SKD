@@ -3,14 +3,101 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'web_actions_types.dart';
 
+const MethodChannel _androidDownloadsChannel = MethodChannel('musicmatch/downloads');
+
+String _inferMimeType(String filename) {
+  final lower = filename.toLowerCase();
+  if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) return 'audio/mp4';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  return 'application/octet-stream';
+}
+
 Future<bool> triggerFileDownload(String url, String filename) async {
+  final safeName = filename.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+  if (Platform.isAndroid) {
+    final notifId = DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF;
+    File? tmpFile;
+    try {
+      await _androidDownloadsChannel.invokeMethod('ensureNotificationPermission');
+      await _androidDownloadsChannel.invokeMethod('showDownloadProgress', {
+        'id': notifId,
+        'title': safeName,
+        'progress': 0,
+        'indeterminate': true,
+      });
+
+      final tmpDir = await getTemporaryDirectory();
+      tmpFile = File('${tmpDir.path}${Platform.pathSeparator}mm_dl_${DateTime.now().millisecondsSinceEpoch}_$safeName');
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 90),
+        ),
+      );
+      int lastPct = -1;
+      var lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+      await dio.download(
+        url,
+        tmpFile.path,
+        onReceiveProgress: (received, total) {
+          if (total <= 0) return;
+          final pct = ((received * 100) / total).round().clamp(0, 99);
+          final now = DateTime.now();
+          if (pct != lastPct && (pct - lastPct >= 5 || now.difference(lastUpdate).inMilliseconds >= 400)) {
+            lastPct = pct;
+            lastUpdate = now;
+            _androidDownloadsChannel.invokeMethod('showDownloadProgress', {
+              'id': notifId,
+              'title': safeName,
+              'progress': pct,
+              'indeterminate': false,
+            }).catchError((_) {});
+          }
+        },
+      );
+      if (!await tmpFile.exists() || await tmpFile.length() == 0) {
+        throw Exception('Empty downloaded file');
+      }
+      await _androidDownloadsChannel.invokeMethod<String>('saveToDownloads', {
+        'id': notifId,
+        'path': tmpFile.path,
+        'filename': safeName,
+        'mimeType': _inferMimeType(safeName),
+      });
+      return true;
+    } catch (e) {
+      await _androidDownloadsChannel.invokeMethod('showDownloadError', {
+        'id': notifId,
+        'title': safeName,
+        'error': 'Передаём в браузер...',
+      }).catchError((_) {});
+      // Резервный вариант: передаём ссылку системному загрузчику / браузеру Android
+      try {
+        final uri = Uri.parse(url);
+        return await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        return false;
+      }
+    } finally {
+      if (tmpFile != null) {
+        try {
+          if (await tmpFile.exists()) await tmpFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
   try {
     final dir = await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-    final safeName = filename.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final savePath = '${dir.path}${Platform.pathSeparator}$safeName';
     await Dio().download(url, savePath);
     return true;
@@ -20,9 +107,32 @@ Future<bool> triggerFileDownload(String url, String filename) async {
 }
 
 Future<bool> triggerBytesDownload(Uint8List bytes, String filename) async {
+  final safeName = filename.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+  if (Platform.isAndroid) {
+    File? tmpFile;
+    try {
+      final tmpDir = await getTemporaryDirectory();
+      tmpFile = File('${tmpDir.path}${Platform.pathSeparator}mm_bytes_${DateTime.now().millisecondsSinceEpoch}_$safeName');
+      await tmpFile.writeAsBytes(bytes);
+      await _androidDownloadsChannel.invokeMethod<String>('saveToDownloads', {
+        'path': tmpFile.path,
+        'filename': safeName,
+        'mimeType': _inferMimeType(safeName),
+      });
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (tmpFile != null) {
+        try {
+          if (await tmpFile.exists()) await tmpFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
   try {
     final dir = await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-    final safeName = filename.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final savePath = '${dir.path}${Platform.pathSeparator}$safeName';
     await File(savePath).writeAsBytes(bytes);
     return true;

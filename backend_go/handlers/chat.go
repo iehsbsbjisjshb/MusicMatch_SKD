@@ -3,7 +3,6 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -653,21 +652,9 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 			ackData, _ := json.Marshal(ack)
 			client.SafeSend(ackData)
 
-			// Если сообщение боту — автоответ с задержкой
+			// Если сообщение боту — отвечаем через AI-прокси (с fallback на быстрые локальные ответы)
 			if msg.To == "bot" {
-				go func(senderID, text string) {
-					time.Sleep(350 * time.Millisecond)
-					reply := getBotReply(text)
-					botMsg := models.WSMessage{
-						Type:      "message",
-						ID:        fmt.Sprintf("bot_%d", time.Now().UnixNano()),
-						From:      "bot",
-						To:        senderID,
-						Payload:   reply,
-						Timestamp: time.Now().UTC().Format(time.RFC3339),
-					}
-					ChatHub.SendToUser(botMsg)
-				}(userID, msg.Payload)
+				go handleBotMessage(userID, msg.Payload)
 			}
 
 		case "typing":

@@ -1,5 +1,223 @@
 package com.musicmatch.musicmatch
 
-import io.flutter.embedding.android.FlutterActivity
+import android.Manifest
+import android.app.DownloadManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileInputStream
 
-class MainActivity : FlutterActivity()
+class MainActivity : AudioServiceActivity() {
+    companion object {
+        private const val CHANNEL_NAME = "musicmatch/downloads"
+        private const val NOTIF_CHANNEL_ID = "musicmatch_downloads_channel"
+        private const val REQ_POST_NOTIFICATIONS = 1001
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        ensureNotificationChannel()
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "ensureNotificationPermission" -> {
+                        requestNotificationPermissionIfNeeded()
+                        result.success(true)
+                    }
+
+                    "showDownloadProgress" -> {
+                        val notifId = call.argument<Int>("id") ?: 100
+                        val title = call.argument<String>("title") ?: "Трек"
+                        val progress = call.argument<Int>("progress") ?: 0
+                        val indeterminate = call.argument<Boolean>("indeterminate") ?: true
+                        showProgressNotification(notifId, title, progress, indeterminate)
+                        result.success(true)
+                    }
+
+                    "showDownloadError" -> {
+                        val notifId = call.argument<Int>("id") ?: 100
+                        val title = call.argument<String>("title") ?: "Трек"
+                        val errorText = call.argument<String>("error") ?: "Не удалось скачать файл"
+                        showErrorNotification(notifId, title, errorText)
+                        result.success(true)
+                    }
+
+                    "saveToDownloads" -> {
+                        val notifId = call.argument<Int>("id") ?: 100
+                        val srcPath = call.argument<String>("path")
+                        val filename = call.argument<String>("filename") ?: "track.m4a"
+                        val mimeType = call.argument<String>("mimeType") ?: "audio/mp4"
+                        if (srcPath.isNullOrEmpty()) {
+                            result.error("INVALID_ARGS", "Missing path", null)
+                            return@setMethodCallHandler
+                        }
+                        Thread {
+                            try {
+                                val (savedPath, contentUri) = saveFileToPublicDownloads(File(srcPath), filename, mimeType)
+                                runOnUiThread {
+                                    showCompletedNotification(notifId, filename, mimeType, contentUri)
+                                    result.success(savedPath)
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    showErrorNotification(notifId, filename, e.message ?: "Ошибка сохранения")
+                                    result.error("SAVE_FAILED", e.message, null)
+                                }
+                            }
+                        }.start()
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        }
+        return true
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(NOTIF_CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    NOTIF_CHANNEL_ID,
+                    "Скачивание музыки",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Уведомления о загрузке треков в папку Download/MusicMatch"
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    private fun notificationBuilder(): Notification.Builder {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, NOTIF_CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+    }
+
+    private fun showProgressNotification(notifId: Int, filename: String, progress: Int, indeterminate: Boolean) {
+        if (!canPostNotifications()) return
+        ensureNotificationChannel()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val pctText = if (indeterminate) "Загрузка..." else "$progress%"
+        val builder = notificationBuilder()
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Скачивание в MusicMatch")
+            .setContentText("$filename • $pctText")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, progress.coerceIn(0, 100), indeterminate)
+        nm.notify(notifId, builder.build())
+    }
+
+    private fun showCompletedNotification(notifId: Int, filename: String, mimeType: String, contentUri: Uri?) {
+        if (!canPostNotifications()) return
+        ensureNotificationChannel()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val openIntent = if (contentUri != null) {
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pendingIntent = PendingIntent.getActivity(this, notifId, openIntent, flags)
+
+        val builder = notificationBuilder()
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Трек скачан")
+            .setContentText("$filename → Download/MusicMatch")
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setProgress(0, 0, false)
+            .setContentIntent(pendingIntent)
+        nm.notify(notifId, builder.build())
+    }
+
+    private fun showErrorNotification(notifId: Int, filename: String, errorText: String) {
+        if (!canPostNotifications()) return
+        ensureNotificationChannel()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val builder = notificationBuilder()
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("Ошибка скачивания")
+            .setContentText("$filename: $errorText")
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setProgress(0, 0, false)
+        nm.notify(notifId, builder.build())
+    }
+
+    private fun saveFileToPublicDownloads(src: File, filename: String, mimeType: String): Pair<String, Uri?> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, filename)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/MusicMatch")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert returned null")
+            resolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(src).use { input -> input.copyTo(out) }
+            } ?: throw IllegalStateException("Cannot open MediaStore output stream")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return Pair("Download/MusicMatch/$filename", uri)
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "MusicMatch"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val dest = File(dir, filename)
+            src.copyTo(dest, overwrite = true)
+            return Pair(dest.absolutePath, null)
+        }
+    }
+}
