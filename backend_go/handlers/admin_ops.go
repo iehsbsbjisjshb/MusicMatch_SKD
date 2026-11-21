@@ -1,0 +1,580 @@
+package handlers
+
+import (
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"musicmatch-backend/db"
+	"musicmatch-backend/models"
+
+	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
+)
+
+// ============================================================
+// 1. Кольцевой буфер живых логов сервера
+// ============================================================
+
+const maxAdminLogLines = 400
+
+var (
+	adminLogMu     sync.RWMutex
+	adminLogLines  = make([]string, 0, maxAdminLogLines)
+	sensitiveKeyRe = regexp.MustCompile(`([?&]key=)[^&\s"]+`)
+)
+
+type ringLogWriter struct {
+	out io.Writer
+}
+
+func (w *ringLogWriter) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
+	text := sensitiveKeyRe.ReplaceAllString(string(p), "${1}***")
+	lines := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
+
+	adminLogMu.Lock()
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if len(adminLogLines) >= maxAdminLogLines {
+			copy(adminLogLines, adminLogLines[1:])
+			adminLogLines[len(adminLogLines)-1] = line
+		} else {
+			adminLogLines = append(adminLogLines, line)
+		}
+	}
+	adminLogMu.Unlock()
+	return n, err
+}
+
+func InitAdminLogBuffer() io.Writer {
+	return &ringLogWriter{out: os.Stderr}
+}
+
+// GET /admin/logs?limit=200&q=...
+func AdminLogsHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if _, ok := requireAdmin(w, r); !ok {
+		return
+	}
+
+	limit := 200
+	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 && l <= maxAdminLogLines {
+		limit = l
+	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+
+	adminLogMu.RLock()
+	snapshot := make([]string, len(adminLogLines))
+	copy(snapshot, adminLogLines)
+	adminLogMu.RUnlock()
+
+	var filtered []string
+	for _, line := range snapshot {
+		if q != "" && !strings.Contains(strings.ToLower(line), q) {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	if len(filtered) > limit {
+		filtered = filtered[len(filtered)-limit:]
+	}
+	if filtered == nil {
+		filtered = []string{}
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"lines": filtered,
+		"total": len(filtered),
+	})
+}
+
+// ============================================================
+// 2. Runtime-настройки (Прокси и AI-ключи без рестарта)
+// ============================================================
+
+func maskSecretPreview(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	if len(v) <= 8 {
+		return "****"
+	}
+	return v[:4] + "..." + v[len(v)-4:]
+}
+
+// GET /admin/config, POST /admin/config
+func AdminConfigHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	callerID, ok := requireAdmin(w, r)
+	if !ok {
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		proxyVal := getStreamProxyURL()
+		gemVal := db.GetAdminSetting("GEMINI_API_KEY")
+		if gemVal == "" {
+			gemVal = strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+		}
+		groqVal := db.GetAdminSetting("GROQ_API_KEY")
+		if groqVal == "" {
+			groqVal = strings.TrimSpace(os.Getenv("GROQ_API_KEY"))
+		}
+		orVal := db.GetAdminSetting("OPENROUTER_API_KEY")
+		if orVal == "" {
+			orVal = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"stream_proxy_configured": proxyVal != "",
+			"stream_proxy_preview":    maskSecretPreview(proxyVal),
+			"gemini_configured":       gemVal != "",
+			"gemini_preview":          maskSecretPreview(gemVal),
+			"groq_configured":         groqVal != "",
+			"groq_preview":            maskSecretPreview(groqVal),
+			"openrouter_configured":   orVal != "",
+			"openrouter_preview":      maskSecretPreview(orVal),
+		})
+
+	case http.MethodPost:
+		var req struct {
+			StreamProxyURL   *string `json:"stream_proxy_url"`
+			GeminiAPIKey     *string `json:"gemini_api_key"`
+			GroqAPIKey       *string `json:"groq_api_key"`
+			OpenRouterAPIKey *string `json:"openrouter_api_key"`
+		}
+		if err := decodeJSONLimited(w, r, &req, 16*1024); err != nil {
+			sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
+			return
+		}
+		if req.StreamProxyURL != nil {
+			val := strings.TrimSpace(*req.StreamProxyURL)
+			if err := db.SetAdminSetting("STREAM_PROXY_URL", val); err != nil {
+				sendJSONError(w, "Ошибка сохранения прокси", http.StatusInternalServerError)
+				return
+			}
+			applyStreamProxyTransport(val)
+			log.Printf("[Admin] %s обновил STREAM_PROXY_URL (configured=%v)", callerID, val != "")
+		}
+		if req.GeminiAPIKey != nil {
+			_ = db.SetAdminSetting("GEMINI_API_KEY", strings.TrimSpace(*req.GeminiAPIKey))
+			log.Printf("[Admin] %s обновил GEMINI_API_KEY", callerID)
+		}
+		if req.GroqAPIKey != nil {
+			_ = db.SetAdminSetting("GROQ_API_KEY", strings.TrimSpace(*req.GroqAPIKey))
+			log.Printf("[Admin] %s обновил GROQ_API_KEY", callerID)
+		}
+		if req.OpenRouterAPIKey != nil {
+			_ = db.SetAdminSetting("OPENROUTER_API_KEY", strings.TrimSpace(*req.OpenRouterAPIKey))
+			log.Printf("[Admin] %s обновил OPENROUTER_API_KEY", callerID)
+		}
+
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":      true,
+			"message": "Настройки применены без перезапуска сервера",
+		})
+
+	default:
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+	}
+}
+
+// ============================================================
+// 3. Управление лентами и отдельными файлами аудио-кэша
+// ============================================================
+
+// POST /admin/feeds/refresh — принудительно обновить все ленты (300+ треков)
+func AdminFeedsRefreshHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+	callerID, ok := requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	log.Printf("[Admin] %s запустил принудительное обновление всех лент", callerID)
+	go refreshAllFeedsNow()
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":      true,
+		"message": "Фоновое обновление всех лент (300+ треков) запущено",
+	})
+}
+
+// GET /admin/cache/files — список скачанных .m4a файлов на диске
+func AdminCacheFilesHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if _, ok := requireAdmin(w, r); !ok {
+		return
+	}
+
+	cacheDir := getAudioCacheDir()
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{"files": []interface{}{}})
+		return
+	}
+
+	type fileRow struct {
+		Name     string  `json:"name"`
+		VideoID  string  `json:"video_id"`
+		Title    string  `json:"title"`
+		Artist   string  `json:"artist"`
+		SizeMB   float64 `json:"size_mb"`
+		ModTime  string  `json:"mod_time"`
+		modUnix  int64
+	}
+
+	var list []fileRow
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".m4a") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		vid := strings.TrimSuffix(e.Name(), ".m4a")
+		title, artist := "", ""
+		if row, ok := db.GetCatalogTrackByID(vid); ok {
+			title = row.Title
+			artist = row.Artist
+		}
+		list = append(list, fileRow{
+			Name:    e.Name(),
+			VideoID: vid,
+			Title:   title,
+			Artist:  artist,
+			SizeMB:  float64(info.Size()) / (1024 * 1024),
+			ModTime: info.ModTime().UTC().Format(time.RFC3339),
+			modUnix: info.ModTime().Unix(),
+		})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].modUnix > list[j].modUnix
+	})
+	if len(list) > 200 {
+		list = list[:200]
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"files": list,
+		"total": len(list),
+	})
+}
+
+// POST /admin/cache/delete-file — удалить конкретный .m4a файл из кэша
+func AdminCacheDeleteFileHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := requireAdmin(w, r); !ok {
+		return
+	}
+	var req struct {
+		Filename string `json:"filename"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 4096); err != nil {
+		sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
+		return
+	}
+	safeName := filepath.Base(strings.TrimSpace(req.Filename))
+	if safeName == "" || safeName == "." || !strings.HasSuffix(safeName, ".m4a") {
+		sendJSONError(w, "Некорректное имя файла", http.StatusBadRequest)
+		return
+	}
+	targetPath := filepath.Join(getAudioCacheDir(), safeName)
+	if err := os.Remove(targetPath); err != nil {
+		sendJSONError(w, "Не удалось удалить файл", http.StatusNotFound)
+		return
+	}
+	vid := strings.TrimSuffix(safeName, ".m4a")
+	streamCacheMu.Lock()
+	delete(streamCache, vid)
+	streamCacheMu.Unlock()
+	db.DeleteCachedStreamURL(vid)
+	db.MarkTrackLocalCached(vid, false)
+
+	json.NewEncoder(w).Encode(map[string]interface{}{"ok": true})
+}
+
+// ============================================================
+// 4. Массовая системная рассылка (Чат приложения + Telegram)
+// ============================================================
+
+// POST /admin/broadcast
+func AdminBroadcastHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+	callerID, ok := requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Text     string `json:"text"`
+		InApp    bool   `json:"in_app"`
+		Telegram bool   `json:"telegram"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 16*1024); err != nil {
+		sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
+		return
+	}
+	text := sanitizeServerPayload(req.Text)
+	if text == "" {
+		sendJSONError(w, "Текст рассылки не может быть пустым", http.StatusBadRequest)
+		return
+	}
+	if !req.InApp && !req.Telegram {
+		sendJSONError(w, "Выберите хотя бы один канал рассылки", http.StatusBadRequest)
+		return
+	}
+
+	inAppSent := 0
+	if req.InApp && db.DB != nil {
+		rows, err := db.DB.Query("SELECT id FROM users WHERE COALESCE(is_banned, 0) = 0")
+		if err == nil {
+			var uids []string
+			for rows.Next() {
+				var uid string
+				if rows.Scan(&uid) == nil && uid != "" {
+					uids = append(uids, uid)
+				}
+			}
+			rows.Close()
+
+			ts := time.Now().UTC().Format(time.RFC3339)
+			for _, uid := range uids {
+				ChatHub.SendToUser(models.WSMessage{
+					Type:      "message",
+					ID:        "bc_" + uuid.New().String(),
+					From:      "bot",
+					To:        uid,
+					Payload:   "📢 Объявление от владельца MusicMatch:\n" + text,
+					Timestamp: ts,
+				})
+				inAppSent++
+			}
+		}
+	}
+
+	tgSent := 0
+	if req.Telegram && db.DB != nil {
+		botToken, _ := getTelegramConfig()
+		if botToken != "" {
+			rows, err := db.DB.Query("SELECT DISTINCT chat_id FROM telegram_links WHERE chat_id != 0")
+			if err == nil {
+				var chatIDs []int64
+				for rows.Next() {
+					var cid int64
+					if rows.Scan(&cid) == nil && cid != 0 {
+						chatIDs = append(chatIDs, cid)
+					}
+				}
+				rows.Close()
+
+				htmlMsg := fmt.Sprintf("🛡 <b>MusicMatch • Объявление</b>\n\n%s", html.EscapeString(text))
+				for _, cid := range chatIDs {
+					sendTelegramHTMLMessage(botToken, cid, htmlMsg, nil)
+					tgSent++
+				}
+			}
+		}
+	}
+
+	log.Printf("[Admin] %s отправил рассылку (in_app=%d, telegram=%d)", callerID, inAppSent, tgSent)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":         true,
+		"in_app":     inAppSent,
+		"telegram":   tgSent,
+	})
+}
+
+// ============================================================
+// 5. Кик из чата, смена пароля, удаление строки БД, бэкап БД
+// ============================================================
+
+// POST /admin/users/kick
+func AdminUserKickHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+	callerID, ok := requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		UserID string `json:"user_id"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 4096); err != nil {
+		sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
+		return
+	}
+	uid := strings.TrimSpace(req.UserID)
+	if uid == "" || uid == callerID {
+		sendJSONError(w, "Некорректный user_id", http.StatusBadRequest)
+		return
+	}
+	ChatHub.UnregisterUser(uid)
+	log.Printf("[Admin] %s отключил (kick) сессии user=%s", callerID, uid)
+	json.NewEncoder(w).Encode(map[string]interface{}{"ok": true})
+}
+
+// POST /admin/users/password
+func AdminUserPasswordHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+	callerID, ok := requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		UserID      string `json:"user_id"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 4096); err != nil {
+		sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
+		return
+	}
+	uid := strings.TrimSpace(req.UserID)
+	if uid == "" || len(req.NewPassword) < 6 {
+		sendJSONError(w, "Укажите user_id и пароль от 6 символов", http.StatusBadRequest)
+		return
+	}
+	hashed, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		sendJSONError(w, "Ошибка хэширования", http.StatusInternalServerError)
+		return
+	}
+	res, err := db.DB.Exec("UPDATE users SET hashed_password = ? WHERE id = ?", string(hashed), uid)
+	if err != nil {
+		sendJSONError(w, "Ошибка обновления пароля", http.StatusInternalServerError)
+		return
+	}
+	if aff, _ := res.RowsAffected(); aff == 0 {
+		sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
+		return
+	}
+	log.Printf("[Admin] %s сменил пароль для user=%s", callerID, uid)
+	json.NewEncoder(w).Encode(map[string]interface{}{"ok": true})
+}
+
+// POST /admin/db/delete-row — удаление конкретной строки из любой таблицы по pk_col + pk_val
+func AdminDBDeleteRowHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+	callerID, ok := requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Table string `json:"table"`
+		Col   string `json:"col"`
+		Val   string `json:"val"`
+	}
+	if err := decodeJSONLimited(w, r, &req, 8192); err != nil {
+		sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
+		return
+	}
+
+	tables, err := listAllSQLiteTables()
+	if err != nil {
+		sendJSONError(w, "Ошибка БД", http.StatusInternalServerError)
+		return
+	}
+	allowed := false
+	for _, t := range tables {
+		if t == req.Table {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		sendJSONError(w, "Таблица не найдена", http.StatusNotFound)
+		return
+	}
+	if !regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`).MatchString(req.Col) || strings.TrimSpace(req.Val) == "" {
+		sendJSONError(w, "Некорректный ключ удаления", http.StatusBadRequest)
+		return
+	}
+	if req.Table == "users" && req.Val == callerID {
+		sendJSONError(w, "Нельзя удалить собственный аккаунт владельца", http.StatusBadRequest)
+		return
+	}
+
+	quotedTbl := `"` + strings.ReplaceAll(req.Table, `"`, `""`) + `"`
+	quotedCol := `"` + strings.ReplaceAll(req.Col, `"`, `""`) + `"`
+	res, err := db.DB.Exec(fmt.Sprintf("DELETE FROM %s WHERE %s = ?", quotedTbl, quotedCol), req.Val)
+	if err != nil {
+		sendJSONError(w, "Ошибка удаления строки: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	aff, _ := res.RowsAffected()
+	log.Printf("[Admin] %s удалил %d строк из %s (%s=%s)", callerID, aff, req.Table, req.Col, req.Val)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":      true,
+		"deleted": aff,
+	})
+}
+
+// GET /admin/db/backup — скачать консистентный снимок базы SQLite
+func AdminDBBackupHandler(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAdmin(w, r); !ok {
+		return
+	}
+	if db.DB == nil {
+		sendJSONError(w, "БД недоступна", http.StatusInternalServerError)
+		return
+	}
+
+	tmpFile, err := os.CreateTemp("", "mm_backup_*.db")
+	if err != nil {
+		sendJSONError(w, "Ошибка создания бэкапа", http.StatusInternalServerError)
+		return
+	}
+	tmpPath := tmpFile.Name()
+	tmpFile.Close()
+	_ = os.Remove(tmpPath)
+	defer os.Remove(tmpPath)
+
+	escaped := strings.ReplaceAll(tmpPath, `'`, `''`)
+	if _, err := db.DB.Exec(fmt.Sprintf("VACUUM INTO '%s'", escaped)); err != nil {
+		sendJSONError(w, "Ошибка VACUUM INTO: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	fname := fmt.Sprintf("musicmatch_backup_%s.db", time.Now().UTC().Format("20060102_150405"))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+	http.ServeFile(w, r, tmpPath)
+}

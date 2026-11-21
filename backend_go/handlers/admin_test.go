@@ -128,3 +128,119 @@ func TestAdminSecurityMetricsUsersBanDeleteAndDB(t *testing.T) {
 		t.Fatalf("expected is_admin=true with valid X-Admin-Key, got %+v", meResp)
 	}
 }
+
+func TestAdminOpsLogsConfigBroadcastCacheAndBackup(t *testing.T) {
+	cleanup := setupTelegramTestDB(t)
+	defer cleanup()
+
+	_, _ = db.DB.Exec(
+		"INSERT INTO users (id, email, username, hashed_password) VALUES (?, ?, ?, ?)",
+		"owner-1", "owner@musicmatch.app", "owner", "secret_hash_1",
+	)
+	_, _ = db.DB.Exec(
+		"INSERT INTO users (id, email, username, hashed_password) VALUES (?, ?, ?, ?)",
+		"user-2", "victim@musicmatch.app", "victim", "secret_hash_2",
+	)
+
+	origEmails := os.Getenv("ADMIN_EMAILS")
+	origKey := os.Getenv("ADMIN_ACCESS_KEY")
+	_ = os.Setenv("ADMIN_EMAILS", "owner@musicmatch.app")
+	_ = os.Setenv("ADMIN_ACCESS_KEY", "owner_ops_key_123")
+	defer func() {
+		_ = os.Setenv("ADMIN_EMAILS", origEmails)
+		_ = os.Setenv("ADMIN_ACCESS_KEY", origKey)
+	}()
+
+	ownerJWT, _ := createToken("owner-1", "owner@musicmatch.app")
+
+	// 1. Логи сервера
+	wBuf := InitAdminLogBuffer()
+	_, _ = wBuf.Write([]byte("2026/11/21 [TEST-LOG] Server started OK\n"))
+	reqLogs := httptest.NewRequest(http.MethodGet, "/admin/logs?limit=50&q=TEST-LOG", nil)
+	reqLogs.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recLogs := httptest.NewRecorder()
+	AdminLogsHandler(recLogs, reqLogs)
+	if recLogs.Code != http.StatusOK || !strings.Contains(recLogs.Body.String(), "TEST-LOG") {
+		t.Fatalf("expected 200 with TEST-LOG, got %d: %s", recLogs.Code, recLogs.Body.String())
+	}
+
+	// 2. Runtime config (POST + GET)
+	reqCfgPost := httptest.NewRequest(http.MethodPost, "/admin/config", bytes.NewBufferString(`{"GEMINI_API_KEY":"gem_test_123456","STREAM_PROXY_URL":""}`))
+	reqCfgPost.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recCfgPost := httptest.NewRecorder()
+	AdminConfigHandler(recCfgPost, reqCfgPost)
+	if recCfgPost.Code != http.StatusOK {
+		t.Fatalf("expected 200 on config POST, got %d: %s", recCfgPost.Code, recCfgPost.Body.String())
+	}
+	if got := db.GetAdminSetting("GEMINI_API_KEY"); got != "gem_test_123456" {
+		t.Fatalf("expected GEMINI_API_KEY saved in db, got %q", got)
+	}
+	reqCfgGet := httptest.NewRequest(http.MethodGet, "/admin/config", nil)
+	reqCfgGet.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recCfgGet := httptest.NewRecorder()
+	AdminConfigHandler(recCfgGet, reqCfgGet)
+	if recCfgGet.Code != http.StatusOK || !strings.Contains(recCfgGet.Body.String(), `"gemini_configured":true`) {
+		t.Fatalf("expected 200 on config GET, got %d: %s", recCfgGet.Code, recCfgGet.Body.String())
+	}
+
+	// 3. Системная рассылка (in-app)
+	reqCast := httptest.NewRequest(http.MethodPost, "/admin/broadcast", bytes.NewBufferString(`{"text":"Техработы в 03:00","in_app":true,"telegram":false}`))
+	reqCast.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recCast := httptest.NewRecorder()
+	AdminBroadcastHandler(recCast, reqCast)
+	if recCast.Code != http.StatusOK || !strings.Contains(recCast.Body.String(), `"in_app":2`) {
+		t.Fatalf("expected in_app:2, got %d: %s", recCast.Code, recCast.Body.String())
+	}
+
+	// 4. Смена пароля и кик из чата
+	reqPass := httptest.NewRequest(http.MethodPost, "/admin/users/password", bytes.NewBufferString(`{"user_id":"user-2","new_password":"newpass123"}`))
+	reqPass.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recPass := httptest.NewRecorder()
+	AdminUserPasswordHandler(recPass, reqPass)
+	if recPass.Code != http.StatusOK {
+		t.Fatalf("expected 200 on password change, got %d: %s", recPass.Code, recPass.Body.String())
+	}
+	var newHash string
+	_ = db.DB.QueryRow("SELECT hashed_password FROM users WHERE id = 'user-2'").Scan(&newHash)
+	if newHash == "secret_hash_2" || newHash == "" {
+		t.Fatalf("expected password hash updated, got %q", newHash)
+	}
+
+	reqKick := httptest.NewRequest(http.MethodPost, "/admin/users/kick", bytes.NewBufferString(`{"user_id":"user-2"}`))
+	reqKick.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recKick := httptest.NewRecorder()
+	AdminUserKickHandler(recKick, reqKick)
+	if recKick.Code != http.StatusOK {
+		t.Fatalf("expected 200 on kick, got %d: %s", recKick.Code, recKick.Body.String())
+	}
+
+	// 5. Удаление строки БД
+	reqDelRow := httptest.NewRequest(http.MethodPost, "/admin/db/delete-row", bytes.NewBufferString(`{"table":"admin_settings","col":"setting_key","val":"GEMINI_API_KEY"}`))
+	reqDelRow.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recDelRow := httptest.NewRecorder()
+	AdminDBDeleteRowHandler(recDelRow, reqDelRow)
+	if recDelRow.Code != http.StatusOK {
+		t.Fatalf("expected 200 on delete-row, got %d: %s", recDelRow.Code, recDelRow.Body.String())
+	}
+	if got := db.GetAdminSetting("GEMINI_API_KEY"); got != "" {
+		t.Fatalf("expected GEMINI_API_KEY deleted, got %q", got)
+	}
+
+	// 6. Бэкап БД
+	reqBak := httptest.NewRequest(http.MethodGet, "/admin/db/backup", nil)
+	reqBak.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recBak := httptest.NewRecorder()
+	AdminDBBackupHandler(recBak, reqBak)
+	if recBak.Code != http.StatusOK || !bytes.HasPrefix(recBak.Body.Bytes(), []byte("SQLite format 3")) {
+		t.Fatalf("expected SQLite backup file, got %d (len=%d)", recBak.Code, recBak.Body.Len())
+	}
+
+	// 7. Список файлов кеша
+	reqFiles := httptest.NewRequest(http.MethodGet, "/admin/cache/files", nil)
+	reqFiles.Header.Set("Authorization", "Bearer "+ownerJWT)
+	recFiles := httptest.NewRecorder()
+	AdminCacheFilesHandler(recFiles, reqFiles)
+	if recFiles.Code != http.StatusOK || !strings.Contains(recFiles.Body.String(), `"files"`) {
+		t.Fatalf("expected 200 with files list, got %d: %s", recFiles.Code, recFiles.Body.String())
+	}
+}

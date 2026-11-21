@@ -233,7 +233,41 @@ func InitDB(dataSourceName string) error {
 	// Очистка возможных мок-данных из swipes
 	_, _ = DB.Exec("DELETE FROM swipes WHERE target_id LIKE 'mock_%' OR user_id LIKE 'mock_%'")
 
+	_, _ = DB.Exec(`CREATE TABLE IF NOT EXISTS admin_settings (
+		setting_key TEXT PRIMARY KEY,
+		setting_val TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL
+	)`)
+
 	return nil
+}
+
+func GetAdminSetting(key string) string {
+	if DB == nil || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	var val string
+	_ = DB.QueryRow("SELECT setting_val FROM admin_settings WHERE setting_key = ?", strings.TrimSpace(key)).Scan(&val)
+	return strings.TrimSpace(val)
+}
+
+func SetAdminSetting(key, val string) error {
+	if DB == nil || strings.TrimSpace(key) == "" {
+		return fmt.Errorf("db unavailable")
+	}
+	k := strings.TrimSpace(key)
+	v := strings.TrimSpace(val)
+	if v == "" {
+		_, err := DB.Exec("DELETE FROM admin_settings WHERE setting_key = ?", k)
+		return err
+	}
+	_, err := DB.Exec(
+		`INSERT INTO admin_settings (setting_key, setting_val, updated_at)
+		 VALUES (?, ?, ?)
+		 ON CONFLICT(setting_key) DO UPDATE SET setting_val = excluded.setting_val, updated_at = excluded.updated_at`,
+		k, v, time.Now().Unix(),
+	)
+	return err
 }
 
 func IsUserBanned(userID string) (bool, string) {

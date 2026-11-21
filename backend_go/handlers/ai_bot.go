@@ -713,21 +713,27 @@ func requestAIReply(ctx context.Context, userText string, history []aiHistoryIte
 	}
 
 	// Если AI_PROXY_URL не переопределён тестом, сначала используем прямые быстрые ключи (GROQ_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY)
+	getAISetting := func(envKey string) string {
+		if dbVal := db.GetAdminSetting(envKey); dbVal != "" {
+			return dbVal
+		}
+		return os.Getenv(envKey)
+	}
 	customProxy := strings.TrimSpace(os.Getenv("AI_PROXY_URL"))
 	if customProxy == "" || customProxy == defaultAIProxyURL {
-		for _, groqKey := range splitAPIKeys(os.Getenv("GROQ_API_KEY")) {
+		for _, groqKey := range splitAPIKeys(getAISetting("GROQ_API_KEY")) {
 			if ans, err := requestOpenAICompatibleReply(ctx, "https://api.groq.com/openai/v1/chat/completions", groqKey, "llama-3.3-70b-versatile", sysPrompt, userText, history); err == nil && ans != "" {
 				return ans, nil
 			}
 		}
-		for _, gemKey := range splitAPIKeys(os.Getenv("GEMINI_API_KEY")) {
+		for _, gemKey := range splitAPIKeys(getAISetting("GEMINI_API_KEY")) {
 			if ans, err := requestDirectGeminiReply(ctx, gemKey, sysPrompt, userText, history); err == nil && ans != "" {
 				return ans, nil
 			} else if err != nil {
 				log.Printf("[AI Bot] Gemini direct key err: %v", err)
 			}
 		}
-		for _, orKey := range splitAPIKeys(os.Getenv("OPENROUTER_API_KEY")) {
+		for _, orKey := range splitAPIKeys(getAISetting("OPENROUTER_API_KEY")) {
 			if ans, err := requestOpenAICompatibleReply(ctx, "https://openrouter.ai/api/v1/chat/completions", orKey, "meta-llama/llama-3.3-70b-instruct:free", sysPrompt, userText, history); err == nil && ans != "" {
 				return ans, nil
 			}

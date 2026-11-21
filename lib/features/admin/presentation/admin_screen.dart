@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../../../core/presentation/app_toast.dart';
 import '../../../core/presentation/liquid_glass.dart';
 import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/utils/web_actions.dart';
 
 class AdminScreen extends ConsumerStatefulWidget {
   const AdminScreen({super.key});
@@ -50,10 +52,34 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   static const int _dbLimit = 50;
   bool _loadingDB = false;
 
+  // Live logs
+  final TextEditingController _logSearchCtrl = TextEditingController();
+  List<String> _logs = [];
+  bool _loadingLogs = false;
+
+  // Runtime config & broadcast
+  final TextEditingController _proxyCtrl = TextEditingController();
+  final TextEditingController _geminiKeyCtrl = TextEditingController();
+  final TextEditingController _groqKeyCtrl = TextEditingController();
+  final TextEditingController _openRouterKeyCtrl = TextEditingController();
+  Map<String, dynamic> _configStatus = {};
+  bool _savingConfig = false;
+
+  final TextEditingController _broadcastCtrl = TextEditingController();
+  bool _broadcastInApp = true;
+  bool _broadcastTelegram = false;
+  bool _sendingBroadcast = false;
+
+  // Cache files & actions
+  List<Map<String, dynamic>> _cacheFiles = [];
+  bool _loadingCacheFiles = false;
+  bool _refreshingFeeds = false;
+  bool _downloadingBackup = false;
+
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 5, vsync: this);
     _checkAdminAccess();
   }
 
@@ -64,6 +90,12 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
     _keyCtrl.dispose();
     _userSearchCtrl.dispose();
     _dbSearchCtrl.dispose();
+    _logSearchCtrl.dispose();
+    _proxyCtrl.dispose();
+    _geminiKeyCtrl.dispose();
+    _groqKeyCtrl.dispose();
+    _openRouterKeyCtrl.dispose();
+    _broadcastCtrl.dispose();
     super.dispose();
   }
 
@@ -190,8 +222,11 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   void _startAutoRefresh() {
     _refreshTimer?.cancel();
     _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_autoRefresh && mounted && _isAdmin && _tabCtrl.index == 0) {
+      if (!_autoRefresh || !mounted || !_isAdmin) return;
+      if (_tabCtrl.index == 0) {
         _loadMetrics(silent: true);
+      } else if (_tabCtrl.index == 1) {
+        _loadLogs(silent: true);
       }
     });
   }
@@ -199,6 +234,9 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   Future<void> _loadAllAdminData() async {
     await Future.wait([
       _loadMetrics(),
+      _loadLogs(),
+      _loadConfig(),
+      _loadCacheFiles(),
       _loadUsers(),
       _loadTables(),
     ]);
@@ -408,9 +446,297 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
     try {
       await _buildDio().post('/admin/cache/cleanup', options: _adminOptions());
       if (mounted) AppToast.show(context, 'Кэш очищен', type: AppToastType.success);
-      await _loadMetrics();
+      await Future.wait([_loadMetrics(), _loadCacheFiles()]);
     } catch (_) {
       if (mounted) AppToast.error(context, 'Не удалось очистить кэш');
+    }
+  }
+
+  Future<void> _loadLogs({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loadingLogs = true);
+    try {
+      final q = _logSearchCtrl.text.trim();
+      final resp = await _buildDio().get(
+        '/admin/logs',
+        queryParameters: {'limit': 250, if (q.isNotEmpty) 'q': q},
+        options: _adminOptions(),
+      );
+      final data = _asMap(resp.data);
+      final list = (data['logs'] as List? ?? []).map((e) => e.toString()).toList();
+      if (mounted) {
+        setState(() {
+          _logs = list;
+          _loadingLogs = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && !silent) setState(() => _loadingLogs = false);
+    }
+  }
+
+  Future<void> _loadConfig() async {
+    try {
+      final resp = await _buildDio().get('/admin/config', options: _adminOptions());
+      if (mounted) {
+        setState(() => _configStatus = _asMap(resp.data));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveConfig() async {
+    setState(() => _savingConfig = true);
+    try {
+      final payload = <String, dynamic>{};
+      if (_proxyCtrl.text.trim().isNotEmpty) {
+        payload['STREAM_PROXY_URL'] = _proxyCtrl.text.trim();
+      }
+      if (_geminiKeyCtrl.text.trim().isNotEmpty) {
+        payload['GEMINI_API_KEY'] = _geminiKeyCtrl.text.trim();
+      }
+      if (_groqKeyCtrl.text.trim().isNotEmpty) {
+        payload['GROQ_API_KEY'] = _groqKeyCtrl.text.trim();
+      }
+      if (_openRouterKeyCtrl.text.trim().isNotEmpty) {
+        payload['OPENROUTER_API_KEY'] = _openRouterKeyCtrl.text.trim();
+      }
+      if (payload.isEmpty) {
+        if (mounted) AppToast.show(context, 'Заполните хотя бы одно поле для сохранения', type: AppToastType.info);
+        return;
+      }
+      await _buildDio().post('/admin/config', data: payload, options: _adminOptions());
+      _proxyCtrl.clear();
+      _geminiKeyCtrl.clear();
+      _groqKeyCtrl.clear();
+      _openRouterKeyCtrl.clear();
+      await _loadConfig();
+      if (mounted) AppToast.show(context, 'Настройки применены без перезапуска', type: AppToastType.success);
+    } on DioException catch (e) {
+      final msg = _asMap(e.response?.data)['detail']?.toString() ?? 'Ошибка сохранения';
+      if (mounted) AppToast.error(context, msg);
+    } finally {
+      if (mounted) setState(() => _savingConfig = false);
+    }
+  }
+
+  Future<void> _clearProxy() async {
+    try {
+      await _buildDio().post(
+        '/admin/config',
+        data: {'STREAM_PROXY_URL': ''},
+        options: _adminOptions(),
+      );
+      await _loadConfig();
+      if (mounted) AppToast.show(context, 'Прокси отключён', type: AppToastType.success);
+    } catch (_) {
+      if (mounted) AppToast.error(context, 'Ошибка сброса прокси');
+    }
+  }
+
+  Future<void> _loadCacheFiles() async {
+    if (mounted) setState(() => _loadingCacheFiles = true);
+    try {
+      final resp = await _buildDio().get('/admin/cache/files', options: _adminOptions());
+      final data = _asMap(resp.data);
+      final files = (data['files'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (mounted) {
+        setState(() {
+          _cacheFiles = files;
+          _loadingCacheFiles = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingCacheFiles = false);
+    }
+  }
+
+  Future<void> _deleteCacheFile(String filename) async {
+    try {
+      await _buildDio().post(
+        '/admin/cache/delete-file',
+        data: {'filename': filename},
+        options: _adminOptions(),
+      );
+      if (mounted) AppToast.show(context, 'Удалено: $filename', type: AppToastType.success);
+      await Future.wait([_loadCacheFiles(), _loadMetrics(silent: true)]);
+    } catch (_) {
+      if (mounted) AppToast.error(context, 'Не удалось удалить файл');
+    }
+  }
+
+  Future<void> _refreshFeeds() async {
+    setState(() => _refreshingFeeds = true);
+    try {
+      await _buildDio().post('/admin/feeds/refresh', options: _adminOptions());
+      if (mounted) AppToast.show(context, 'Обновление лент запущено в фоне', type: AppToastType.success);
+    } catch (_) {
+      if (mounted) AppToast.error(context, 'Не удалось запустить обновление лент');
+    } finally {
+      if (mounted) setState(() => _refreshingFeeds = false);
+    }
+  }
+
+  Future<void> _downloadDbBackup() async {
+    setState(() => _downloadingBackup = true);
+    try {
+      final opts = _adminOptions().copyWith(responseType: ResponseType.bytes);
+      final resp = await _buildDio().get('/admin/db/backup', options: opts);
+      final bytes = Uint8List.fromList(List<int>.from(resp.data as List));
+      final ok = await triggerBytesDownload(bytes, 'musicmatch_backup.db');
+      if (mounted) {
+        if (ok) {
+          AppToast.show(context, 'Бэкап БД скачан (${(bytes.length / 1024).toStringAsFixed(0)} KB)', type: AppToastType.success);
+        } else {
+          AppToast.show(context, 'Скачивание поддерживается в Web-версии', type: AppToastType.info);
+        }
+      }
+    } catch (_) {
+      if (mounted) AppToast.error(context, 'Ошибка выгрузки бэкапа БД');
+    } finally {
+      if (mounted) setState(() => _downloadingBackup = false);
+    }
+  }
+
+  Future<void> _sendBroadcast() async {
+    final text = _broadcastCtrl.text.trim();
+    if (text.isEmpty) {
+      AppToast.error(context, 'Введите текст рассылки');
+      return;
+    }
+    if (!_broadcastInApp && !_broadcastTelegram) {
+      AppToast.error(context, 'Выберите хотя бы один канал');
+      return;
+    }
+    setState(() => _sendingBroadcast = true);
+    try {
+      final resp = await _buildDio().post(
+        '/admin/broadcast',
+        data: {
+          'text': text,
+          'in_app': _broadcastInApp,
+          'telegram': _broadcastTelegram,
+        },
+        options: _adminOptions(),
+      );
+      final d = _asMap(resp.data);
+      _broadcastCtrl.clear();
+      if (mounted) {
+        AppToast.show(
+          context,
+          'Отправлено: в чат ${d['in_app'] ?? 0}, в Telegram ${d['telegram'] ?? 0}',
+          type: AppToastType.success,
+        );
+      }
+    } on DioException catch (e) {
+      final msg = _asMap(e.response?.data)['detail']?.toString() ?? 'Ошибка рассылки';
+      if (mounted) AppToast.error(context, msg);
+    } finally {
+      if (mounted) setState(() => _sendingBroadcast = false);
+    }
+  }
+
+  Future<void> _kickUser(Map<String, dynamic> user) async {
+    final uid = user['id']?.toString() ?? '';
+    final uname = user['username']?.toString() ?? uid;
+    try {
+      await _buildDio().post(
+        '/admin/users/kick',
+        data: {'user_id': uid},
+        options: _adminOptions(),
+      );
+      if (mounted) AppToast.show(context, 'Сессии @$uname отключены', type: AppToastType.success);
+      await _loadUsers();
+    } catch (_) {
+      if (mounted) AppToast.error(context, 'Ошибка отключения сессий');
+    }
+  }
+
+  Future<void> _changeUserPassword(Map<String, dynamic> user) async {
+    final uid = user['id']?.toString() ?? '';
+    final uname = user['username']?.toString() ?? uid;
+    final passCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF171526),
+        title: Text('Сменить пароль @$uname', style: const TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: passCtrl,
+          obscureText: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            labelText: 'Новый пароль (от 6 символов)',
+            labelStyle: TextStyle(color: Colors.white60),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00E5FF), foregroundColor: Colors.black),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    final newPass = passCtrl.text;
+    if (confirmed != true) return;
+    if (newPass.length < 6) {
+      if (mounted) AppToast.error(context, 'Пароль должен быть от 6 символов');
+      return;
+    }
+    try {
+      await _buildDio().post(
+        '/admin/users/password',
+        data: {'user_id': uid, 'new_password': newPass},
+        options: _adminOptions(),
+      );
+      if (mounted) AppToast.show(context, 'Пароль для @$uname обновлён', type: AppToastType.success);
+    } on DioException catch (e) {
+      final msg = _asMap(e.response?.data)['detail']?.toString() ?? 'Ошибка смены пароля';
+      if (mounted) AppToast.error(context, msg);
+    }
+  }
+
+  Future<void> _deleteDbRow(Map<String, dynamic> row) async {
+    final tbl = _selectedTable;
+    if (tbl == null || _dbCols.isEmpty) return;
+    final pkCol = _dbCols.first;
+    final pkVal = row[pkCol]?.toString() ?? '';
+    if (pkVal.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF171526),
+        title: const Text('Удалить строку из БД?', style: TextStyle(color: Colors.redAccent)),
+        content: Text(
+          'Таблица: $tbl\n$pkCol = $pkVal',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _buildDio().post(
+        '/admin/db/delete-row',
+        data: {'table': tbl, 'col': pkCol, 'val': pkVal},
+        options: _adminOptions(),
+      );
+      if (mounted) AppToast.show(context, 'Строка удалена', type: AppToastType.success);
+      await Future.wait([_loadTableRows(), _loadTables()]);
+    } on DioException catch (e) {
+      final msg = _asMap(e.response?.data)['detail']?.toString() ?? 'Ошибка удаления строки';
+      if (mounted) AppToast.error(context, msg);
     }
   }
 
@@ -438,11 +764,14 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
         bottom: _isAdmin
             ? TabBar(
                 controller: _tabCtrl,
+                isScrollable: true,
                 indicatorColor: const Color(0xFF00E5FF),
                 labelColor: const Color(0xFF00E5FF),
                 unselectedLabelColor: Colors.white54,
                 tabs: const [
                   Tab(icon: Icon(Icons.speed_rounded, size: 18), text: 'Сервер'),
+                  Tab(icon: Icon(Icons.terminal_rounded, size: 18), text: 'Логи'),
+                  Tab(icon: Icon(Icons.tune_rounded, size: 18), text: 'Управление'),
                   Tab(icon: Icon(Icons.people_alt_rounded, size: 18), text: 'Юзеры'),
                   Tab(icon: Icon(Icons.storage_rounded, size: 18), text: 'Вся БД'),
                 ],
@@ -458,6 +787,8 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                     controller: _tabCtrl,
                     children: [
                       _buildServerTab(),
+                      _buildLogsTab(),
+                      _buildControlTab(),
                       _buildUsersTab(),
                       _buildDatabaseTab(),
                     ],
@@ -655,6 +986,31 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF00E5FF),
+                        side: const BorderSide(color: Color(0xFF00E5FF)),
+                      ),
+                      onPressed: _refreshingFeeds ? null : _refreshFeeds,
+                      icon: const Icon(Icons.dynamic_feed_rounded, size: 16),
+                      label: Text(_refreshingFeeds ? 'Запуск...' : 'Обновить ленты', style: const TextStyle(fontSize: 12)),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF10B981),
+                        side: const BorderSide(color: Color(0xFF10B981)),
+                      ),
+                      onPressed: _downloadingBackup ? null : _downloadDbBackup,
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: Text(_downloadingBackup ? 'Выгрузка...' : 'Скачать бэкап БД', style: const TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: counts.entries
                       .map((e) => Chip(
                             backgroundColor: Colors.white.withValues(alpha: 0.08),
@@ -665,6 +1021,53 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                           ))
                       .toList(),
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          LiquidGlassContainer(
+            borderRadius: 18,
+            padding: const EdgeInsets.all(10),
+            child: ExpansionTile(
+              iconColor: const Color(0xFF00E5FF),
+              collapsedIconColor: Colors.white54,
+              title: Row(
+                children: [
+                  const Icon(Icons.audio_file_rounded, color: Color(0xFFFF4D9D), size: 18),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Файлы аудио-кэша (${_cacheFiles.length})',
+                    style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+              children: [
+                if (_loadingCacheFiles)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: CircularProgressIndicator(),
+                  )
+                else if (_cacheFiles.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('Кэш пуст', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  )
+                else
+                  ..._cacheFiles.take(60).map((f) {
+                    final fname = f['name']?.toString() ?? '';
+                    final mb = (f['size_mb'] as num?)?.toDouble() ?? 0;
+                    return ListTile(
+                      dense: true,
+                      title: Text(fname, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                      subtitle: Text('${mb.toStringAsFixed(2)} MB • ${f['mod_time'] ?? ''}',
+                          style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                      trailing: IconButton(
+                        tooltip: 'Удалить файл',
+                        icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                        onPressed: () => _deleteCacheFile(fname),
+                      ),
+                    );
+                  }),
               ],
             ),
           ),
@@ -705,6 +1108,248 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildLogsTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _logSearchCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  onSubmitted: (_) => _loadLogs(),
+                  decoration: InputDecoration(
+                    hintText: 'Фильтр логов (например: [Admin], ERROR, Telegram)...',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    prefixIcon: const Icon(Icons.search, color: Colors.white54, size: 18),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.06),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Обновить логи',
+                icon: const Icon(Icons.refresh_rounded, color: Color(0xFF00E5FF)),
+                onPressed: () => _loadLogs(),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loadingLogs && _logs.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : _logs.isEmpty
+                  ? const Center(child: Text('Логов пока нет', style: TextStyle(color: Colors.white54)))
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 20),
+                      itemCount: _logs.length,
+                      itemBuilder: (_, idx) {
+                        final line = _logs[_logs.length - 1 - idx];
+                        final isErr = line.contains('ERROR') || line.contains('WARN') || line.contains('Ошибка');
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: SelectableText(
+                            line,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11.5,
+                              color: isErr ? Colors.orangeAccent : Colors.white70,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildControlTab() {
+    Widget statusBadge(String label, String key) {
+      final isSet = _configStatus['${key}_configured'] == true;
+      final preview = _configStatus['${key}_preview']?.toString() ?? '';
+      return Chip(
+        backgroundColor: isSet ? const Color(0xFF10B981).withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.06),
+        label: Text(
+          isSet ? '$label: $preview' : '$label: не задан',
+          style: TextStyle(color: isSet ? const Color(0xFF10B981) : Colors.white54, fontSize: 11.5),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        LiquidGlassContainer(
+          borderRadius: 18,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Прокси и ключи ИИ (без перезапуска)',
+                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  statusBadge('Proxy', 'stream_proxy'),
+                  statusBadge('Gemini', 'gemini'),
+                  statusBadge('Groq', 'groq'),
+                  statusBadge('OpenRouter', 'openrouter'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _proxyCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: 'STREAM_PROXY_URL (http://... или socks5://...)',
+                  labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _geminiKeyCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: 'GEMINI_API_KEY',
+                  labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _groqKeyCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: 'GROQ_API_KEY',
+                  labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _openRouterKeyCtrl,
+                obscureText: true,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: 'OPENROUTER_API_KEY',
+                  labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF00E5FF),
+                      foregroundColor: Colors.black,
+                    ),
+                    onPressed: _savingConfig ? null : _saveConfig,
+                    icon: const Icon(Icons.save_rounded, size: 16),
+                    label: Text(_savingConfig ? 'Сохранение...' : 'Применить'),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.orangeAccent,
+                      side: const BorderSide(color: Colors.orangeAccent),
+                    ),
+                    onPressed: _clearProxy,
+                    child: const Text('Сбросить прокси', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        LiquidGlassContainer(
+          borderRadius: 18,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Системная рассылка всем пользователям',
+                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _broadcastCtrl,
+                maxLines: 3,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: 'Текст объявления от владельца...',
+                  hintStyle: const TextStyle(color: Colors.white38),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                children: [
+                  FilterChip(
+                    selected: _broadcastInApp,
+                    selectedColor: const Color(0xFF7C4DFF),
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    label: const Text('В чат приложения', style: TextStyle(color: Colors.white, fontSize: 12)),
+                    onSelected: (v) => setState(() => _broadcastInApp = v),
+                  ),
+                  FilterChip(
+                    selected: _broadcastTelegram,
+                    selectedColor: const Color(0xFF00E5FF),
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    label: Text(
+                      'В Telegram-бота',
+                      style: TextStyle(color: _broadcastTelegram ? Colors.black : Colors.white, fontSize: 12),
+                    ),
+                    onSelected: (v) => setState(() => _broadcastTelegram = v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF7C4DFF),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: _sendingBroadcast ? null : _sendBroadcast,
+                icon: const Icon(Icons.campaign_rounded, size: 18),
+                label: Text(_sendingBroadcast ? 'Отправка...' : 'Отправить рассылку'),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -826,7 +1471,9 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                               ),
                             if (!isSelf) ...[
                               const SizedBox(height: 8),
-                              Row(
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
                                 children: [
                                   OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
@@ -840,7 +1487,26 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                                     icon: Icon(isBanned ? Icons.lock_open_rounded : Icons.block_rounded, size: 15),
                                     label: Text(isBanned ? 'Разбанить' : 'Забанить', style: const TextStyle(fontSize: 12)),
                                   ),
-                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF00E5FF),
+                                      side: const BorderSide(color: Color(0xFF00E5FF)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    ),
+                                    onPressed: () => _kickUser(u),
+                                    icon: const Icon(Icons.logout_rounded, size: 15),
+                                    label: const Text('Кик', style: TextStyle(fontSize: 12)),
+                                  ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF60A5FA),
+                                      side: const BorderSide(color: Color(0xFF60A5FA)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    ),
+                                    onPressed: () => _changeUserPassword(u),
+                                    icon: const Icon(Icons.key_rounded, size: 15),
+                                    label: const Text('Пароль', style: TextStyle(fontSize: 12)),
+                                  ),
                                   OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: Colors.redAccent,
@@ -849,7 +1515,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                                     ),
                                     onPressed: () => _deleteUser(u),
                                     icon: const Icon(Icons.delete_forever_rounded, size: 15),
-                                    label: const Text('Удалить аккаунт', style: TextStyle(fontSize: 12)),
+                                    label: const Text('Удалить', style: TextStyle(fontSize: 12)),
                                   ),
                                 ],
                               ),
@@ -961,31 +1627,41 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                         scrollDirection: Axis.horizontal,
                         child: DataTable(
                           headingRowColor: WidgetStateProperty.all(Colors.white.withValues(alpha: 0.06)),
-                          columns: _dbCols
-                              .map((c) => DataColumn(
-                                    label: Text(
-                                      c,
-                                      style: const TextStyle(
-                                        color: Color(0xFF00E5FF),
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12,
-                                      ),
+                          columns: [
+                            const DataColumn(
+                              label: Text('Удалить', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 12)),
+                            ),
+                            ..._dbCols.map((c) => DataColumn(
+                                  label: Text(
+                                    c,
+                                    style: const TextStyle(
+                                      color: Color(0xFF00E5FF),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
                                     ),
-                                  ))
-                              .toList(),
+                                  ),
+                                )),
+                          ],
                           rows: _dbRows
                               .map((r) => DataRow(
-                                    cells: _dbCols
-                                        .map((c) => DataCell(
-                                              ConstrainedBox(
-                                                constraints: const BoxConstraints(maxWidth: 260),
-                                                child: SelectableText(
-                                                  r[c]?.toString() ?? '',
-                                                  style: const TextStyle(color: Colors.white70, fontSize: 11.5),
-                                                ),
+                                    cells: [
+                                      DataCell(
+                                        IconButton(
+                                          tooltip: 'Удалить строку',
+                                          icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                                          onPressed: () => _deleteDbRow(r),
+                                        ),
+                                      ),
+                                      ..._dbCols.map((c) => DataCell(
+                                            ConstrainedBox(
+                                              constraints: const BoxConstraints(maxWidth: 260),
+                                              child: SelectableText(
+                                                r[c]?.toString() ?? '',
+                                                style: const TextStyle(color: Colors.white70, fontSize: 11.5),
                                               ),
-                                            ))
-                                        .toList(),
+                                            ),
+                                          )),
+                                    ],
                                   ))
                               .toList(),
                         ),

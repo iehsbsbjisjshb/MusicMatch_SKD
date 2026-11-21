@@ -733,12 +733,48 @@ func WarmupTrending() {
 }
 
 func getStreamProxyURL() string {
+	if dbVal := db.GetAdminSetting("STREAM_PROXY_URL"); dbVal != "" {
+		return dbVal
+	}
 	for _, k := range []string{"STREAM_PROXY_URL", "YTDLP_PROXY", "MUSIC_PROXY_URL"} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			return v
 		}
 	}
 	return ""
+}
+
+func applyStreamProxyTransport(rawProxy string) {
+	tr, ok := audioProxyClient.Transport.(*http.Transport)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(rawProxy) == "" {
+		tr.Proxy = http.ProxyFromEnvironment
+		return
+	}
+	if u, err := url.Parse(rawProxy); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		tr.Proxy = http.ProxyURL(u)
+	}
+}
+
+func refreshAllFeedsNow() {
+	homeFeedCacheMu.Lock()
+	for k, v := range homeFeedCache {
+		v.expiresAt = time.Now().Add(-1 * time.Second)
+		homeFeedCache[k] = v
+	}
+	homeFeedCacheMu.Unlock()
+
+	animeTracks, _ := getAnimeOpeningsFeed(350)
+	vkTracks, _ := getVKTopHits(350)
+	spTracks, _ := getSpotifyTopHits(350)
+	scTracks, _ := getSoundCloudViral(350)
+	ytTracks, _ := getYouTubeTopCharts(350)
+	tracks, _ := getMixedRecommendations(400)
+
+	log.Printf("[Admin Refresh] Ленты обновлены: anime=%d, vk=%d, spotify=%d, soundcloud=%d, youtube=%d, mixed=%d",
+		len(animeTracks), len(vkTracks), len(spTracks), len(scTracks), len(ytTracks), len(tracks))
 }
 
 func init() {

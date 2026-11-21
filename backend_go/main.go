@@ -53,6 +53,7 @@ func securityAndCORSMiddleware(next http.Handler) http.Handler {
 }
 
 func main() {
+	log.SetOutput(handlers.InitAdminLogBuffer())
 	log.Println("========================================================")
 	log.Println("  MusicMatch Go Backend (Ultra-fast & Lightweight)")
 	log.Println("========================================================")
@@ -171,9 +172,19 @@ func main() {
 	mux.HandleFunc("/admin/users", apiLimiter.Limit(handlers.AdminUsersHandler))
 	mux.HandleFunc("/admin/users/ban", apiLimiter.Limit(handlers.AdminUserBanHandler))
 	mux.HandleFunc("/admin/users/delete", apiLimiter.Limit(handlers.AdminUserDeleteHandler))
+	mux.HandleFunc("/admin/users/kick", apiLimiter.Limit(handlers.AdminUserKickHandler))
+	mux.HandleFunc("/admin/users/password", apiLimiter.Limit(handlers.AdminUserPasswordHandler))
 	mux.HandleFunc("/admin/db/tables", apiLimiter.Limit(handlers.AdminDBTablesHandler))
 	mux.HandleFunc("/admin/db/rows", apiLimiter.Limit(handlers.AdminDBRowsHandler))
+	mux.HandleFunc("/admin/db/delete-row", apiLimiter.Limit(handlers.AdminDBDeleteRowHandler))
+	mux.HandleFunc("/admin/db/backup", apiLimiter.Limit(handlers.AdminDBBackupHandler))
 	mux.HandleFunc("/admin/cache/cleanup", apiLimiter.Limit(handlers.AdminCacheCleanupHandler))
+	mux.HandleFunc("/admin/cache/files", apiLimiter.Limit(handlers.AdminCacheFilesHandler))
+	mux.HandleFunc("/admin/cache/delete-file", apiLimiter.Limit(handlers.AdminCacheDeleteFileHandler))
+	mux.HandleFunc("/admin/logs", apiLimiter.Limit(handlers.AdminLogsHandler))
+	mux.HandleFunc("/admin/config", apiLimiter.Limit(handlers.AdminConfigHandler))
+	mux.HandleFunc("/admin/feeds/refresh", apiLimiter.Limit(handlers.AdminFeedsRefreshHandler))
+	mux.HandleFunc("/admin/broadcast", apiLimiter.Limit(handlers.AdminBroadcastHandler))
 
 	// Роутер для /music/stream/{video_id} (защищен apiLimiter от перегрузки процессора)
 	mux.HandleFunc("/music/stream/", apiLimiter.Limit(func(w http.ResponseWriter, r *http.Request) {
