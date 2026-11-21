@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test test/*.test.js",
-    "check": "node --check src/index.js src/config.js src/musicApi.js src/queueManager.js src/voiceEngine.js src/embeds.js src/bridge.js src/commands.js"
+    "check": "node --check src/index.js src/config.js src/iconSync.js src/musicApi.js src/queueManager.js src/voiceEngine.js src/embeds.js src/bridge.js src/commands.js"
   },
   "dependencies": {
     "@discordjs/voice": "^0.19.2",

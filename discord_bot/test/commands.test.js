@@ -48,9 +48,10 @@ function createFakeVoiceEngine() {
       const vol = q.setVolume(v);
       return { ok: true, volume: vol, message: `${vol}%` };
     },
-    leave() {
+    leave(guildId, opts) {
+      calls.push({ fn: 'leave', guildId, opts });
       connectedChannelId = null;
-      return { ok: true, message: 'Бот покинул голосовой канал.' };
+      return { ok: true, message: '👋 Бот покинул голосовой канал.' };
     },
   };
 }
@@ -213,4 +214,27 @@ test('InteractionRouter handles /link ephemeral flow and select menu mm:pick:* /
   assert.equal(voiceEngine.calls[1].fn, 'playTracks');
   assert.equal(voiceEngine.calls[1].count, 2);
   assert.ok(plReply.content.includes('Roadtrip'));
+
+  // Clicking mm:leave clears old broken embed cleanly (embeds: [], components: [])
+  let leaveUpdate = null;
+  await router.handleInteraction({
+    isChatInputCommand: () => false,
+    isButton: () => true,
+    isStringSelectMenu: () => false,
+    inGuild: () => true,
+    guildId: 'g1',
+    customId: 'mm:leave',
+    message: { id: 'card-msg-1' },
+    member: { voice: { channel: { id: 'vc-1' } } },
+    deferred: false,
+    replied: false,
+    async update(payload) {
+      leaveUpdate = payload;
+    },
+  });
+  assert.equal(leaveUpdate.embeds.length, 0);
+  assert.equal(leaveUpdate.components.length, 0);
+  assert.ok(leaveUpdate.content.includes('покинул голосовой канал'));
+  const leaveCall = voiceEngine.calls.find((c) => c.fn === 'leave');
+  assert.equal(leaveCall.opts.ignoreMessageId, 'card-msg-1');
 });

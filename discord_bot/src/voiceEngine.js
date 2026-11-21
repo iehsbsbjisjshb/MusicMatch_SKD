@@ -17,6 +17,7 @@ import { QueueRegistry } from './queueManager.js';
 
 const IDLE_DISCONNECT_MS = 3 * 60 * 1000;
 const EMPTY_CHANNEL_LEAVE_MS = 3 * 60 * 1000;
+const PROGRESS_REFRESH_MS = 6_000;
 const MAX_CONSECUTIVE_ERRORS = 5;
 
 export function killChildProcess(proc) {
@@ -180,6 +181,7 @@ export class VoiceEngine {
       session.connection.state.status !== VoiceConnectionStatus.Destroyed
     ) {
       if (session.channelId !== voiceChannel.id) {
+        const prevConnection = session.connection;
         const movedConn = joinVoiceChannel({
           channelId: voiceChannel.id,
           guildId,
@@ -191,7 +193,26 @@ export class VoiceEngine {
         session.connection = movedConn;
         session.channelId = voiceChannel.id;
         movedConn.subscribe(session.player);
-        await entersState(movedConn, VoiceConnectionStatus.Ready, 15_000);
+        this._bindConnectionEvents(session, movedConn);
+        try {
+          await entersState(movedConn, VoiceConnectionStatus.Ready, 15_000);
+          if (
+            prevConnection &&
+            prevConnection !== movedConn &&
+            prevConnection.state?.status !== VoiceConnectionStatus.Destroyed
+          ) {
+            try {
+              prevConnection.destroy();
+            } catch {
+              // ignore previous connection cleanup error
+            }
+          }
+        } catch (err) {
+          this.destroyGuild(guildId);
+          throw new Error(
+            `Не удалось перейти в голосовой канал **${voiceChannel.name}**: ${err.message}`
+          );
+        }
       }
       this._clearEmptyTimer(session);
       this._emitChange();
@@ -222,15 +243,18 @@ export class VoiceEngine {
       resource: null,
       idleTimer: null,
       emptyTimer: null,
+      progressTimer: null,
+      lastPlayerMessage: null,
       suppressNextIdle: false,
       playToken: 0,
       consecutiveErrors: 0,
       lastStderr: '',
+      lastFfmpegExitError: null,
     };
 
     this.sessions.set(guildId, session);
     connection.subscribe(player);
-    this._bindConnectionEvents(session);
+    this._bindConnectionEvents(session, connection);
     this._bindPlayerEvents(session);
 
     try {
@@ -246,36 +270,41 @@ export class VoiceEngine {
     return session;
   }
 
-  _bindConnectionEvents(session) {
-    const { connection, guildId } = session;
+  _bindConnectionEvents(session, connection = session.connection) {
+    const { guildId } = session;
+
+    const isCurrent = () =>
+      this.sessions.get(guildId) === session && session.connection === connection;
 
     connection.on(VoiceConnectionStatus.Disconnected, async () => {
-      if (this.sessions.get(guildId) !== session) return;
+      if (!isCurrent()) return;
       try {
         await Promise.race([
           entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
           entersState(connection, VoiceConnectionStatus.Connecting, 5_000),
         ]);
       } catch {
-        if (this.sessions.get(guildId) === session) {
+        if (isCurrent()) {
           this.destroyGuild(guildId);
         }
       }
     });
 
     connection.on(VoiceConnectionStatus.Destroyed, () => {
-      if (this.sessions.get(guildId) === session) {
+      if (isCurrent()) {
         this._cleanupSessionResources(session);
         this.sessions.delete(guildId);
         const queue = this.queues.get(guildId);
         if (queue) {
           queue.stop();
         }
+        this._clearPlayerMessageComponents(session);
         this._emitChange();
       }
     });
 
     connection.on('error', (err) => {
+      if (!isCurrent()) return;
       console.error(`[VoiceEngine] VoiceConnection error in guild ${guildId}:`, err);
     });
   }
@@ -293,6 +322,9 @@ export class VoiceEngine {
       }
       session.consecutiveErrors = 0;
       this._clearIdleTimer(session);
+      if (session.lastPlayerMessage && queue.current && !queue.paused) {
+        this._startProgressTimer(session);
+      }
       this._emitChange();
     });
 
@@ -300,6 +332,7 @@ export class VoiceEngine {
       if (this.sessions.get(guildId) !== session) return;
       const queue = this.getQueue(guildId);
       queue.markPaused(true);
+      this._clearProgressTimer(session);
       this._emitChange();
     });
 
@@ -310,21 +343,28 @@ export class VoiceEngine {
         return;
       }
 
-      if (oldState?.status === AudioPlayerStatus.Buffering) {
+      const ffmpegFailed =
+        session.lastFfmpegExitError?.token === session.playToken &&
+        session.lastFfmpegExitError.code !== 0;
+      if (oldState?.status === AudioPlayerStatus.Buffering || ffmpegFailed) {
         this._handlePlaybackFailure(
           session,
-          'Поток аудио завершился во время буферизации (пустой или недоступный источник)'
+          ffmpegFailed
+            ? `Поток аудио прервался с ошибкой декодера (код ${session.lastFfmpegExitError.code})`
+            : 'Поток аудио завершился во время буферизации (пустой или недоступный источник)'
         );
         return;
       }
 
       this._killFfmpeg(session);
+      this._clearProgressTimer(session);
       const queue = this.getQueue(guildId);
       const nextTrack = queue.next();
       if (nextTrack) {
         this._startCurrentTrack(session, { announce: true });
       } else {
         this._startIdleTimer(session);
+        this.refreshPlayerMessage(guildId);
         this._emitChange();
       }
     });
@@ -336,6 +376,7 @@ export class VoiceEngine {
   }
 
   _stopPlayerSilently(session) {
+    this._clearProgressTimer(session);
     const player = session?.player;
     if (!player) return;
     if (player.state?.status === AudioPlayerStatus.Idle) {
@@ -360,6 +401,7 @@ export class VoiceEngine {
     );
 
     this._killFfmpeg(session);
+    this._clearProgressTimer(session);
     session.consecutiveErrors += 1;
 
     const failedLabel = failedTrack
@@ -369,6 +411,7 @@ export class VoiceEngine {
     if (session.consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
       queue.stop();
       this._stopPlayerSilently(session);
+      this._clearPlayerMessageComponents(session);
       this._notifyTextChannel(
         guildId,
         `⚠️ Воспроизведение остановлено после нескольких ошибок подряд (последний трек: ${failedLabel}).`
@@ -387,6 +430,7 @@ export class VoiceEngine {
       this._startCurrentTrack(session, { announce: true });
     } else {
       this._stopPlayerSilently(session);
+      this._clearPlayerMessageComponents(session);
       this._notifyTextChannel(
         guildId,
         `⚠️ Не удалось воспроизвести ${failedLabel}. Очередь завершена.`
@@ -470,9 +514,121 @@ export class VoiceEngine {
     return count;
   }
 
+  _clearProgressTimer(session) {
+    if (session.progressTimer) {
+      clearInterval(session.progressTimer);
+      session.progressTimer = null;
+    }
+  }
+
+  _startProgressTimer(session) {
+    this._clearProgressTimer(session);
+    session.progressTimer = setInterval(() => {
+      if (this.sessions.get(session.guildId) !== session) {
+        this._clearProgressTimer(session);
+        return;
+      }
+      const queue = this.queues.get(session.guildId);
+      if (!queue?.current || queue.paused || !session.lastPlayerMessage) {
+        this._clearProgressTimer(session);
+        return;
+      }
+      this.refreshPlayerMessage(session.guildId);
+    }, PROGRESS_REFRESH_MS);
+    if (typeof session.progressTimer.unref === 'function') {
+      session.progressTimer.unref();
+    }
+  }
+
+  getEmbedOptions(guildId) {
+    const key = String(guildId);
+    const session = this.sessions.get(key);
+    const guild = this.client?.guilds?.cache?.get(key);
+    const channel = session?.channelId ? guild?.channels?.cache?.get(session.channelId) : null;
+    const botUser = this.client?.user;
+    const botAvatarUrl =
+      typeof botUser?.displayAvatarURL === 'function'
+        ? botUser.displayAvatarURL({ size: 128 })
+        : undefined;
+    return {
+      voiceChannelName: channel?.name || undefined,
+      botAvatarUrl,
+    };
+  }
+
+  _clearPlayerMessageComponents(session, { ignoreMessageId = null, syncEmbed = true } = {}) {
+    const msg = session?.lastPlayerMessage;
+    if (!msg) return;
+    session.lastPlayerMessage = null;
+    this._clearProgressTimer(session);
+    if (ignoreMessageId && msg.id === ignoreMessageId) {
+      return;
+    }
+    if (typeof msg.edit !== 'function') {
+      return;
+    }
+    const queue = this.queues.get(session.guildId);
+    const payload =
+      syncEmbed && queue
+        ? {
+            embeds: [buildNowPlayingEmbed(queue, this.appUrl, this.getEmbedOptions(session.guildId))],
+            components: [],
+          }
+        : { components: [] };
+    msg.edit(payload).catch(() => {});
+  }
+
+  registerPlayerMessage(guildId, message, { disablePrevious = true } = {}) {
+    const key = String(guildId);
+    const session = this.sessions.get(key);
+    if (!session) return;
+
+    const prev = session.lastPlayerMessage;
+    if (
+      disablePrevious &&
+      prev &&
+      prev.id !== message?.id &&
+      typeof prev.edit === 'function'
+    ) {
+      prev.edit({ components: [] }).catch(() => {});
+    }
+
+    session.lastPlayerMessage = message || null;
+    const queue = this.queues.get(key);
+    if (message && queue?.current && !queue.paused) {
+      this._startProgressTimer(session);
+    } else {
+      this._clearProgressTimer(session);
+    }
+  }
+
+  refreshPlayerMessage(guildId, { includeControls = true } = {}) {
+    const key = String(guildId);
+    const session = this.sessions.get(key);
+    const queue = this.queues.get(key);
+    const msg = session?.lastPlayerMessage;
+    if (!session || !msg || typeof msg.edit !== 'function' || !queue) {
+      return;
+    }
+
+    const payload = {
+      embeds: [buildNowPlayingEmbed(queue, this.appUrl, this.getEmbedOptions(key))],
+      components: includeControls ? buildPlayerControls(queue) : [],
+    };
+    msg.edit(payload).catch((err) => {
+      if (err?.code === 10008 || err?.status === 404) {
+        if (session.lastPlayerMessage === msg) {
+          session.lastPlayerMessage = null;
+          this._clearProgressTimer(session);
+        }
+      }
+    });
+  }
+
   _cleanupSessionResources(session) {
     this._clearIdleTimer(session);
     this._clearEmptyTimer(session);
+    this._clearProgressTimer(session);
     this._killFfmpeg(session);
     try {
       this._stopPlayerSilently(session);
@@ -486,6 +642,7 @@ export class VoiceEngine {
     const track = queue.current;
     if (!track) {
       this._killFfmpeg(session);
+      this._clearProgressTimer(session);
       this._startIdleTimer(session);
       this._emitChange();
       return;
@@ -497,6 +654,7 @@ export class VoiceEngine {
     session.playToken += 1;
     const token = session.playToken;
     session.lastStderr = '';
+    session.lastFfmpegExitError = null;
 
     const streamUrl = getStreamUrl(track.videoId, track.title, this.apiUrl);
     const ffmpegArgs = [
@@ -511,7 +669,9 @@ export class VoiceEngine {
       '-i',
       streamUrl,
       '-analyzeduration',
-      '0',
+      '2000000',
+      '-probesize',
+      '1048576',
       '-loglevel',
       'error',
       '-f',
@@ -543,12 +703,29 @@ export class VoiceEngine {
       }
     });
 
+    ffmpeg.on('close', (code) => {
+      if (
+        session.playToken !== token ||
+        this.sessions.get(session.guildId) !== session ||
+        session.ffmpeg !== ffmpeg
+      ) {
+        return;
+      }
+      if (code !== 0 && code !== null) {
+        session.lastFfmpegExitError = { token, code };
+        console.warn(
+          `[VoiceEngine] ffmpeg exited with code ${code} in guild ${session.guildId} (track=${track.videoId})`
+        );
+      }
+    });
+
     ffmpeg.on('error', (err) => {
       if (session.playToken !== token || this.sessions.get(session.guildId) !== session) {
         return;
       }
       console.error(`[VoiceEngine] Failed to spawn ffmpeg in guild ${session.guildId}:`, err.message);
       this._killFfmpeg(session);
+      this._clearPlayerMessageComponents(session);
       this._notifyTextChannel(
         session.guildId,
         `⚠️ Ошибка запуска аудиодвижка ffmpeg: ${err.message}`
@@ -593,14 +770,17 @@ export class VoiceEngine {
   async _sendNowPlayingToTextChannel(guildId) {
     const channel = this._resolveWritableTextChannel(guildId);
     const queue = this.queues.get(guildId);
-    if (!channel || !queue?.current) return;
+    if (!channel || !queue?.current) return null;
     try {
-      await channel.send({
-        embeds: [buildNowPlayingEmbed(queue, this.appUrl)],
+      const sent = await channel.send({
+        embeds: [buildNowPlayingEmbed(queue, this.appUrl, this.getEmbedOptions(guildId))],
         components: buildPlayerControls(queue),
       });
+      this.registerPlayerMessage(guildId, sent);
+      return sent;
     } catch (err) {
       console.warn(`[VoiceEngine] Could not send Now Playing in guild ${guildId}:`, err.message);
+      return null;
     }
   }
 
@@ -681,6 +861,7 @@ export class VoiceEngine {
     }
     session.player.pause(true);
     queue.markPaused(true);
+    this._clearProgressTimer(session);
     this._emitChange();
     return { ok: true, message: `⏸ Пауза: **${queue.current.title}**` };
   }
@@ -696,6 +877,9 @@ export class VoiceEngine {
     }
     session.player.unpause();
     queue.markPaused(false);
+    if (session.lastPlayerMessage) {
+      this._startProgressTimer(session);
+    }
     this._emitChange();
     return { ok: true, message: `▶️ Продолжаем: **${queue.current.title}**` };
   }
@@ -767,6 +951,7 @@ export class VoiceEngine {
     }
     if (session) {
       this._killFfmpeg(session);
+      this._clearProgressTimer(session);
       this._stopPlayerSilently(session);
       this._startIdleTimer(session);
     }
@@ -774,8 +959,8 @@ export class VoiceEngine {
     return { ok: true, message: '⏹ Воспроизведение остановлено, очередь очищена.' };
   }
 
-  leave(guildId) {
-    const existed = this.destroyGuild(guildId);
+  leave(guildId, options = {}) {
+    const existed = this.destroyGuild(guildId, options);
     if (!existed) {
       return { ok: false, message: 'Бот сейчас не находится в голосовом канале.' };
     }
@@ -820,7 +1005,7 @@ export class VoiceEngine {
     const queue = this.getQueue(guildId);
     const nextMode = queue.cycleLoop();
     this._emitChange();
-    const labelMap = { off: 'Выкл', track: 'Трек 🔂', queue: 'Очередь 🔁' };
+    const labelMap = { off: 'Выкл', track: 'Трек', queue: 'Очередь' };
     return {
       ok: true,
       loopMode: nextMode,
@@ -901,7 +1086,7 @@ export class VoiceEngine {
     this._emitChange();
   }
 
-  destroyGuild(guildId) {
+  destroyGuild(guildId, { ignoreMessageId = null } = {}) {
     const key = String(guildId);
     const session = this.sessions.get(key);
     const queue = this.queues.get(key);
@@ -914,6 +1099,7 @@ export class VoiceEngine {
 
     this.sessions.delete(key);
     this._cleanupSessionResources(session);
+    this._clearPlayerMessageComponents(session, { ignoreMessageId, syncEmbed: false });
     try {
       if (session.connection.state.status !== VoiceConnectionStatus.Destroyed) {
         session.connection.destroy();

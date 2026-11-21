@@ -247,6 +247,40 @@ export class InteractionRouter {
     return interaction.reply(payload);
   }
 
+  _embedOptions(guildId) {
+    return typeof this.voiceEngine.getEmbedOptions === 'function'
+      ? this.voiceEngine.getEmbedOptions(guildId)
+      : {};
+  }
+
+  _registerCard(guildId, message) {
+    if (message && typeof this.voiceEngine.registerPlayerMessage === 'function') {
+      this.voiceEngine.registerPlayerMessage(guildId, message);
+    }
+  }
+
+  _refreshCard(guildId) {
+    if (typeof this.voiceEngine.refreshPlayerMessage === 'function') {
+      this.voiceEngine.refreshPlayerMessage(guildId);
+    }
+  }
+
+  async _replyWithPlayerCard(interaction, guildId, queue, content = undefined) {
+    const payload = {
+      embeds: [buildNowPlayingEmbed(queue, this.appUrl, this._embedOptions(guildId))],
+      components: buildPlayerControls(queue),
+    };
+    if (content) {
+      payload.content = content;
+    }
+    const replyRes = await interaction.reply(payload);
+    let msg = replyRes?.resource?.message || (replyRes?.id ? replyRes : null);
+    if (!msg && typeof interaction.fetchReply === 'function') {
+      msg = await interaction.fetchReply().catch(() => null);
+    }
+    this._registerCard(guildId, msg);
+  }
+
   _getMemberVoiceChannel(interaction) {
     return interaction.member?.voice?.channel || null;
   }
@@ -419,11 +453,13 @@ export class InteractionRouter {
         });
 
         if (res.startedImmediately) {
-          await interaction.editReply({
-            embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+          const msg = await interaction.editReply({
+            embeds: [buildNowPlayingEmbed(res.queue, this.appUrl, this._embedOptions(guildId))],
             components: buildPlayerControls(res.queue),
           });
+          this._registerCard(guildId, msg);
         } else {
+          this._refreshCard(guildId);
           const addedEmbed = new EmbedBuilder()
             .setColor(COLOR_BLURPLE)
             .setTitle('➕ Добавлено в очередь')
@@ -502,11 +538,12 @@ export class InteractionRouter {
           const res = await this.voiceEngine.playTracks(check.voiceChannel, tracks, {
             textChannelId: interaction.channelId,
           });
-          await interaction.editReply({
+          const msg = await interaction.editReply({
             content: `🔥 Добавлено популярных треков в очередь: **${res.added}**!`,
-            embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+            embeds: [buildNowPlayingEmbed(res.queue, this.appUrl, this._embedOptions(guildId))],
             components: buildPlayerControls(res.queue),
           });
+          this._registerCard(guildId, msg);
           return;
         }
 
@@ -546,12 +583,9 @@ export class InteractionRouter {
         }
         const queue = this.voiceEngine.getQueue(guildId);
         if (queue.current) {
-          await interaction.reply({
-            content: res.message,
-            embeds: [buildNowPlayingEmbed(queue, this.appUrl)],
-            components: buildPlayerControls(queue),
-          });
+          await this._replyWithPlayerCard(interaction, guildId, queue, res.message);
         } else {
+          this._refreshCard(guildId);
           await interaction.reply({ content: res.message });
         }
         return;
@@ -569,11 +603,7 @@ export class InteractionRouter {
           return;
         }
         const queue = this.voiceEngine.getQueue(guildId);
-        await interaction.reply({
-          content: res.message,
-          embeds: [buildNowPlayingEmbed(queue, this.appUrl)],
-          components: buildPlayerControls(queue),
-        });
+        await this._replyWithPlayerCard(interaction, guildId, queue, res.message);
         return;
       }
 
@@ -584,6 +614,7 @@ export class InteractionRouter {
           return;
         }
         const res = this.voiceEngine.pause(guildId);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({
           content: res.message,
           flags: res.ok ? undefined : MessageFlags.Ephemeral,
@@ -598,6 +629,7 @@ export class InteractionRouter {
           return;
         }
         const res = this.voiceEngine.resume(guildId);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({
           content: res.message,
           flags: res.ok ? undefined : MessageFlags.Ephemeral,
@@ -612,6 +644,7 @@ export class InteractionRouter {
           return;
         }
         const res = this.voiceEngine.stop(guildId);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({
           content: res.message,
           flags: res.ok ? undefined : MessageFlags.Ephemeral,
@@ -629,10 +662,7 @@ export class InteractionRouter {
 
       case 'nowplaying': {
         const queue = this.voiceEngine.getQueue(guildId);
-        await interaction.reply({
-          embeds: [buildNowPlayingEmbed(queue, this.appUrl)],
-          components: buildPlayerControls(queue),
-        });
+        await this._replyWithPlayerCard(interaction, guildId, queue);
         return;
       }
 
@@ -644,6 +674,7 @@ export class InteractionRouter {
         }
         const level = interaction.options.getInteger('level', true);
         const res = this.voiceEngine.setVolume(guildId, level);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({ content: res.message });
         return;
       }
@@ -656,6 +687,7 @@ export class InteractionRouter {
         }
         const mode = interaction.options.getString('mode', true);
         const res = this.voiceEngine.setLoop(guildId, mode);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({ content: res.message });
         return;
       }
@@ -667,6 +699,7 @@ export class InteractionRouter {
           return;
         }
         const res = this.voiceEngine.shuffle(guildId);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({
           content: res.message,
           flags: res.ok ? undefined : MessageFlags.Ephemeral,
@@ -682,6 +715,7 @@ export class InteractionRouter {
         }
         const position = interaction.options.getInteger('position', true);
         const res = this.voiceEngine.remove(guildId, position);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({
           content: res.message,
           flags: res.ok ? undefined : MessageFlags.Ephemeral,
@@ -696,6 +730,7 @@ export class InteractionRouter {
           return;
         }
         const res = this.voiceEngine.clear(guildId);
+        if (res.ok) this._refreshCard(guildId);
         await interaction.reply({
           content: res.message,
           flags: res.ok ? undefined : MessageFlags.Ephemeral,
@@ -735,11 +770,12 @@ export class InteractionRouter {
         const res = await this.voiceEngine.playTracks(check.voiceChannel, tagged, {
           textChannelId: interaction.channelId,
         });
-        await interaction.editReply({
+        const msg = await interaction.editReply({
           content: `❤️ Загружены любимые треки **${data.username || requester}** (${res.added} шт.)!`,
-          embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+          embeds: [buildNowPlayingEmbed(res.queue, this.appUrl, this._embedOptions(guildId))],
           components: buildPlayerControls(res.queue),
         });
+        this._registerCard(guildId, msg);
         return;
       }
 
@@ -825,6 +861,12 @@ export class InteractionRouter {
       case 'mm:prev':
         res = this.voiceEngine.previous(guildId);
         break;
+      case 'mm:pause':
+        res = this.voiceEngine.pause(guildId);
+        break;
+      case 'mm:resume':
+        res = this.voiceEngine.resume(guildId);
+        break;
       case 'mm:toggle':
         res = this.voiceEngine.togglePause(guildId);
         break;
@@ -847,10 +889,10 @@ export class InteractionRouter {
         res = this.voiceEngine.stop(guildId);
         break;
       case 'mm:leave': {
-        res = this.voiceEngine.leave(guildId);
+        res = this.voiceEngine.leave(guildId, { ignoreMessageId: interaction.message?.id });
         await interaction.update({
           content: res.message,
-          embeds: [buildNowPlayingEmbed(this.voiceEngine.getQueue(guildId), this.appUrl)],
+          embeds: [],
           components: [],
         });
         return;
@@ -867,9 +909,12 @@ export class InteractionRouter {
 
     const updatedQueue = this.voiceEngine.getQueue(guildId);
     await interaction.update({
-      embeds: [buildNowPlayingEmbed(updatedQueue, this.appUrl)],
+      embeds: [buildNowPlayingEmbed(updatedQueue, this.appUrl, this._embedOptions(guildId))],
       components: buildPlayerControls(updatedQueue),
     });
+    if (interaction.message) {
+      this._registerCard(guildId, interaction.message);
+    }
   }
 
   async handleSelectMenu(interaction) {
@@ -916,11 +961,13 @@ export class InteractionRouter {
       });
 
       if (res.startedImmediately) {
-        await interaction.editReply({
-          embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+        const msg = await interaction.editReply({
+          embeds: [buildNowPlayingEmbed(res.queue, this.appUrl, this._embedOptions(interaction.guildId))],
           components: buildPlayerControls(res.queue),
         });
+        this._registerCard(interaction.guildId, msg);
       } else {
+        this._refreshCard(interaction.guildId);
         await interaction.editReply({
           content: `➕ Добавлено в очередь (#${res.position}): **${track.title}** — ${track.artist}`,
         });
@@ -959,11 +1006,12 @@ export class InteractionRouter {
         textChannelId: interaction.channelId,
       });
 
-      await interaction.editReply({
+      const msg = await interaction.editReply({
         content: `📂 Плейлист **«${playlist.name}»** добавлен в очередь (${res.added} треков)!`,
-        embeds: [buildNowPlayingEmbed(res.queue, this.appUrl)],
+        embeds: [buildNowPlayingEmbed(res.queue, this.appUrl, this._embedOptions(interaction.guildId))],
         components: buildPlayerControls(res.queue),
       });
+      this._registerCard(interaction.guildId, msg);
     }
   }
 }

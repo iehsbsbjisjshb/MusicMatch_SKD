@@ -10,6 +10,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 COPY src ./src
+COPY assets ./assets
 
 ENV PORT=8090 \
     NODE_ENV=production

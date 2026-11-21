@@ -211,6 +211,11 @@ func TestIsMP4OrMP3HeaderAndFallbackQueries(t *testing.T) {
 	if !foundPrimary {
 		t.Fatalf("expected primary artist query in %+v", qsMulti)
 	}
+
+	qsTopic := buildSoundCloudFallbackQueries("Струна", "", "Струна", "Юта - Topic")
+	if len(qsTopic) == 0 || qsTopic[0] != "Юта Струна" {
+		t.Fatalf("expected cleaned Topic artist query first, got %+v", qsTopic)
+	}
 }
 
 func TestProbeDirectAudioURL(t *testing.T) {

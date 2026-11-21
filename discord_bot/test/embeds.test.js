@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ButtonStyle } from 'discord.js';
 import {
+  COLOR_AMBER,
   buildHelpEmbed,
   buildNowPlayingEmbed,
   buildPlayerControls,
@@ -10,6 +12,7 @@ import {
   buildSearchSelectComponents,
   formatDuration,
 } from '../src/embeds.js';
+import { setCustomEmojis } from '../src/iconSync.js';
 import { getSlashCommandsJson } from '../src/commands.js';
 import { GuildQueue } from '../src/queueManager.js';
 
@@ -138,4 +141,61 @@ test('search select, playlist select, help embed, and all 22 slash commands', ()
     'help',
   ];
   assert.deepEqual([...commands].sort(), [...expected].sort());
+});
+
+test('buildNowPlayingEmbed and buildPlayerControls adapt pause state and custom application emojis', () => {
+  const q = new GuildQueue('g-ui');
+  q.enqueue({
+    videoId: 'abc',
+    title: 'Midnight City',
+    artist: 'M83',
+    durationSeconds: 243,
+    requestedBy: 'DJ',
+  });
+  q.enqueue({
+    videoId: 'def',
+    title: 'Wait',
+    artist: 'M83',
+    durationSeconds: 343,
+  });
+
+  setCustomEmojis([
+    { id: '9001', name: 'mm_play' },
+    { id: '9002', name: 'mm_pause' },
+    { id: '9003', name: 'mm_next' },
+    { id: '9004', name: 'mm_music' },
+  ]);
+
+  try {
+    const playingEmbed = buildNowPlayingEmbed(q, 'https://musicmatch.example.com', {
+      voiceChannelName: 'Лаунж',
+      botAvatarUrl: 'https://cdn.discordapp.com/avatars/1/a.png',
+    }).toJSON();
+    assert.ok(playingEmbed.description.includes('<:mm_music:9004>'));
+    assert.ok(playingEmbed.description.includes('<:mm_pause:9002>') === false);
+    assert.ok(playingEmbed.description.includes('<:mm_play:9001>'));
+    assert.ok(playingEmbed.description.includes('Далее:'));
+    assert.ok(playingEmbed.footer.text.includes('🔊 Лаунж'));
+
+    const playingRow1 = buildPlayerControls(q)[0].toJSON().components;
+    const playingToggle = playingRow1.find((c) => c.custom_id === 'mm:toggle');
+    const skipBtn = playingRow1.find((c) => c.custom_id === 'mm:skip');
+    assert.equal(playingToggle.label, 'Пауза');
+    assert.equal(playingToggle.style, ButtonStyle.Primary);
+    assert.deepEqual(playingToggle.emoji, { id: '9002', name: 'mm_pause' });
+    assert.equal(skipBtn.label, 'Дальше');
+    assert.deepEqual(skipBtn.emoji, { id: '9003', name: 'mm_next' });
+
+    q.markPaused(true);
+    const pausedEmbed = buildNowPlayingEmbed(q, 'https://musicmatch.example.com').toJSON();
+    assert.equal(pausedEmbed.color, COLOR_AMBER);
+    const pausedToggle = buildPlayerControls(q)[0]
+      .toJSON()
+      .components.find((c) => c.custom_id === 'mm:toggle');
+    assert.equal(pausedToggle.label, 'Играть');
+    assert.equal(pausedToggle.style, ButtonStyle.Success);
+    assert.deepEqual(pausedToggle.emoji, { id: '9001', name: 'mm_play' });
+  } finally {
+    setCustomEmojis([]);
+  }
 });

@@ -1,42 +1,55 @@
-# Project: MusicMatch Security Audit & Hardening
+# MusicMatch Monorepo — Карта модулей
 
-## Architecture
-- Backend: Go 1.27 HTTP/WebSocket server (`backend_go`) with SQLite (`musicmatch.db`), JWT authentication (HS256), and in-band WebSocket protocol.
-- Frontend: Flutter Web (`lib/features/chat/`, `web/`) deployed to Cloudflare Workers (`musicmatch.gribocekgrib810.workers.dev`).
-- Infrastructure: Cloudflare Tunnel (`trucks-notification-mason-measuring.trycloudflare.com`) proxying to `localhost:8000`.
+Единый репозиторий, разделённый на независимые модули с понятными границами. При задаче по конкретному модулю достаточно открыть **этот файл** и **`README.md` нужной папки**.
 
-## Feature Inventory
-| # | Feature | Description | Milestone | Source |
-|---|---|---|---|---|
-| 1 | R1.1: WS CheckOrigin Whitelist | Validate Origin in websocket.Upgrader against strict allowed origins (prevent CSWSH) | M1 | Survey 1 & 2 |
-| 2 | R1.2: WS Stored Message Integrity | Replace INSERT OR REPLACE with INSERT INTO ... ON CONFLICT DO NOTHING (prevent message overwrite) | M1 | Survey 1 & 2 |
-| 3 | R1.3: WS Hub Concurrency & Reconnect | Register/Unregister by Client pointer with SafeSend to prevent panic and reconnect drop | M1 | Survey 1 |
-| 4 | R1.4: WS Offline Goroutine Leak | Remove 24h sleeping goroutines; use DB / bounded cleanup queue | M1 | Survey 1 |
-| 5 | R1.5: WS Frame Rate Limiting | Enforce per-connection token bucket rate limiter in WebSocket read loop | M1 | Survey 1 & 3 |
-| 6 | R2.1: /chat/sync Auth & IDOR Fix | Require valid JWT Bearer/token; enforce callerID == me to prevent IDOR message exfiltration | M1 | Survey 2 & 3 |
-| 7 | R2.2: /chat/users Auth & IDOR Fix | Remove unauthenticated ?me= fallback; require valid JWT to query dialog partners | M1 | Survey 2 & 3 |
-| 8 | R2.3: /chat/status Auth Enforcement | Require valid JWT to query user online status | M1 | Survey 2 |
-| 9 | R2.4: JWT HMAC Algorithm Verification | Explicitly verify SigningMethodHMAC in VerifyToken and handle DB error masking | M1 | Survey 2 |
-| 10 | R3.1: SQL Parameterization Audit | Verify strictly parameterized queries across all SQL queries (already parameterized; add LIKE escaping) | M1 | Survey 2 |
-| 11 | R3.2: Client & Server Message Sanitization | Implement sanitizeMessageContent in chat_provider.dart and server length/control char limits in chat.go | M1 | Survey 3 |
-| 12 | R4.1: Rate Limiter IP Spoofing Fix | Trust X-Forwarded-For only from trusted loopback proxies; bound map memory | M1 | Survey 2 & 3 |
-| 13 | R4.2: Heavy Endpoints Rate Limiting | Wrap /music/stream/, /matching/*, /auth/me with rate limiters | M1 | Survey 2 |
-| 14 | R4.3: Strict CORS Whitelist | Remove wildcard regexes for multi-tenant domains; allow only explicit frontend origins | M1 | Survey 2 & 3 |
-| 15 | R4.4: Security Headers (CSP, HSTS, DENY) | Add CSP to backend HTTP headers; update web/_headers to X-Frame-Options: DENY, HSTS, CSP | M1 | Survey 2 & 3 |
-| 16 | R5.1: Automated Unit & Security Tests | Create Go unit & security tests verifying auth, IDOR rejection, rate limiting, and sanitization | M1 | Survey 1, 2, 3 |
-| 17 | R5.2: Dynamic Verification & Security Audit Report | Run dynamic tests against tunnel/frontend and generate comprehensive SECURITY_AUDIT_REPORT.md | M1 | Survey 3 |
+## 1. Модули проекта
 
-## Milestones
-| # | Name | Scope | Dependencies | Status |
-|---|---|---|---|---|
-| 1 | Comprehensive Security Audit, Hardening & Report | Fix all R1-R4 vulnerabilities in Go backend, Flutter client, and web headers; add Go security tests; dynamically verify; generate SECURITY_AUDIT_REPORT.md | Survey complete | DONE |
+| Модуль | Папка | Паспорт | Деплой / Сборка |
+| :--- | :--- | :--- | :--- |
+| **Go Backend API** | `backend_go/` | [backend_go/README.md](backend_go/README.md) | Railway (`musicmatch-api`) |
+| **Discord Voice Bot** | `discord_bot/` | [discord_bot/README.md](discord_bot/README.md) | Railway (`discord-bot`) |
+| **Flutter Client (Web + APK)** | `lib/`, `web/`, `android/` | [lib/README.md](lib/README.md) | Cloudflare Workers / Android APK |
+| **Security Audit Docs** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) | — | Отчёт аудита безопасности |
 
-## Code Layout
-- `backend_go/handlers/chat.go`: WebSocket handler, upgrader, hub, /chat/sync, /chat/users, /chat/status
-- `backend_go/handlers/auth.go`: VerifyToken HMAC check
-- `backend_go/handlers/chat_security_test.go`: Comprehensive security unit tests for all R1-R4 fixes
-- `backend_go/middleware/ratelimit.go`: Safe IP extraction and bounded rate limiter
-- `backend_go/main.go`: Strict CORS whitelist, CSP header, endpoint rate limit wrapping
-- `lib/features/chat/providers/chat_provider.dart`: Client-side input sanitization and XSS prevention
-- `web/_headers`: Frontend HTTP security headers (DENY, HSTS, CSP)
-- `SECURITY_AUDIT_REPORT.md`: Comprehensive security audit report at project root
+---
+
+## 2. Зоны ответственности по папкам
+
+### `backend_go/` — Go 1.27 HTTP/WebSocket API + SQLite
+- `handlers/music_cache.go` — кэш стримов и ленты, `InitStreamCache`, `WarmupTrending`, `PrewarmTracks`.
+- `handlers/music_search.go` — поиск YouTube/SoundCloud и `/music/search`.
+- `handlers/music_stream.go` — извлечение аудио, SoundCloud-фолбэк (anti-DRM), `/music/stream/*` прокси и кэш файлов.
+- `handlers/music_feeds.go` — рекомендации, чарты, лайки и метаданные.
+- `handlers/discord.go`, `telegram.go`, `chat.go`, `ai_bot.go`, `playlists.go`, `matching.go`, `auth.go`.
+
+### `discord_bot/` — Node.js 22 Discord Voice + Bridge
+- `src/index.js`, `commands.js` (22 slash-команды и кнопки), `voiceEngine.js` (DAVE E2EE + `ffmpeg` + живой прогресс-бар), `embeds.js`, `iconSync.js` (13 SVG/PNG-иконок и брендинг), `bridge.js` (синхронизация с сайтом).
+
+### `lib/` — Flutter клиент (`core/` + `features/`)
+- `lib/core/services/discord_service.dart` (+ `discord/discord_models.dart`, `discord/discord_link_dialog.dart`)
+- `lib/features/player/presentation/home_screen.dart` (+ `widgets/home_source_selector.dart`, `widgets/home_track_carousel.dart`)
+- `lib/features/playlists/presentation/playlists_screen.dart` (+ `widgets/playlist_sheets.dart`, `widgets/playlist_detail_sheets.dart`, `widgets/playlist_track_picker.dart`)
+- `lib/features/discover/presentation/discover_screen.dart` (+ `widgets/tinder_profile_card.dart`, `widgets/tinder_profile_editor_sheet.dart`)
+- `lib/features/chat/presentation/chat_screen.dart` (+ `widgets/message_bubble.dart`, `widgets/chat_input_bar.dart`)
+- `lib/features/chat/presentation/chat_rich_widgets.dart` (+ `widgets/peer_profile_sheet.dart`, `widgets/chat_track_picker_sheet.dart`, `widgets/encrypted_chat_image.dart`)
+- `lib/features/profile/presentation/profile_screen.dart` (+ `widgets/profile_discord_controller.dart`)
+
+---
+
+## 3. Команды проверки по модулям
+
+```powershell
+# Go Backend
+cd backend_go; go test ./...
+
+# Discord Bot
+cd discord_bot; npm run check; npm test
+
+# Flutter (Web + Android)
+flutter analyze
+flutter test
+```
+
+## 4. Production Сервисы (Railway Project `e4b4e856-7a3b-4926-8b28-53457e50da2d`)
+- **`musicmatch-api`** (`249db2a2-da15-4f75-b0f2-7e4af65c5b8e`) → `https://musicmatch-api-production.up.railway.app`
+- **`discord-bot`** (`7ac031fb-bd6d-42ef-99cc-d5237e745384`)

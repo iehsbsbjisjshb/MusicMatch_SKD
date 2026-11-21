@@ -246,3 +246,77 @@ test('VoiceEngine.setVolume rejects empty string, null, undefined, and NaN witho
   assert.equal(okZero.ok, true);
   assert.equal(q.volume, 0);
 });
+
+test('VoiceEngine catches mid-stream ffmpeg non-zero close, manages single active card, and guards moved connections', () => {
+  const procs = [];
+  const engine = new VoiceEngine({
+    idleTimeoutMs: 60_000,
+    spawnFn: (cmd, args) => {
+      const p = createFakeSpawn([])(cmd, args);
+      procs.push({ p, cmd, args });
+      return p;
+    },
+  });
+  const { session, player, notifications } = attachTestSession(engine, 'g1', {
+    initialStatus: AudioPlayerStatus.Idle,
+  });
+
+  const q = engine.getQueue('g1');
+  q.enqueueMany([
+    { videoId: 't1', title: 'Track 1', artist: 'A1', durationSeconds: 200 },
+    { videoId: 't2', title: 'Track 2', artist: 'A2', durationSeconds: 200 },
+  ]);
+
+  const cardEdits = [];
+  const msg1 = {
+    id: 'msg-1',
+    async edit(payload) {
+      cardEdits.push({ id: 'msg-1', payload });
+    },
+  };
+  const msg2 = {
+    id: 'msg-2',
+    async edit(payload) {
+      cardEdits.push({ id: 'msg-2', payload });
+    },
+  };
+  engine.registerPlayerMessage('g1', msg1);
+  engine.registerPlayerMessage('g1', msg2);
+  assert.equal(cardEdits.length, 1);
+  assert.equal(cardEdits[0].id, 'msg-1');
+  assert.deepEqual(cardEdits[0].payload, { components: [] });
+
+  engine._startCurrentTrack(session, { announce: false });
+  assert.equal(procs.length, 1);
+  assert.ok(!procs[0].args.includes('0') || procs[0].args[procs[0].args.indexOf('-analyzeduration') + 1] === '2000000');
+
+  // Simulate player entering Playing, then ffmpeg crashing mid-stream with exit code 1
+  player.state = { status: AudioPlayerStatus.Playing };
+  player.emit(AudioPlayerStatus.Playing, { status: AudioPlayerStatus.Buffering }, player.state);
+  procs[0].p.emit('close', 1);
+  const prevState = player.state;
+  player.state = { status: AudioPlayerStatus.Idle };
+  player.emit(AudioPlayerStatus.Idle, prevState, player.state);
+
+  assert.equal(q.current.videoId, 't2');
+  assert.equal(session.consecutiveErrors, 1);
+  assert.ok(notifications[0].includes('Track 1'));
+
+  // Old connection emitting Destroyed after a channel move must not destroy active moved session
+  const oldConn = new EventEmitter();
+  oldConn.state = { status: VoiceConnectionStatus.Ready };
+  oldConn.destroy = () => {};
+  const newConn = new EventEmitter();
+  newConn.state = { status: VoiceConnectionStatus.Ready };
+  newConn.destroy = () => {};
+
+  session.connection = oldConn;
+  engine._bindConnectionEvents(session, oldConn);
+  session.connection = newConn;
+  engine._bindConnectionEvents(session, newConn);
+
+  oldConn.emit(VoiceConnectionStatus.Destroyed);
+  assert.equal(engine.sessions.get('g1'), session);
+
+  engine.destroyAll();
+});

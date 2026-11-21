@@ -421,6 +421,9 @@ export class MusicMatchBridge {
           default:
             res = { ok: false, message: `Неизвестная команда управления: ${action}` };
         }
+        if (res.ok && action !== 'leave' && typeof this.voiceEngine.refreshPlayerMessage === 'function') {
+          this.voiceEngine.refreshPlayerMessage(guildId);
+        }
         return await sendResult(res.ok, res.message);
       }
 

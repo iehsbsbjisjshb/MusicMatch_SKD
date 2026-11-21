@@ -13,6 +13,7 @@ import { generateDependencyReport } from '@discordjs/voice';
 import { MusicMatchBridge } from './bridge.js';
 import { InteractionRouter, getSlashCommandsJson } from './commands.js';
 import { buildInviteUrl, config } from './config.js';
+import { syncBotBrandingAndEmojis } from './iconSync.js';
 import { VoiceEngine } from './voiceEngine.js';
 
 export function createHealthServer(getHealthPayload) {
@@ -155,6 +156,12 @@ async function main() {
     const inviteUrl = buildInviteUrl(readyClient.user.id);
     console.log(`[Discord] Авторизован как ${readyClient.user.tag} (ID: ${readyClient.user.id})`);
     console.log(`[Discord] Ссылка для приглашения: ${inviteUrl}`);
+
+    try {
+      await syncBotBrandingAndEmojis(readyClient);
+    } catch (err) {
+      console.warn('[IconSync] Startup branding/emoji sync error:', err.message);
+    }
 
     try {
       readyClient.user.setPresence({

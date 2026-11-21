@@ -6,9 +6,11 @@ import {
   StringSelectMenuBuilder,
 } from 'discord.js';
 import { config } from './config.js';
+import { getEmojiRef, getInlineEmoji } from './iconSync.js';
 
 export const COLOR_BLURPLE = 0x5865f2;
 export const COLOR_CYAN = 0x00e5ff;
+export const COLOR_AMBER = 0xf59e0b;
 export const COLOR_SUCCESS = 0x22c55e;
 export const COLOR_ERROR = 0xef4444;
 
@@ -44,9 +46,9 @@ export function formatDuration(seconds) {
 export function formatLoopMode(loopMode) {
   switch (loopMode) {
     case 'track':
-      return 'Трек 🔂';
+      return 'Трек';
     case 'queue':
-      return 'Очередь 🔁';
+      return 'Очередь';
     default:
       return 'Выкл';
   }
@@ -69,17 +71,24 @@ export function buildProgressBar(posSec, durSec, width = 14) {
   return `${filled}●${remaining} ${formatDuration(clampedPos)} / ${formatDuration(safeDur)}`;
 }
 
-export function buildNowPlayingEmbed(guildQueue, appUrl = config.appPublicUrl) {
+export function buildNowPlayingEmbed(guildQueue, appUrl = config.appPublicUrl, options = {}) {
   const current = guildQueue?.current || null;
-  const embed = new EmbedBuilder().setColor(COLOR_BLURPLE);
+  const botAvatarUrl = isHttpUrl(options?.botAvatarUrl) ? options.botAvatarUrl : undefined;
+  const musicEmoji = getInlineEmoji('mm_music', '🎵');
 
   if (!current) {
-    embed
-      .setTitle('🎵 Сейчас ничего не играет')
+    const embed = new EmbedBuilder()
+      .setColor(COLOR_BLURPLE)
+      .setAuthor({
+        name: 'MusicMatch Voice',
+        iconURL: botAvatarUrl,
+        url: isHttpUrl(appUrl) ? appUrl : undefined,
+      })
+      .setTitle('Сейчас ничего не играет')
       .setDescription(
-        'Используйте `/play <название или ссылка>`, `/trending` или запустите трек прямо с сайта MusicMatch.'
+        `${musicEmoji} Используйте \`/play <название или ссылка>\`, \`/trending\` или запустите трек прямо с сайта MusicMatch.`
       )
-      .setFooter({ text: 'MusicMatch Voice Bot • DAVE E2EE' });
+      .setFooter({ text: 'MusicMatch • Очередь пуста' });
     if (isHttpUrl(appUrl)) {
       embed.setURL(appUrl);
     }
@@ -91,30 +100,59 @@ export function buildNowPlayingEmbed(guildQueue, appUrl = config.appPublicUrl) {
       ? guildQueue.getPositionSeconds()
       : Number(guildQueue.positionSeconds || 0);
   const progress = buildProgressBar(posSec, current.durationSeconds);
-  const statusLabel = guildQueue.paused
-    ? '⏸ На паузе — MusicMatch'
-    : '🎵 Сейчас играет — MusicMatch';
+  const statusEmoji = guildQueue.paused
+    ? getInlineEmoji('mm_pause', '⏸️')
+    : getInlineEmoji('mm_play', '▶️');
+  const nextEmoji = getInlineEmoji('mm_next', '⏭️');
+  const volEmoji =
+    (guildQueue.volume ?? 100) <= 50
+      ? getInlineEmoji('mm_voldown', '🔉')
+      : getInlineEmoji('mm_volup', '🔊');
+  const loopEmoji =
+    guildQueue.loopMode === 'track'
+      ? getInlineEmoji('mm_loop_one', '🔂')
+      : getInlineEmoji('mm_loop', '🔁');
+  const queueEmoji = getInlineEmoji('mm_queue', '📋');
 
-  embed
-    .setColor(guildQueue.paused ? COLOR_BLURPLE : COLOR_CYAN)
+  const nextTrack = guildQueue.queue?.[0] || null;
+  const descLines = [
+    `${musicEmoji} **${truncate(current.artist || 'Неизвестный исполнитель', 180)}**`,
+    '',
+    `${statusEmoji} \`${progress}\``,
+  ];
+  if (nextTrack) {
+    descLines.push(
+      `${nextEmoji} **Далее:** ${truncate(nextTrack.title || 'Без названия', 65)} — ${truncate(
+        nextTrack.artist || 'Неизвестный',
+        45
+      )}`
+    );
+  }
+
+  const footerParts = [];
+  if (current.requestedBy) {
+    footerParts.push(`Запросил: ${truncate(current.requestedBy, 45)}`);
+  }
+  if (options?.voiceChannelName) {
+    footerParts.push(`🔊 ${truncate(options.voiceChannelName, 32)}`);
+  }
+  footerParts.push('MusicMatch');
+
+  const embed = new EmbedBuilder()
+    .setColor(guildQueue.paused ? COLOR_AMBER : COLOR_CYAN)
     .setAuthor({
-      name: statusLabel,
+      name: guildQueue.paused ? 'На паузе — MusicMatch' : 'Сейчас играет — MusicMatch',
+      iconURL: botAvatarUrl,
       url: isHttpUrl(appUrl) ? appUrl : undefined,
     })
     .setTitle(truncate(current.title || 'Без названия', 256))
-    .setDescription(
-      `**${truncate(current.artist || 'Неизвестный исполнитель', 180)}**\n\`${progress}\``
-    )
+    .setDescription(descLines.join('\n'))
     .addFields(
-      { name: '🔊 Громкость', value: `${guildQueue.volume ?? 100}%`, inline: true },
-      { name: '🔁 Повтор', value: formatLoopMode(guildQueue.loopMode), inline: true },
-      { name: '📋 В очереди', value: `${guildQueue.queue?.length ?? 0}`, inline: true }
+      { name: 'Громкость', value: `${volEmoji} **${guildQueue.volume ?? 100}%**`, inline: true },
+      { name: 'Повтор', value: `${loopEmoji} **${formatLoopMode(guildQueue.loopMode)}**`, inline: true },
+      { name: 'Очередь', value: `${queueEmoji} **${guildQueue.queue?.length ?? 0}**`, inline: true }
     )
-    .setFooter({
-      text: current.requestedBy
-        ? `Запросил: ${truncate(current.requestedBy, 60)} • MusicMatch Voice`
-        : 'MusicMatch Voice Bot • DAVE E2EE',
-    });
+    .setFooter({ text: footerParts.join(' • ') });
 
   if (isHttpUrl(appUrl)) {
     embed.setURL(appUrl);
@@ -133,32 +171,46 @@ export function buildPlayerControls(guildQueue) {
   const loopMode = guildQueue?.loopMode || 'off';
   const queueLen = guildQueue?.queue?.length ?? 0;
 
-  const loopEmoji = loopMode === 'track' ? '🔂' : '🔁';
-  const loopStyle = loopMode === 'off' ? ButtonStyle.Secondary : ButtonStyle.Primary;
+  const loopEmoji =
+    loopMode === 'track'
+      ? getEmojiRef('mm_loop_one', '🔂')
+      : getEmojiRef('mm_loop', '🔁');
+  const loopLabel = loopMode === 'track' ? 'Трек' : loopMode === 'queue' ? 'Очередь' : 'Повтор';
+  const loopStyle =
+    loopMode === 'track'
+      ? ButtonStyle.Primary
+      : loopMode === 'queue'
+      ? ButtonStyle.Success
+      : ButtonStyle.Secondary;
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('mm:prev')
-      .setEmoji('⏮️')
+      .setEmoji(getEmojiRef('mm_prev', '⏮️'))
+      .setLabel('Назад')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(!hasHistory),
     new ButtonBuilder()
       .setCustomId('mm:toggle')
-      .setEmoji('⏯️')
+      .setEmoji(paused ? getEmojiRef('mm_play', '▶️') : getEmojiRef('mm_pause', '⏸️'))
+      .setLabel(paused ? 'Играть' : 'Пауза')
       .setStyle(paused ? ButtonStyle.Success : ButtonStyle.Primary)
       .setDisabled(!hasCurrent),
     new ButtonBuilder()
       .setCustomId('mm:skip')
-      .setEmoji('⏭️')
-      .setStyle(ButtonStyle.Secondary)
+      .setEmoji(getEmojiRef('mm_next', '⏭️'))
+      .setLabel('Дальше')
+      .setStyle(ButtonStyle.Primary)
       .setDisabled(!hasCurrent),
     new ButtonBuilder()
       .setCustomId('mm:loop')
       .setEmoji(loopEmoji)
+      .setLabel(loopLabel)
       .setStyle(loopStyle),
     new ButtonBuilder()
       .setCustomId('mm:shuffle')
-      .setEmoji('🔀')
+      .setEmoji(getEmojiRef('mm_shuffle', '🔀'))
+      .setLabel('Микс')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(queueLen < 2)
   );
@@ -166,27 +218,28 @@ export function buildPlayerControls(guildQueue) {
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('mm:voldown')
-      .setEmoji('🔉')
+      .setEmoji(getEmojiRef('mm_voldown', '🔉'))
       .setLabel('-15%')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId('mm:volup')
-      .setEmoji('🔊')
+      .setEmoji(getEmojiRef('mm_volup', '🔊'))
       .setLabel('+15%')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId('mm:queue')
-      .setEmoji('📋')
-      .setLabel('Очередь')
+      .setEmoji(getEmojiRef('mm_queue', '📋'))
+      .setLabel(queueLen > 0 ? `Очередь (${queueLen})` : 'Очередь')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId('mm:stop')
-      .setEmoji('⏹️')
+      .setEmoji(getEmojiRef('mm_stop', '⏹️'))
+      .setLabel('Стоп')
       .setStyle(ButtonStyle.Danger)
       .setDisabled(!hasCurrent && queueLen === 0),
     new ButtonBuilder()
       .setCustomId('mm:leave')
-      .setEmoji('🚪')
+      .setEmoji(getEmojiRef('mm_leave', '🚪'))
       .setLabel('Выйти')
       .setStyle(ButtonStyle.Danger)
   );
