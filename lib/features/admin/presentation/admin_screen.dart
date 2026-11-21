@@ -462,7 +462,8 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
         options: _adminOptions(),
       );
       final data = _asMap(resp.data);
-      final list = (data['logs'] as List? ?? []).map((e) => e.toString()).toList();
+      final rawList = (data['lines'] ?? data['logs']) as List? ?? [];
+      final list = rawList.map((e) => e.toString()).toList();
       if (mounted) {
         setState(() {
           _logs = list;

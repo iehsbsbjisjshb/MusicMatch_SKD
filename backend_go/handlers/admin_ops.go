@@ -32,7 +32,8 @@ const maxAdminLogLines = 400
 var (
 	adminLogMu     sync.RWMutex
 	adminLogLines  = make([]string, 0, maxAdminLogLines)
-	sensitiveKeyRe = regexp.MustCompile(`([?&]key=)[^&\s"]+`)
+	sensitiveKeyRe   = regexp.MustCompile(`([?&]key=)[^&\s"]+`)
+	sensitiveProxyRe = regexp.MustCompile(`(https?|socks5h?)://([^:\s]+):([^@\s]+)@`)
 )
 
 type ringLogWriter struct {
@@ -42,6 +43,7 @@ type ringLogWriter struct {
 func (w *ringLogWriter) Write(p []byte) (int, error) {
 	n, err := w.out.Write(p)
 	text := sensitiveKeyRe.ReplaceAllString(string(p), "${1}***")
+	text = sensitiveProxyRe.ReplaceAllString(text, "${1}://${2}:***@")
 	lines := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
 
 	adminLogMu.Lock()

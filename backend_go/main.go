@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +21,29 @@ import (
 
 func isOriginAllowed(origin string) bool {
 	return handlers.IsOriginAllowed(origin)
+}
+
+type statusResponseWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusResponseWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusResponseWriter) Flush() {
+	if fl, ok := w.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (w *statusResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if hj, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return hj.Hijack()
+	}
+	return nil, nil, errors.New("hijack not supported")
 }
 
 // Security & CORS Middleware: запрещает сторонний доступ и выставляет строгие заголовки
@@ -48,7 +73,22 @@ func securityAndCORSMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r)
+		started := time.Now()
+		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+
+		p := r.URL.Path
+		if p == "/health" || p == "/admin/logs" || p == "/admin/metrics" {
+			return
+		}
+		if sw.status >= 400 ||
+			strings.HasPrefix(p, "/music/stream") ||
+			strings.HasPrefix(p, "/music/search") ||
+			strings.HasPrefix(p, "/auth/") ||
+			strings.HasPrefix(p, "/tg/") ||
+			strings.HasPrefix(p, "/admin/") {
+			log.Printf("[HTTP] %s %s -> %d (%s)", r.Method, p, sw.status, time.Since(started).Round(time.Millisecond))
+		}
 	})
 }
 
