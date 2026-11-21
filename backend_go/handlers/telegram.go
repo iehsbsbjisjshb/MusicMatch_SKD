@@ -737,9 +737,21 @@ func TelegramSendPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	go func(items []telegramTrackPayload) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
+		sent := 0
+		failed := 0
 		for _, item := range items {
-			_, _, _ = deliverTrackToTelegramChat(ctx, botToken, chatID, item)
+			if _, _, err := deliverTrackToTelegramChat(ctx, botToken, chatID, item); err != nil {
+				failed++
+				log.Printf("[Telegram] Ошибка отправки трека %q (%s) из плейлиста в %d: %v", item.Title, item.VideoID, chatID, err)
+			} else {
+				sent++
+			}
 			time.Sleep(500 * time.Millisecond)
+		}
+		if sent == 0 {
+			sendTelegramMessage(botToken, chatID, fmt.Sprintf("⚠️ Не удалось отправить треки из «%s» — источники этих треков временно заблокированы.", playlistName), nil)
+		} else if failed > 0 {
+			sendTelegramMessage(botToken, chatID, fmt.Sprintf("✅ Отправлено %d из %d треков из «%s».", sent, len(items), playlistName), nil)
 		}
 	}(valid)
 
@@ -794,7 +806,7 @@ func deliverTrackToTelegramChat(ctx context.Context, botToken string, chatID int
 	var filePath string
 	var tempFile string
 	if strings.HasPrefix(audioSource, "local:") {
-		filePath = filepath.Join("audio_cache", filepath.Base(strings.TrimPrefix(audioSource, "local:")))
+		filePath = filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(audioSource, "local:")))
 	} else {
 		dlPath, dlStatus, dlErr := downloadAudioToTempFile(ctx, audioSource)
 		if dlErr != nil && (dlStatus == http.StatusForbidden || dlStatus == http.StatusGone) {
@@ -804,7 +816,7 @@ func deliverTrackToTelegramChat(ctx context.Context, botToken string, chatID int
 			db.DeleteCachedStreamURL(videoID)
 			if refreshed, refErr := extractAudioURLWithHint(videoID, title, artist); refErr == nil && refreshed != "" {
 				if strings.HasPrefix(refreshed, "local:") {
-					dlPath = filepath.Join("audio_cache", filepath.Base(strings.TrimPrefix(refreshed, "local:")))
+					dlPath = filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(refreshed, "local:")))
 					dlErr = nil
 				} else {
 					dlPath, dlStatus, dlErr = downloadAudioToTempFile(ctx, refreshed)
@@ -820,7 +832,7 @@ func deliverTrackToTelegramChat(ctx context.Context, botToken string, chatID int
 		// Финальная страховка: если прямая HTTP-ссылка не скачалась, принудительно берём трек через SoundCloud fallback
 		if dlErr != nil && !strings.HasPrefix(videoID, "sc_") {
 			if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, title, artist); scErr == nil && strings.HasPrefix(scRes, "local:") {
-				dlPath = filepath.Join("audio_cache", filepath.Base(strings.TrimPrefix(scRes, "local:")))
+				dlPath = filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(scRes, "local:")))
 				dlErr = nil
 				tempFile = ""
 			}
