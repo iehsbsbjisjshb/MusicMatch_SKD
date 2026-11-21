@@ -160,6 +160,32 @@ func InitDB(dataSourceName string) error {
 		user_id TEXT NOT NULL,
 		expires_at INTEGER NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS track_catalog (
+		video_id TEXT PRIMARY KEY,
+		title TEXT NOT NULL,
+		artist TEXT NOT NULL DEFAULT '',
+		thumbnail_url TEXT NOT NULL DEFAULT '',
+		duration_seconds INTEGER NOT NULL DEFAULT 0,
+		source TEXT NOT NULL DEFAULT 'youtube',
+		search_text TEXT NOT NULL DEFAULT '',
+		has_local INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_track_catalog_local ON track_catalog(has_local DESC, updated_at DESC);
+
+	CREATE TABLE IF NOT EXISTS feed_cache (
+		feed_key TEXT PRIMARY KEY,
+		tracks_json TEXT NOT NULL,
+		expires_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS search_cache (
+		cache_key TEXT PRIMARY KEY,
+		tracks_json TEXT NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {

@@ -357,24 +357,26 @@ func isMP4OrMP3Header(head []byte) bool {
 }
 
 func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
-	if err := os.MkdirAll("audio_cache", 0755); err != nil {
+	cacheDir := getAudioCacheDir()
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return "", err
 	}
-	localPath := filepath.Join("audio_cache", videoID+".m4a")
+	localPath := filepath.Join(cacheDir, videoID+".m4a")
 	if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 {
 		resURL := "local:" + localPath
-		exp := time.Now().Add(72 * time.Hour)
+		exp := time.Now().Add(336 * time.Hour)
 		streamCacheMu.Lock()
 		streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: exp}
 		streamCacheMu.Unlock()
 		db.SetCachedStreamURL(videoID, resURL, exp.Unix())
+		db.MarkTrackLocalCached(videoID, true)
 		return resURL, nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 
-	tmpPath := filepath.Join("audio_cache", fmt.Sprintf("tmp_%s_%d.raw", videoID, time.Now().UnixNano()))
+	tmpPath := filepath.Join(cacheDir, fmt.Sprintf("tmp_%s_%d.raw", videoID, time.Now().UnixNano()))
 	cmd := exec.CommandContext(ctx, ytdlpPath,
 		"--no-playlist",
 		"--no-warnings",
@@ -402,7 +404,7 @@ func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 		n, _ := f.Read(head)
 		_ = f.Close()
 		if n > 0 && !isMP4OrMP3Header(head[:n]) {
-			aacTmp := filepath.Join("audio_cache", fmt.Sprintf("aac_%s_%d.m4a", videoID, time.Now().UnixNano()))
+			aacTmp := filepath.Join(cacheDir, fmt.Sprintf("aac_%s_%d.m4a", videoID, time.Now().UnixNano()))
 			ffCtx, ffCancel := context.WithTimeout(context.Background(), 35*time.Second)
 			ffCmd := exec.CommandContext(ffCtx, "ffmpeg",
 				"-y", "-v", "error",
@@ -432,11 +434,12 @@ func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 	}
 
 	resURL := "local:" + localPath
-	exp := time.Now().Add(72 * time.Hour)
+	exp := time.Now().Add(336 * time.Hour)
 	streamCacheMu.Lock()
 	streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: exp}
 	streamCacheMu.Unlock()
 	db.SetCachedStreamURL(videoID, resURL, exp.Unix())
+	db.MarkTrackLocalCached(videoID, true)
 	return resURL, nil
 }
 
@@ -522,7 +525,9 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.HasPrefix(audioURL, "local:") {
-		localPath := filepath.Join("audio_cache", filepath.Base(strings.TrimPrefix(audioURL, "local:")))
+		localPath := filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(audioURL, "local:")))
+		now := time.Now()
+		_ = os.Chtimes(localPath, now, now)
 		serveLocalAudioFile(w, r, videoID, localPath)
 		return
 	}
@@ -554,7 +559,7 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 
 		if refreshedURL, refreshErr := extractAudioURLWithHint(videoID, titleHint, ""); refreshErr == nil && refreshedURL != "" {
 			if strings.HasPrefix(refreshedURL, "local:") {
-				localPath := filepath.Join("audio_cache", filepath.Base(strings.TrimPrefix(refreshedURL, "local:")))
+				localPath := filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(refreshedURL, "local:")))
 				serveLocalAudioFile(w, r, videoID, localPath)
 				return
 			}
@@ -572,7 +577,7 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusGone {
 			resp.Body.Close()
 			if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, titleHint, ""); scErr == nil && strings.HasPrefix(scRes, "local:") {
-				localPath := filepath.Join("audio_cache", filepath.Base(strings.TrimPrefix(scRes, "local:")))
+				localPath := filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(scRes, "local:")))
 				serveLocalAudioFile(w, r, videoID, localPath)
 				return
 			}

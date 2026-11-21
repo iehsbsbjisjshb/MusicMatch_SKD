@@ -158,6 +158,7 @@ func main() {
 	mux.HandleFunc("/music/spotify-hits", apiLimiter.Limit(handlers.MusicSpotifyHitsHandler))
 	mux.HandleFunc("/music/vk-hits", apiLimiter.Limit(handlers.MusicVKHitsHandler))
 	mux.HandleFunc("/music/vk/resolve", apiLimiter.Limit(handlers.MusicVKResolveHandler))
+	mux.HandleFunc("/music/cache-stats", apiLimiter.Limit(handlers.MusicCacheStatsHandler))
 	mux.HandleFunc("/music/metadata", apiLimiter.Limit(handlers.MusicMetadataHandler))
 	mux.HandleFunc("/music/like", apiLimiter.Limit(handlers.MusicLikeHandler))
 	mux.HandleFunc("/music/likes", apiLimiter.Limit(handlers.MusicLikesHandler))

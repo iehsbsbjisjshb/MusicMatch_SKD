@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -206,6 +207,34 @@ func MusicSoundCloudViralHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"tracks": tracks,
+	})
+}
+
+// GET /music/vk-hits -> in music_vk.go
+// GET /music/cache-stats
+func MusicCacheStatsHandler(w http.ResponseWriter, r *http.Request) {
+	catalogTotal, catalogLocal := db.GetCatalogStats()
+	cacheDir := getAudioCacheDir()
+	var fileCount int
+	var totalBytes int64
+	if entries, err := os.ReadDir(cacheDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".m4a") {
+				continue
+			}
+			if info, err := e.Info(); err == nil {
+				fileCount++
+				totalBytes += info.Size()
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"catalog_tracks":    catalogTotal,
+		"catalog_cached":    catalogLocal,
+		"audio_cache_files": fileCount,
+		"audio_cache_mb":    float64(totalBytes) / (1024 * 1024),
+		"audio_cache_dir":   cacheDir,
 	})
 }
 

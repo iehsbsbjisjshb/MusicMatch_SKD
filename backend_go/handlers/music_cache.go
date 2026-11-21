@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +16,80 @@ import (
 	"musicmatch-backend/db"
 	"musicmatch-backend/models"
 )
+
+const (
+	maxAudioCacheBytes    int64 = 320 * 1024 * 1024 // 320 MB (безопасно на volume 500 MB)
+	targetAudioCacheBytes int64 = 270 * 1024 * 1024
+)
+
+func getAudioCacheDir() string {
+	dbPath := strings.TrimSpace(os.Getenv("DB_PATH"))
+	if dbPath != "" {
+		dir := filepath.Dir(dbPath)
+		if dir != "" && dir != "." {
+			return filepath.Join(dir, "audio_cache")
+		}
+	}
+	return "audio_cache"
+}
+
+func tracksToCatalogRows(tracks []models.Track) []db.CatalogTrackRow {
+	rows := make([]db.CatalogTrackRow, 0, len(tracks))
+	cacheDir := getAudioCacheDir()
+	for _, t := range tracks {
+		vid := strings.TrimSpace(t.VideoID)
+		if vid == "" {
+			vid = strings.TrimSpace(t.ID)
+		}
+		if vid == "" {
+			continue
+		}
+		_, statErr := os.Stat(filepath.Join(cacheDir, vid+".m4a"))
+		rows = append(rows, db.CatalogTrackRow{
+			VideoID:         vid,
+			Title:           t.Title,
+			Artist:          t.Artist,
+			ThumbnailURL:    t.ThumbnailURL,
+			DurationSeconds: t.DurationSeconds,
+			Source:          t.Source,
+			HasLocal:        statErr == nil,
+		})
+	}
+	return rows
+}
+
+func catalogRowsToTracks(rows []db.CatalogTrackRow) []models.Track {
+	tracks := make([]models.Track, 0, len(rows))
+	for _, r := range rows {
+		var thumbs []models.TrackThumbnail
+		if r.ThumbnailURL != "" {
+			thumbs = append(thumbs, models.TrackThumbnail{URL: r.ThumbnailURL, Width: 300, Height: 300})
+		}
+		tracks = append(tracks, models.Track{
+			ID:              r.VideoID,
+			VideoID:         r.VideoID,
+			Title:           r.Title,
+			Artist:          r.Artist,
+			Artists:         []models.TrackArtist{{Name: r.Artist}},
+			Thumbnails:      thumbs,
+			ThumbnailURL:    r.ThumbnailURL,
+			DurationSeconds: r.DurationSeconds,
+			Genres:          []string{},
+			Source:          r.Source,
+		})
+	}
+	return tracks
+}
+
+func persistTrackCatalogAsync(tracks []models.Track) {
+	if len(tracks) == 0 {
+		return
+	}
+	rows := tracksToCatalogRows(tracks)
+	if len(rows) > 0 {
+		go db.UpsertTrackCatalog(rows)
+	}
+}
 
 // Кеш для прямых ссылок на аудиопотоки
 type streamCacheItem struct {
@@ -89,20 +165,39 @@ func getCachedHomeFeed(key string, limit int) ([]models.Track, bool) {
 	homeFeedCacheMu.RLock()
 	item, ok := homeFeedCache[key]
 	homeFeedCacheMu.RUnlock()
-	if !ok || len(item.tracks) == 0 || time.Now().After(item.expiresAt) {
-		return nil, false
+	if ok && len(item.tracks) > 0 && time.Now().Before(item.expiresAt) {
+		return sliceLimitTracks(item.tracks, limit), true
 	}
-	return sliceLimitTracks(item.tracks, limit), true
+
+	if raw, dbOK := db.GetFeedCache(key, false); dbOK {
+		var tracks []models.Track
+		if json.Unmarshal(raw, &tracks) == nil && len(tracks) > 0 {
+			homeFeedCacheMu.Lock()
+			homeFeedCache[key] = homeFeedCacheItem{
+				tracks:    tracks,
+				expiresAt: time.Now().Add(30 * time.Minute),
+			}
+			homeFeedCacheMu.Unlock()
+			return sliceLimitTracks(tracks, limit), true
+		}
+	}
+	return nil, false
 }
 
 func getStaleHomeFeed(key string, limit int) ([]models.Track, bool) {
 	homeFeedCacheMu.RLock()
 	item, ok := homeFeedCache[key]
 	homeFeedCacheMu.RUnlock()
-	if !ok || len(item.tracks) == 0 {
-		return nil, false
+	if ok && len(item.tracks) > 0 {
+		return sliceLimitTracks(item.tracks, limit), true
 	}
-	return sliceLimitTracks(item.tracks, limit), true
+	if raw, dbOK := db.GetFeedCache(key, true); dbOK {
+		var tracks []models.Track
+		if json.Unmarshal(raw, &tracks) == nil && len(tracks) > 0 {
+			return sliceLimitTracks(tracks, limit), true
+		}
+	}
+	return nil, false
 }
 
 func setCachedHomeFeed(key string, tracks []models.Track) {
@@ -115,6 +210,11 @@ func setCachedHomeFeed(key string, tracks []models.Track) {
 		expiresAt: time.Now().Add(30 * time.Minute),
 	}
 	homeFeedCacheMu.Unlock()
+
+	if raw, err := json.Marshal(tracks); err == nil {
+		go db.SetFeedCache(key, raw, 4*3600)
+	}
+	persistTrackCatalogAsync(tracks)
 }
 
 // Гарантированный резервный список треков (если внешние сервисы временно недоступны)
@@ -209,9 +309,10 @@ func fetchHomeFeedSingleflight(key string, limit int, loader func() ([]models.Tr
 	return fb, nil
 }
 
-// InitStreamCache загружает все активные ссылки на потоки из SQLite в RAM и запускает очистку старого аудиокэша
+// InitStreamCache загружает все активные ссылки на потоки и ленты из SQLite в RAM и запускает LRU-очистку аудиокэша
 func InitStreamCache() {
-	_ = os.MkdirAll("audio_cache", 0755)
+	cacheDir := getAudioCacheDir()
+	_ = os.MkdirAll(cacheDir, 0755)
 	now := time.Now().Unix()
 	dbItems := db.LoadValidStreamCache(now)
 	streamCacheMu.Lock()
@@ -223,6 +324,15 @@ func InitStreamCache() {
 			db.DeleteCachedStreamURL(id)
 			continue
 		}
+		if strings.HasPrefix(item.URL, "local:") {
+			localFile := filepath.Join(cacheDir, filepath.Base(strings.TrimPrefix(item.URL, "local:")))
+			if fi, err := os.Stat(localFile); err != nil || fi.Size() < 10000 {
+				db.DeleteCachedStreamURL(id)
+				db.MarkTrackLocalCached(id, false)
+				continue
+			}
+			db.MarkTrackLocalCached(id, true)
+		}
 		streamCache[id] = streamCacheItem{
 			url:       item.URL,
 			expiresAt: time.Unix(item.ExpiresAt, 0),
@@ -230,9 +340,29 @@ func InitStreamCache() {
 		loaded++
 	}
 	streamCacheMu.Unlock()
-	log.Printf("[Music Cache] Загружено %d валидных потоковых ссылок из SQLite", loaded)
+	log.Printf("[Music Cache] Загружено %d валидных потоковых ссылок из SQLite (dir=%s)", loaded, cacheDir)
 
-	// Фоновая очистка файлов audio_cache старше 48 часов, чтобы не переполнять диск
+	// Мгновенно поднимаем сохранённые ленты главной страницы из SQLite после рестарта
+	hydratedFeeds := 0
+	for _, feedKey := range []string{"mixed", "vk", "spotify", "soundcloud", "youtube"} {
+		if raw, ok := db.GetFeedCache(feedKey, true); ok {
+			var tracks []models.Track
+			if json.Unmarshal(raw, &tracks) == nil && len(tracks) > 0 {
+				homeFeedCacheMu.Lock()
+				homeFeedCache[feedKey] = homeFeedCacheItem{
+					tracks:    tracks,
+					expiresAt: time.Now().Add(20 * time.Minute),
+				}
+				homeFeedCacheMu.Unlock()
+				hydratedFeeds++
+			}
+		}
+	}
+	if hydratedFeeds > 0 {
+		log.Printf("[Music Cache] Мгновенно восстановлено %d лент из SQLite", hydratedFeeds)
+	}
+
+	// Фоновый LRU-контроль размера audio_cache на диске
 	go func() {
 		cleanupOldAudioCache()
 		ticker := time.NewTicker(1 * time.Hour)
@@ -244,36 +374,146 @@ func InitStreamCache() {
 }
 
 func cleanupOldAudioCache() {
-	entries, err := os.ReadDir("audio_cache")
+	cacheDir := getAudioCacheDir()
+	entries, err := os.ReadDir(cacheDir)
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-48 * time.Hour)
+
+	type cachedFile struct {
+		name    string
+		size    int64
+		modTime time.Time
+	}
+
+	var files []cachedFile
+	var totalSize int64
+	staleTempCutoff := time.Now().Add(-15 * time.Minute)
+	oldCutoff := time.Now().Add(-14 * 24 * time.Hour)
+
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		info, err := entry.Info()
-		if err == nil && info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join("audio_cache", entry.Name()))
+		if err != nil {
+			continue
+		}
+		name := entry.Name()
+		if (strings.HasPrefix(name, "tmp_") || strings.HasPrefix(name, "aac_")) && info.ModTime().Before(staleTempCutoff) {
+			_ = os.Remove(filepath.Join(cacheDir, name))
+			continue
+		}
+		if info.ModTime().Before(oldCutoff) {
+			_ = os.Remove(filepath.Join(cacheDir, name))
+			vid := strings.TrimSuffix(name, ".m4a")
+			db.MarkTrackLocalCached(vid, false)
+			continue
+		}
+		files = append(files, cachedFile{name: name, size: info.Size(), modTime: info.ModTime()})
+		totalSize += info.Size()
+	}
+
+	if totalSize <= maxAudioCacheBytes {
+		return
+	}
+
+	// LRU: удаляем самые давно неиспользуемые файлы, пока размер не опустится до targetAudioCacheBytes
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].modTime.Before(files[j].modTime)
+	})
+	for _, f := range files {
+		if totalSize <= targetAudioCacheBytes {
+			break
+		}
+		if err := os.Remove(filepath.Join(cacheDir, f.name)); err == nil {
+			totalSize -= f.size
+			vid := strings.TrimSuffix(f.name, ".m4a")
+			db.DeleteCachedStreamURL(vid)
+			db.MarkTrackLocalCached(vid, false)
 		}
 	}
 }
 
-// WarmupTrending запускается в фоне при старте и периодически обновляет все категории,
-// чтобы любой фильтр (Все, Spotify, SoundCloud, YouTube) открывался мгновенно из кэша
+func precacheAudioLibrary(tracks []models.Track, maxDownloads int) {
+	cacheDir := getAudioCacheDir()
+	_ = os.MkdirAll(cacheDir, 0755)
+	downloaded := 0
+
+	tryCacheOne := func(vid, target string) {
+		if downloaded >= maxDownloads || vid == "" || !validVideoIDRegex.MatchString(vid) {
+			return
+		}
+		localPath := filepath.Join(cacheDir, vid+".m4a")
+		if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 {
+			db.MarkTrackLocalCached(vid, true)
+			return
+		}
+		if target == "" {
+			if strings.HasPrefix(vid, "sc_") {
+				return
+			}
+			target = "https://www.youtube.com/watch?v=" + vid
+		}
+		if _, err := downloadAndCacheAudio(vid, target); err == nil {
+			downloaded++
+			time.Sleep(1500 * time.Millisecond)
+		}
+	}
+
+	for _, t := range tracks {
+		if downloaded >= maxDownloads {
+			break
+		}
+		vid := strings.TrimSpace(t.VideoID)
+		if vid == "" {
+			vid = strings.TrimSpace(t.ID)
+		}
+		target := ""
+		if strings.HasPrefix(vid, "sc_") {
+			q := strings.TrimSpace(t.Artist + " " + t.Title)
+			if q != "" {
+				target = "scsearch1:" + q
+			}
+		}
+		tryCacheOne(vid, target)
+	}
+
+	// Также подкачиваем треки из лайков и плейлистов пользователей
+	if downloaded < maxDownloads {
+		for _, ref := range db.GetUserSavedTrackRefs(30) {
+			if downloaded >= maxDownloads {
+				break
+			}
+			target := ""
+			if strings.HasPrefix(ref.VideoID, "sc_") && (ref.Artist != "" || ref.Title != "") {
+				target = "scsearch1:" + strings.TrimSpace(ref.Artist+" "+ref.Title)
+			}
+			tryCacheOne(ref.VideoID, target)
+		}
+	}
+
+	if downloaded > 0 {
+		log.Printf("[Music Cache] В фоне сохранено %d аудиофайлов в локальную базу (%s)", downloaded, cacheDir)
+	}
+}
+
+// WarmupTrending запускается в фоне при старте и периодически обновляет ленты и локальную базу аудио
 func WarmupTrending() {
-	time.Sleep(1 * time.Second)
+	time.Sleep(2 * time.Second)
 	refreshAll := func() {
-		log.Println("[Music Warmup] Начало предварительного прогрева всех категорий...")
-		tracks, _ := getMixedRecommendations(15)
+		log.Println("[Music Warmup] Начало обновления лент и локальной базы музыки...")
+		tracks, _ := getMixedRecommendations(20)
 		if len(tracks) > 0 {
 			PrewarmTracks(tracks, 6)
+			precacheAudioLibrary(tracks, 12)
+		} else {
+			precacheAudioLibrary(nil, 8)
 		}
 	}
 	refreshAll()
 
-	ticker := time.NewTicker(20 * time.Minute)
+	ticker := time.NewTicker(4 * time.Hour)
 	defer ticker.Stop()
 	for range ticker.C {
 		homeFeedCacheMu.Lock()

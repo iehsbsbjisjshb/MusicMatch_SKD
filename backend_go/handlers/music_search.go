@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"musicmatch-backend/db"
 	"musicmatch-backend/models"
 )
 
@@ -449,6 +450,19 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 		return sliceLimitTracks(cachedItem.tracks, limit), nil
 	}
 
+	if rawDB, dbOK := db.GetSearchCache(cacheKey); dbOK {
+		var dbTracks []models.Track
+		if json.Unmarshal(rawDB, &dbTracks) == nil && len(dbTracks) > 0 {
+			searchCacheMu.Lock()
+			searchCache[cacheKey] = homeFeedCacheItem{
+				tracks:    dbTracks,
+				expiresAt: time.Now().Add(15 * time.Minute),
+			}
+			searchCacheMu.Unlock()
+			return sliceLimitTracks(dbTracks, limit), nil
+		}
+	}
+
 	var (
 		ytTracks []models.Track
 		scTracks []models.Track
@@ -529,6 +543,9 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 	}
 
 	if len(combined) == 0 {
+		if localRows := db.SearchLocalTrackCatalog(query, source, limit); len(localRows) > 0 {
+			return catalogRowsToTracks(localRows), nil
+		}
 		return nil, fmt.Errorf("треки не найдены")
 	}
 
@@ -538,6 +555,11 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 		expiresAt: time.Now().Add(15 * time.Minute),
 	}
 	searchCacheMu.Unlock()
+
+	if raw, err := json.Marshal(combined); err == nil {
+		go db.SetSearchCache(cacheKey, raw, 6*3600)
+	}
+	persistTrackCatalogAsync(combined)
 
 	if limit > 0 && len(combined) > limit {
 		combined = combined[:limit]
