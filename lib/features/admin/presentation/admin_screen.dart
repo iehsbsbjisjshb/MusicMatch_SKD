@@ -1180,10 +1180,12 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
     Widget statusBadge(String label, String key) {
       final isSet = _configStatus['${key}_configured'] == true;
       final preview = _configStatus['${key}_preview']?.toString() ?? '';
+      final count = key == 'stream_proxy' ? (_configStatus['stream_proxy_count'] as num?)?.toInt() ?? 0 : 0;
+      final displayLabel = count > 1 ? '$label ($count шт.)' : label;
       return Chip(
         backgroundColor: isSet ? const Color(0xFF10B981).withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.06),
         label: Text(
-          isSet ? '$label: $preview' : '$label: не задан',
+          isSet ? '$displayLabel: $preview' : '$label: не задан',
           style: TextStyle(color: isSet ? const Color(0xFF10B981) : Colors.white54, fontSize: 11.5),
         ),
       );
@@ -1216,9 +1218,13 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
               const SizedBox(height: 12),
               TextField(
                 controller: _proxyCtrl,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
+                minLines: 2,
+                maxLines: 5,
+                style: const TextStyle(color: Colors.white, fontSize: 12.5),
                 decoration: InputDecoration(
-                  labelText: 'STREAM_PROXY_URL (http://... или socks5://...)',
+                  labelText: 'STREAM_PROXY_URL (можно несколько — каждый с новой строки или через запятую)',
+                  hintText: 'http://user:pass@ip1:port\nhttp://user:pass@ip2:port',
+                  hintStyle: const TextStyle(color: Colors.white24, fontSize: 11.5),
                   labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
                   filled: true,
                   fillColor: Colors.white.withValues(alpha: 0.05),

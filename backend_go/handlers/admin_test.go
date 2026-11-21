@@ -243,4 +243,18 @@ func TestAdminOpsLogsConfigBroadcastCacheAndBackup(t *testing.T) {
 	if recFiles.Code != http.StatusOK || !strings.Contains(recFiles.Body.String(), `"files"`) {
 		t.Fatalf("expected 200 with files list, got %d: %s", recFiles.Code, recFiles.Body.String())
 	}
+
+	// 8. Несколько прокси через перенос строки и ротация
+	multiProxy := "http://u:p@1.1.1.1:8080\nhttp://u:p@2.2.2.2:8080,socks5://u:p@3.3.3.3:1080"
+	_ = db.SetAdminSetting("STREAM_PROXY_URL", multiProxy)
+	pList := getStreamProxyList()
+	if len(pList) != 3 {
+		t.Fatalf("expected 3 parsed proxies, got %d: %+v", len(pList), pList)
+	}
+	p1 := getStreamProxyURL()
+	p2 := getStreamProxyURL()
+	p3 := getStreamProxyURL()
+	if p1 == p2 || p2 == p3 {
+		t.Fatalf("expected round-robin proxy rotation, got %q, %q, %q", p1, p2, p3)
+	}
 }

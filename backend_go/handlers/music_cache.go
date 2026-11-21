@@ -732,16 +732,52 @@ func WarmupTrending() {
 	}
 }
 
-func getStreamProxyURL() string {
+var streamProxyCursor uint64
+
+func parseProxyList(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ',' || r == ';'
+	})
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") ||
+			strings.HasPrefix(p, "socks5://") || strings.HasPrefix(p, "socks5h://") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func getStreamProxyList() []string {
 	if dbVal := db.GetAdminSetting("STREAM_PROXY_URL"); dbVal != "" {
-		return dbVal
+		if list := parseProxyList(dbVal); len(list) > 0 {
+			return list
+		}
 	}
 	for _, k := range []string{"STREAM_PROXY_URL", "YTDLP_PROXY", "MUSIC_PROXY_URL"} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
+			if list := parseProxyList(v); len(list) > 0 {
+				return list
+			}
 		}
 	}
-	return ""
+	return nil
+}
+
+func getStreamProxyURL() string {
+	list := getStreamProxyList()
+	if len(list) == 0 {
+		return ""
+	}
+	if len(list) == 1 {
+		return list[0]
+	}
+	idx := atomic.AddUint64(&streamProxyCursor, 1) - 1
+	return list[idx%uint64(len(list))]
 }
 
 func applyStreamProxyTransport(rawProxy string) {
@@ -751,12 +787,24 @@ func applyStreamProxyTransport(rawProxy string) {
 	if !ok {
 		return
 	}
-	if strings.TrimSpace(rawProxy) == "" {
+	list := parseProxyList(rawProxy)
+	if len(list) == 0 {
 		tr.Proxy = http.ProxyFromEnvironment
 		return
 	}
-	if u, err := url.Parse(rawProxy); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		tr.Proxy = http.ProxyURL(u)
+	var parsed []*url.URL
+	for _, item := range list {
+		if u, err := url.Parse(item); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			parsed = append(parsed, u)
+		}
+	}
+	if len(parsed) == 0 {
+		tr.Proxy = http.ProxyFromEnvironment
+		return
+	}
+	tr.Proxy = func(req *http.Request) (*url.URL, error) {
+		idx := atomic.AddUint64(&streamProxyCursor, 1) - 1
+		return parsed[idx%uint64(len(parsed))], nil
 	}
 }
 

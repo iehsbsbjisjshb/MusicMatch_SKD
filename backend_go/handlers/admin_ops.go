@@ -130,7 +130,11 @@ func AdminConfigHandler(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		proxyVal := getStreamProxyURL()
+		proxyList := getStreamProxyList()
+		proxyVal := ""
+		if len(proxyList) > 0 {
+			proxyVal = proxyList[0]
+		}
 		gemVal := db.GetAdminSetting("GEMINI_API_KEY")
 		if gemVal == "" {
 			gemVal = strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
@@ -145,7 +149,8 @@ func AdminConfigHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"stream_proxy_configured": proxyVal != "",
+			"stream_proxy_configured": len(proxyList) > 0,
+			"stream_proxy_count":      len(proxyList),
 			"stream_proxy_preview":    maskSecretPreview(proxyVal),
 			"gemini_configured":       gemVal != "",
 			"gemini_preview":          maskSecretPreview(gemVal),
