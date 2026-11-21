@@ -180,7 +180,7 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		cookiesFile := getYouTubeCookiesFile()
 		clientArgs := "youtube:player_client=tv,android_vr,web_safari"
 		if cookiesFile != "" {
-			clientArgs = "youtube:player_client=web_safari,tv,mweb"
+			clientArgs = "youtube:player_client=tv,web_embedded,web_safari"
 		}
 		ytArgs := []string{
 			"--no-playlist",
