@@ -46,10 +46,18 @@ var (
 	tgMu          sync.RWMutex
 	tgBotToken    string
 	tgBotUsername string
+	tgAPIBaseURL  = "https://api.telegram.org"
 
 	tgSearchMu    sync.RWMutex
 	tgSearchCache = make(map[string]tgCachedSearchItem)
 )
+
+func telegramBotURL(token, method string) string {
+	tgMu.RLock()
+	base := tgAPIBaseURL
+	tgMu.RUnlock()
+	return fmt.Sprintf("%s/bot%s/%s", strings.TrimRight(base, "/"), token, method)
+}
 
 func getPublicAppURL() string {
 	u := strings.TrimSpace(os.Getenv("APP_PUBLIC_URL"))
@@ -77,7 +85,7 @@ func InitTelegramBot(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.telegram.org/bot%s/getMe", token), nil)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, telegramBotURL(token, "getMe"), nil)
 			resp, err := client.Do(req)
 			if err == nil {
 				var me struct {
@@ -106,7 +114,7 @@ func InitTelegramBot(ctx context.Context) {
 		}
 
 		// Сбрасываем возможный старый webhook, чтобы работал getUpdates
-		delReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.telegram.org/bot%s/deleteWebhook", token), nil)
+		delReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, telegramBotURL(token, "deleteWebhook"), nil)
 		if delResp, err := client.Do(delReq); err == nil {
 			delResp.Body.Close()
 		}
@@ -126,7 +134,7 @@ func registerTelegramCommands(ctx context.Context, token string) {
 		},
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/setMyCommands", token), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, telegramBotURL(token, "setMyCommands"), bytes.NewReader(body))
 	if err != nil {
 		return
 	}
@@ -151,8 +159,8 @@ func pollTelegramUpdates(ctx context.Context, token string) {
 		if ctx.Err() != nil {
 			return
 		}
-		url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?timeout=25&offset=%d&allowed_updates=%s",
-			token, offset, `["message","callback_query"]`)
+		url := fmt.Sprintf("%s?timeout=25&offset=%d&allowed_updates=%s",
+			telegramBotURL(token, "getUpdates"), offset, `["message","callback_query"]`)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return
@@ -439,7 +447,7 @@ func sendTelegramMessage(token string, chatID int64, text string, replyMarkup in
 	body, _ := json.Marshal(payload)
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Post(
-		fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token),
+		telegramBotURL(token, "sendMessage"),
 		"application/json",
 		bytes.NewReader(body),
 	)
@@ -458,7 +466,7 @@ func answerTelegramCallbackQuery(token, callbackID, text string) {
 	body, _ := json.Marshal(payload)
 	client := &http.Client{Timeout: 6 * time.Second}
 	resp, err := client.Post(
-		fmt.Sprintf("https://api.telegram.org/bot%s/answerCallbackQuery", token),
+		telegramBotURL(token, "answerCallbackQuery"),
 		"application/json",
 		bytes.NewReader(body),
 	)
@@ -474,7 +482,7 @@ func sendTelegramChatAction(token string, chatID int64, action string) {
 	})
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Post(
-		fmt.Sprintf("https://api.telegram.org/bot%s/sendChatAction", token),
+		telegramBotURL(token, "sendChatAction"),
 		"application/json",
 		bytes.NewReader(body),
 	)
@@ -965,7 +973,7 @@ func sendTelegramAudioByFileID(botToken string, chatID int64, fileID, title, art
 	body, _ := json.Marshal(payload)
 	req, err := http.NewRequest(
 		http.MethodPost,
-		fmt.Sprintf("https://api.telegram.org/bot%s/sendAudio", botToken),
+		telegramBotURL(botToken, "sendAudio"),
 		bytes.NewReader(body),
 	)
 	if err != nil {
@@ -1035,7 +1043,7 @@ func sendTelegramAudioFile(
 
 	req, err := http.NewRequest(
 		http.MethodPost,
-		fmt.Sprintf("https://api.telegram.org/bot%s/sendAudio", botToken),
+		telegramBotURL(botToken, "sendAudio"),
 		&body,
 	)
 	if err != nil {

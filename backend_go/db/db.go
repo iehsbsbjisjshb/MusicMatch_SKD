@@ -400,16 +400,35 @@ func ConsumeTelegramLinkToken(token string) (string, bool) {
 	if DB == nil || token == "" {
 		return "", false
 	}
-	var userID string
-	var exp int64
-	err := DB.QueryRow(
-		"SELECT user_id, expires_at FROM telegram_link_tokens WHERE token = ?",
-		token,
-	).Scan(&userID, &exp)
+
+	tx, err := DB.Begin()
 	if err != nil {
 		return "", false
 	}
-	_, _ = DB.Exec("DELETE FROM telegram_link_tokens WHERE token = ?", token)
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	var userID string
+	var exp int64
+	if err := tx.QueryRow(
+		"SELECT user_id, expires_at FROM telegram_link_tokens WHERE token = ?",
+		token,
+	).Scan(&userID, &exp); err != nil {
+		return "", false
+	}
+
+	res, err := tx.Exec("DELETE FROM telegram_link_tokens WHERE token = ?", token)
+	if err != nil {
+		return "", false
+	}
+	affected, err := res.RowsAffected()
+	if err != nil || affected == 0 {
+		return "", false
+	}
+	if err := tx.Commit(); err != nil {
+		return "", false
+	}
 	if time.Now().Unix() > exp {
 		return "", false
 	}
