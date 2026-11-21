@@ -246,6 +246,15 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if banned, reason := db.IsUserBanned(user.ID); banned {
+		msg := "Аккаунт заблокирован"
+		if reason != "" {
+			msg += ": " + reason
+		}
+		sendJSONError(w, msg, http.StatusForbidden)
+		return
+	}
+
 	token, err := createToken(user.ID, user.Email)
 	if err != nil {
 		sendJSONError(w, "Ошибка генерации токена", http.StatusInternalServerError)

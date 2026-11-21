@@ -9,6 +9,7 @@ import '../../features/discover/presentation/discover_screen.dart';
 import '../../features/chat/presentation/chats_list_screen.dart';
 import '../../features/chat/presentation/chat_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
+import '../../features/admin/presentation/admin_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
 import '../../features/auth/screens/music_preferences_screen.dart';
 import '../services/auth_service.dart';
@@ -86,6 +87,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             },
           ),
         ],
+      ),
+      GoRoute(
+        path: '/admin',
+        builder: (context, state) => const AdminScreen(),
       ),
       GoRoute(
         path: '/player',

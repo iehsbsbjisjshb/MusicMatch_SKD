@@ -38,7 +38,7 @@ func securityAndCORSMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, X-Requested-With")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, X-Requested-With, X-Admin-Key")
 			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Retry-After, Content-Disposition")
 			w.Header().Set("Vary", "Origin")
 		}
@@ -163,6 +163,17 @@ func main() {
 	mux.HandleFunc("/music/like", apiLimiter.Limit(handlers.MusicLikeHandler))
 	mux.HandleFunc("/music/likes", apiLimiter.Limit(handlers.MusicLikesHandler))
 	mux.HandleFunc("/music/download/", apiLimiter.Limit(handlers.MusicStreamProxyHandler))
+
+	// Админ-панель владельца (защищена JWT + ADMIN_USER_IDS / ADMIN_EMAILS / ADMIN_ACCESS_KEY из Railway)
+	mux.HandleFunc("/admin/me", apiLimiter.Limit(handlers.AdminMeHandler))
+	mux.HandleFunc("/admin/verify", authLimiter.Limit(handlers.AdminVerifyHandler))
+	mux.HandleFunc("/admin/metrics", apiLimiter.Limit(handlers.AdminMetricsHandler))
+	mux.HandleFunc("/admin/users", apiLimiter.Limit(handlers.AdminUsersHandler))
+	mux.HandleFunc("/admin/users/ban", apiLimiter.Limit(handlers.AdminUserBanHandler))
+	mux.HandleFunc("/admin/users/delete", apiLimiter.Limit(handlers.AdminUserDeleteHandler))
+	mux.HandleFunc("/admin/db/tables", apiLimiter.Limit(handlers.AdminDBTablesHandler))
+	mux.HandleFunc("/admin/db/rows", apiLimiter.Limit(handlers.AdminDBRowsHandler))
+	mux.HandleFunc("/admin/cache/cleanup", apiLimiter.Limit(handlers.AdminCacheCleanupHandler))
 
 	// Роутер для /music/stream/{video_id} (защищен apiLimiter от перегрузки процессора)
 	mux.HandleFunc("/music/stream/", apiLimiter.Limit(func(w http.ResponseWriter, r *http.Request) {

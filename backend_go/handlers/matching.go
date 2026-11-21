@@ -106,6 +106,11 @@ func extractBearerUserID(r *http.Request) string {
 		return ""
 	}
 	sub, _ := claims["sub"].(string)
+	if sub != "" {
+		if banned, _ := db.IsUserBanned(sub); banned {
+			return ""
+		}
+	}
 	return sub
 }
 

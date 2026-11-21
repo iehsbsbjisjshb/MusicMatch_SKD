@@ -1306,6 +1306,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                       onTap: () => setState(() => _showAdvanced = !_showAdvanced),
                     ),
+                    ListTile(
+                      leading: const Icon(Icons.admin_panel_settings_rounded, color: Color(0xFF7C4DFF)),
+                      title: const Text(
+                        'Панель владельца',
+                        style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        'Нагрузка сервера, вся БД, бан и удаление аккаунтов',
+                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                      onTap: () => context.push('/admin'),
+                    ),
                     if (_showAdvanced) ...[
                       const Divider(color: Colors.white12, height: 1),
                       Padding(

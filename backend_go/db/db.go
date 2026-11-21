@@ -221,10 +221,103 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("ALTER TABLE user_profiles ADD COLUMN is_active INTEGER DEFAULT 1")
 	}
 
+	// Миграция: поля бана пользователей для админ-панели
+	var hasIsBanned int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='is_banned'").Scan(&hasIsBanned)
+	if hasIsBanned == 0 {
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0")
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN ban_reason TEXT DEFAULT ''")
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN banned_at TEXT DEFAULT ''")
+	}
+
 	// Очистка возможных мок-данных из swipes
 	_, _ = DB.Exec("DELETE FROM swipes WHERE target_id LIKE 'mock_%' OR user_id LIKE 'mock_%'")
 
 	return nil
+}
+
+func IsUserBanned(userID string) (bool, string) {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return false, ""
+	}
+	var banned int
+	var reason string
+	err := DB.QueryRow(
+		"SELECT COALESCE(is_banned, 0), COALESCE(ban_reason, '') FROM users WHERE id = ?",
+		strings.TrimSpace(userID),
+	).Scan(&banned, &reason)
+	if err != nil {
+		return false, ""
+	}
+	return banned > 0, reason
+}
+
+func SetUserBanned(userID string, banned bool, reason string) error {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return fmt.Errorf("invalid user")
+	}
+	flag := 0
+	bannedAt := ""
+	cleanReason := strings.TrimSpace(reason)
+	if banned {
+		flag = 1
+		bannedAt = time.Now().UTC().Format(time.RFC3339)
+		if cleanReason == "" {
+			cleanReason = "Нарушение правил MusicMatch"
+		}
+	} else {
+		cleanReason = ""
+	}
+	res, err := DB.Exec(
+		"UPDATE users SET is_banned = ?, ban_reason = ?, banned_at = ? WHERE id = ?",
+		flag, cleanReason, bannedAt, strings.TrimSpace(userID),
+	)
+	if err != nil {
+		return err
+	}
+	if aff, _ := res.RowsAffected(); aff == 0 {
+		return fmt.Errorf("пользователь не найден")
+	}
+	return nil
+}
+
+func DeleteUserCompletely(userID string) error {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return fmt.Errorf("invalid user")
+	}
+	uid := strings.TrimSpace(userID)
+	tx, err := DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	_, _ = tx.Exec("DELETE FROM playlist_tracks WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = ?)", uid)
+	for _, q := range []string{
+		"DELETE FROM playlists WHERE user_id = ?",
+		"DELETE FROM liked_tracks WHERE user_id = ?",
+		"DELETE FROM user_profiles WHERE user_id = ?",
+		"DELETE FROM swipes WHERE user_id = ? OR target_id = ?",
+		"DELETE FROM matches WHERE user1_id = ? OR user2_id = ?",
+		"DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?",
+		"DELETE FROM telegram_links WHERE user_id = ?",
+		"DELETE FROM discord_links WHERE user_id = ?",
+	} {
+		if strings.Count(q, "?") == 2 {
+			_, _ = tx.Exec(q, uid, uid)
+		} else {
+			_, _ = tx.Exec(q, uid)
+		}
+	}
+
+	res, err := tx.Exec("DELETE FROM users WHERE id = ?", uid)
+	if err != nil {
+		return err
+	}
+	if aff, _ := res.RowsAffected(); aff == 0 {
+		return fmt.Errorf("пользователь не найден")
+	}
+	return tx.Commit()
 }
 
 // GetCachedStreamURL возвращает прямой URL аудиопотока из БД, если он ещё не истёк

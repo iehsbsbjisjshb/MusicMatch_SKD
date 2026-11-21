@@ -159,6 +159,17 @@ func (h *Hub) Unregister(client *Client) {
 	}
 }
 
+// OnlineStats возвращает число уникальных онлайн-пользователей и открытых WebSocket-соединений
+func (h *Hub) OnlineStats() (users int, connections int) {
+	h.RLock()
+	defer h.RUnlock()
+	users = len(h.clients)
+	for _, set := range h.clients {
+		connections += len(set)
+	}
+	return users, connections
+}
+
 // UnregisterUser отключает все сессии пользователя по UserID
 func (h *Hub) UnregisterUser(userID string) {
 	h.Lock()

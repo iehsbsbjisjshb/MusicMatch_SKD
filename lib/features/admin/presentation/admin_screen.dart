@@ -1,0 +1,998 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import '../../../core/presentation/app_toast.dart';
+import '../../../core/presentation/liquid_glass.dart';
+import '../../../core/services/api_config.dart';
+import '../../../core/services/auth_service.dart';
+
+class AdminScreen extends ConsumerStatefulWidget {
+  const AdminScreen({super.key});
+
+  @override
+  ConsumerState<AdminScreen> createState() => _AdminScreenState();
+}
+
+class _AdminScreenState extends ConsumerState<AdminScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabCtrl;
+  final TextEditingController _keyCtrl = TextEditingController();
+  final TextEditingController _userSearchCtrl = TextEditingController();
+  final TextEditingController _dbSearchCtrl = TextEditingController();
+
+  bool _checkingAccess = true;
+  bool _isAdmin = false;
+  bool _verifyingKey = false;
+  String? _accessError;
+
+  // Metrics
+  Map<String, dynamic>? _metrics;
+  bool _loadingMetrics = false;
+  bool _autoRefresh = true;
+  Timer? _refreshTimer;
+
+  // Users
+  List<Map<String, dynamic>> _users = [];
+  bool _loadingUsers = false;
+
+  // Database explorer
+  List<Map<String, dynamic>> _tables = [];
+  String? _selectedTable;
+  List<String> _dbCols = [];
+  List<Map<String, dynamic>> _dbRows = [];
+  int _dbTotalRows = 0;
+  int _dbOffset = 0;
+  static const int _dbLimit = 50;
+  bool _loadingDB = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 3, vsync: this);
+    _checkAdminAccess();
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _tabCtrl.dispose();
+    _keyCtrl.dispose();
+    _userSearchCtrl.dispose();
+    _dbSearchCtrl.dispose();
+    super.dispose();
+  }
+
+  String _getToken() {
+    final user = ref.read(authUserProvider);
+    if (user != null && user.token.isNotEmpty) return user.token;
+    if (Hive.isBoxOpen('user_prefs')) {
+      return Hive.box('user_prefs').get('token') as String? ?? '';
+    }
+    return '';
+  }
+
+  String _getSavedAdminKey() {
+    if (Hive.isBoxOpen('user_prefs')) {
+      return Hive.box('user_prefs').get('admin_access_key') as String? ?? '';
+    }
+    return '';
+  }
+
+  void _saveAdminKey(String key) {
+    if (Hive.isBoxOpen('user_prefs')) {
+      Hive.box('user_prefs').put('admin_access_key', key);
+    }
+  }
+
+  Dio _buildDio() {
+    final baseUrl = ref.read(apiBaseUrlProvider);
+    return Dio(BaseOptions(
+      baseUrl: baseUrl,
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 20),
+    ));
+  }
+
+  Options _adminOptions() {
+    final token = _getToken();
+    final adminKey = _getSavedAdminKey();
+    return Options(headers: {
+      'Authorization': 'Bearer $token',
+      if (adminKey.isNotEmpty) 'X-Admin-Key': adminKey,
+    });
+  }
+
+  Map<String, dynamic> _asMap(dynamic raw) {
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final d = json.decode(raw);
+        if (d is Map) return Map<String, dynamic>.from(d);
+      } catch (_) {}
+    }
+    return {};
+  }
+
+  Future<void> _checkAdminAccess() async {
+    setState(() {
+      _checkingAccess = true;
+      _accessError = null;
+    });
+    try {
+      final resp = await _buildDio().get('/admin/me', options: _adminOptions());
+      final data = _asMap(resp.data);
+      final ok = data['is_admin'] == true;
+      if (!mounted) return;
+      setState(() {
+        _isAdmin = ok;
+        _checkingAccess = false;
+      });
+      if (ok) {
+        _startAutoRefresh();
+        _loadAllAdminData();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isAdmin = false;
+        _checkingAccess = false;
+      });
+    }
+  }
+
+  Future<void> _verifyKey() async {
+    final k = _keyCtrl.text.trim();
+    if (k.isEmpty) return;
+    setState(() {
+      _verifyingKey = true;
+      _accessError = null;
+    });
+    try {
+      final resp = await _buildDio().post(
+        '/admin/verify',
+        data: {'admin_key': k},
+        options: Options(headers: {'Authorization': 'Bearer ${_getToken()}'}),
+      );
+      final data = _asMap(resp.data);
+      if (data['ok'] == true) {
+        _saveAdminKey(k);
+        if (!mounted) return;
+        setState(() {
+          _isAdmin = true;
+          _verifyingKey = false;
+        });
+        _startAutoRefresh();
+        _loadAllAdminData();
+      }
+    } on DioException catch (e) {
+      final msg = _asMap(e.response?.data)['detail']?.toString() ?? 'Неверный ключ владельца';
+      if (mounted) {
+        setState(() {
+          _verifyingKey = false;
+          _accessError = msg;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _verifyingKey = false;
+          _accessError = 'Ошибка проверки ключа';
+        });
+      }
+    }
+  }
+
+  void _startAutoRefresh() {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_autoRefresh && mounted && _isAdmin && _tabCtrl.index == 0) {
+        _loadMetrics(silent: true);
+      }
+    });
+  }
+
+  Future<void> _loadAllAdminData() async {
+    await Future.wait([
+      _loadMetrics(),
+      _loadUsers(),
+      _loadTables(),
+    ]);
+  }
+
+  Future<void> _loadMetrics({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loadingMetrics = true);
+    try {
+      final resp = await _buildDio().get('/admin/metrics', options: _adminOptions());
+      final data = _asMap(resp.data);
+      if (mounted) {
+        setState(() {
+          _metrics = data;
+          _loadingMetrics = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && !silent) setState(() => _loadingMetrics = false);
+    }
+  }
+
+  Future<void> _loadUsers() async {
+    if (mounted) setState(() => _loadingUsers = true);
+    try {
+      final q = _userSearchCtrl.text.trim();
+      final resp = await _buildDio().get(
+        '/admin/users',
+        queryParameters: q.isNotEmpty ? {'q': q} : null,
+        options: _adminOptions(),
+      );
+      final data = _asMap(resp.data);
+      final list = (data['users'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (mounted) {
+        setState(() {
+          _users = list;
+          _loadingUsers = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingUsers = false);
+    }
+  }
+
+  Future<void> _loadTables() async {
+    try {
+      final resp = await _buildDio().get('/admin/db/tables', options: _adminOptions());
+      final data = _asMap(resp.data);
+      final list = (data['tables'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _tables = list;
+        if (_selectedTable == null && list.isNotEmpty) {
+          _selectedTable = list.first['name']?.toString();
+        }
+      });
+      if (_selectedTable != null) {
+        await _loadTableRows();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadTableRows() async {
+    final tbl = _selectedTable;
+    if (tbl == null || tbl.isEmpty) return;
+    if (mounted) setState(() => _loadingDB = true);
+    try {
+      final q = _dbSearchCtrl.text.trim();
+      final resp = await _buildDio().get(
+        '/admin/db/rows',
+        queryParameters: {
+          'table': tbl,
+          'limit': _dbLimit,
+          'offset': _dbOffset,
+          if (q.isNotEmpty) 'q': q,
+        },
+        options: _adminOptions(),
+      );
+      final data = _asMap(resp.data);
+      final cols = (data['columns'] as List? ?? []).map((e) => e.toString()).toList();
+      final rows = (data['rows'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final total = (data['total_rows'] as num?)?.toInt() ?? rows.length;
+      if (mounted) {
+        setState(() {
+          _dbCols = cols;
+          _dbRows = rows;
+          _dbTotalRows = total;
+          _loadingDB = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingDB = false);
+    }
+  }
+
+  Future<void> _toggleBan(Map<String, dynamic> user) async {
+    final uid = user['id']?.toString() ?? '';
+    final uname = user['username']?.toString() ?? uid;
+    final currentlyBanned = user['is_banned'] == true;
+
+    String reason = '';
+    if (!currentlyBanned) {
+      final reasonCtrl = TextEditingController(text: 'Нарушение правил');
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF171526),
+          title: Text('Забанить @$uname?', style: const TextStyle(color: Colors.white)),
+          content: TextField(
+            controller: reasonCtrl,
+            style: const TextStyle(color: Colors.white),
+            decoration: const InputDecoration(
+              labelText: 'Причина бана',
+              labelStyle: TextStyle(color: Colors.white60),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Забанить'),
+            ),
+          ],
+        ),
+      );
+      reason = reasonCtrl.text.trim();
+      if (confirmed != true) return;
+    }
+
+    try {
+      await _buildDio().post(
+        '/admin/users/ban',
+        data: {'user_id': uid, 'banned': !currentlyBanned, 'reason': reason},
+        options: _adminOptions(),
+      );
+      if (mounted) {
+        AppToast.show(
+          context,
+          !currentlyBanned ? 'Пользователь @$uname заблокирован' : 'Пользователь @$uname разблокирован',
+          type: AppToastType.success,
+        );
+      }
+      await _loadUsers();
+      await _loadMetrics(silent: true);
+    } on DioException catch (e) {
+      final msg = _asMap(e.response?.data)['detail']?.toString() ?? 'Ошибка операции';
+      if (mounted) AppToast.error(context, msg);
+    }
+  }
+
+  Future<void> _deleteUser(Map<String, dynamic> user) async {
+    final uid = user['id']?.toString() ?? '';
+    final uname = user['username']?.toString() ?? uid;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF171526),
+        title: Text('Удалить аккаунт @$uname?', style: const TextStyle(color: Colors.redAccent)),
+        content: const Text(
+          'Аккаунт и все его данные (плейлисты, лайки, сообщения, анкета) будут удалены безвозвратно.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить навсегда'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _buildDio().post(
+        '/admin/users/delete',
+        data: {'user_id': uid},
+        options: _adminOptions(),
+      );
+      if (mounted) {
+        AppToast.show(context, 'Аккаунт @$uname удалён', type: AppToastType.success);
+      }
+      await _loadAllAdminData();
+    } on DioException catch (e) {
+      final msg = _asMap(e.response?.data)['detail']?.toString() ?? 'Ошибка удаления';
+      if (mounted) AppToast.error(context, msg);
+    }
+  }
+
+  Future<void> _cleanupCache() async {
+    try {
+      await _buildDio().post('/admin/cache/cleanup', options: _adminOptions());
+      if (mounted) AppToast.show(context, 'Кэш очищен', type: AppToastType.success);
+      await _loadMetrics();
+    } catch (_) {
+      if (mounted) AppToast.error(context, 'Не удалось очистить кэш');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF080712),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0D0B1A),
+        title: const Row(
+          children: [
+            Icon(Icons.admin_panel_settings_rounded, color: Color(0xFF00E5FF)),
+            SizedBox(width: 8),
+            Text('Панель владельца', style: TextStyle(color: Colors.white, fontSize: 17)),
+          ],
+        ),
+        actions: [
+          if (_isAdmin)
+            IconButton(
+              tooltip: 'Обновить всё',
+              icon: const Icon(Icons.refresh_rounded, color: Color(0xFF00E5FF)),
+              onPressed: _loadAllAdminData,
+            ),
+        ],
+        bottom: _isAdmin
+            ? TabBar(
+                controller: _tabCtrl,
+                indicatorColor: const Color(0xFF00E5FF),
+                labelColor: const Color(0xFF00E5FF),
+                unselectedLabelColor: Colors.white54,
+                tabs: const [
+                  Tab(icon: Icon(Icons.speed_rounded, size: 18), text: 'Сервер'),
+                  Tab(icon: Icon(Icons.people_alt_rounded, size: 18), text: 'Юзеры'),
+                  Tab(icon: Icon(Icons.storage_rounded, size: 18), text: 'Вся БД'),
+                ],
+              )
+            : null,
+      ),
+      body: LiquidBackground(
+        child: _checkingAccess
+            ? const Center(child: CircularProgressIndicator())
+            : !_isAdmin
+                ? _buildLockScreen()
+                : TabBarView(
+                    controller: _tabCtrl,
+                    children: [
+                      _buildServerTab(),
+                      _buildUsersTab(),
+                      _buildDatabaseTab(),
+                    ],
+                  ),
+      ),
+    );
+  }
+
+  Widget _buildLockScreen() {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: LiquidGlassContainer(
+            borderRadius: 22,
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.lock_outline_rounded, size: 48, color: Color(0xFF00E5FF)),
+                const SizedBox(height: 12),
+                const Text(
+                  'Доступ только для владельца',
+                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Введите секретный ключ владельца (ADMIN_ACCESS_KEY из вашего Railway), чтобы открыть панель управления.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white60, fontSize: 12.5),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _keyCtrl,
+                  obscureText: true,
+                  style: const TextStyle(color: Colors.white),
+                  onSubmitted: (_) => _verifyKey(),
+                  decoration: InputDecoration(
+                    hintText: 'ADMIN_ACCESS_KEY',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.06),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+                if (_accessError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(_accessError!, style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                ],
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF7C4DFF),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: _verifyingKey ? null : _verifyKey,
+                    icon: _verifyingKey
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.vpn_key_rounded),
+                    label: const Text('Войти в админ-панель'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildServerTab() {
+    final m = _metrics;
+    if (_loadingMetrics && m == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (m == null) {
+      return const Center(child: Text('Нет данных', style: TextStyle(color: Colors.white54)));
+    }
+    final go = _asMap(m['go']);
+    final sys = _asMap(m['system']);
+    final st = _asMap(m['storage']);
+    final rt = _asMap(m['realtime']);
+    final counts = _asMap(m['counts']);
+
+    final uptimeSec = (m['uptime_seconds'] as num?)?.toInt() ?? 0;
+    final uptimeStr = '${uptimeSec ~/ 3600}ч ${(uptimeSec % 3600) ~/ 60}м ${uptimeSec % 60}с';
+
+    return RefreshIndicator(
+      onRefresh: () => _loadMetrics(),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Аптайм: $uptimeStr • Go ${go['version'] ?? ''}',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              Row(
+                children: [
+                  const Text('Авто (5с)', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                  Switch(
+                    value: _autoRefresh,
+                    activeColor: const Color(0xFF00E5FF),
+                    onChanged: (v) => setState(() => _autoRefresh = v),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              _metricCard(
+                'Онлайн сейчас',
+                '${rt['online_users'] ?? 0} юзеров',
+                'WS соединений: ${rt['ws_connections'] ?? 0}',
+                Icons.wifi_tethering_rounded,
+                const Color(0xFF00E5FF),
+              ),
+              _metricCard(
+                'Нагрузка CPU',
+                'Load ${(sys['load_1m'] ?? 0).toStringAsFixed(2)}',
+                '5m: ${(sys['load_5m'] ?? 0).toStringAsFixed(2)} • Ядра: ${go['num_cpu'] ?? 0} • Горутины: ${go['goroutines'] ?? 0}',
+                Icons.memory_rounded,
+                const Color(0xFF7C4DFF),
+              ),
+              _metricCard(
+                'Память (RAM)',
+                'Go ${(go['alloc_mb'] ?? 0).toStringAsFixed(1)} MB',
+                'Sys: ${(go['sys_mb'] ?? 0).toStringAsFixed(1)} MB • Хост: ${(sys['ram_used_mb'] ?? 0).toStringAsFixed(0)}/${(sys['ram_total_mb'] ?? 0).toStringAsFixed(0)} MB',
+                Icons.developer_board_rounded,
+                const Color(0xFF10B981),
+              ),
+              _metricCard(
+                'Том /app/data',
+                '${(st['disk_used_mb'] ?? 0).toStringAsFixed(0)} / ${(st['disk_total_mb'] ?? 0).toStringAsFixed(0)} MB',
+                'Свободно: ${(st['disk_free_mb'] ?? 0).toStringAsFixed(0)} MB • БД: ${(st['db_size_mb'] ?? 0).toStringAsFixed(2)} MB',
+                Icons.sd_storage_rounded,
+                const Color(0xFFFF9800),
+              ),
+              _metricCard(
+                'Аудио-кэш',
+                '${st['audio_cache_files'] ?? 0} файлов',
+                '${(st['audio_cache_mb'] ?? 0).toStringAsFixed(1)} / ${(st['audio_limit_mb'] ?? 190).toStringAsFixed(0)} MB',
+                Icons.library_music_rounded,
+                const Color(0xFFFF4D9D),
+              ),
+              _metricCard(
+                'Каталог треков',
+                '${rt['catalog_total'] ?? 0} треков',
+                'Локально в кэше: ${rt['catalog_cached'] ?? 0}',
+                Icons.music_note_rounded,
+                const Color(0xFF60A5FA),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          LiquidGlassContainer(
+            borderRadius: 18,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Сводка всей базы данных',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    TextButton.icon(
+                      onPressed: _cleanupCache,
+                      icon: const Icon(Icons.cleaning_services_rounded, size: 16, color: Color(0xFF00E5FF)),
+                      label: const Text('Очистить кэш', style: TextStyle(color: Color(0xFF00E5FF), fontSize: 12)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: counts.entries
+                      .map((e) => Chip(
+                            backgroundColor: Colors.white.withValues(alpha: 0.08),
+                            label: Text(
+                              '${e.key}: ${e.value}',
+                              style: const TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                          ))
+                      .toList(),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metricCard(String title, String value, String sub, IconData icon, Color color) {
+    return SizedBox(
+      width: 280,
+      child: LiquidGlassContainer(
+        borderRadius: 16,
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                  const SizedBox(height: 2),
+                  Text(value, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 2),
+                  Text(sub, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUsersTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _userSearchCtrl,
+                  style: const TextStyle(color: Colors.white),
+                  onSubmitted: (_) => _loadUsers(),
+                  decoration: InputDecoration(
+                    hintText: 'Поиск по нику, email или ID...',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    prefixIcon: const Icon(Icons.search, color: Colors.white54),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.06),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded, color: Color(0xFF00E5FF)),
+                onPressed: _loadUsers,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loadingUsers
+              ? const Center(child: CircularProgressIndicator())
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                  itemCount: _users.length,
+                  itemBuilder: (ctx, idx) {
+                    final u = _users[idx];
+                    final isBanned = u['is_banned'] == true;
+                    final isOnline = u['is_online'] == true;
+                    final isSelf = u['is_self'] == true;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: LiquidGlassContainer(
+                        borderRadius: 16,
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '@${u['username'] ?? ''} (${u['display_name'] ?? ''})',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                                if (isOnline)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text('ONLINE', style: TextStyle(color: Color(0xFF10B981), fontSize: 10)),
+                                  ),
+                                if (isBanned) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.redAccent.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text('BANNED', style: TextStyle(color: Colors.redAccent, fontSize: 10)),
+                                  ),
+                                ],
+                                if (isSelf) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF00E5FF).withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text('ВЫ', style: TextStyle(color: Color(0xFF00E5FF), fontSize: 10)),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Email: ${u['email'] ?? ''} • ID: ${u['id'] ?? ''}',
+                              style: const TextStyle(color: Colors.white60, fontSize: 11.5),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Плейлисты: ${u['playlists_count']} • Лайки: ${u['likes_count']} • TG: ${u['tg_linked'] == true ? "✅" : "—"} • DC: ${u['dc_linked'] == true ? "✅" : "—"}',
+                              style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                            ),
+                            if (isBanned && (u['ban_reason']?.toString() ?? '').isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  'Причина бана: ${u['ban_reason']}',
+                                  style: const TextStyle(color: Colors.redAccent, fontSize: 11.5),
+                                ),
+                              ),
+                            if (!isSelf) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: isBanned ? const Color(0xFF10B981) : Colors.orangeAccent,
+                                      side: BorderSide(
+                                        color: isBanned ? const Color(0xFF10B981) : Colors.orangeAccent,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    ),
+                                    onPressed: () => _toggleBan(u),
+                                    icon: Icon(isBanned ? Icons.lock_open_rounded : Icons.block_rounded, size: 15),
+                                    label: Text(isBanned ? 'Разбанить' : 'Забанить', style: const TextStyle(fontSize: 12)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.redAccent,
+                                      side: const BorderSide(color: Colors.redAccent),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    ),
+                                    onPressed: () => _deleteUser(u),
+                                    icon: const Icon(Icons.delete_forever_rounded, size: 15),
+                                    label: const Text('Удалить аккаунт', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDatabaseTab() {
+    return Column(
+      children: [
+        SizedBox(
+          height: 48,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            itemCount: _tables.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (_, idx) {
+              final t = _tables[idx];
+              final name = t['name']?.toString() ?? '';
+              final cnt = t['row_count'] ?? 0;
+              final selected = name == _selectedTable;
+              return ChoiceChip(
+                selected: selected,
+                selectedColor: const Color(0xFF7C4DFF),
+                backgroundColor: Colors.white.withValues(alpha: 0.08),
+                label: Text('$name ($cnt)', style: const TextStyle(color: Colors.white, fontSize: 11.5)),
+                onSelected: (_) {
+                  setState(() {
+                    _selectedTable = name;
+                    _dbOffset = 0;
+                  });
+                  _loadTableRows();
+                },
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _dbSearchCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  onSubmitted: (_) {
+                    _dbOffset = 0;
+                    _loadTableRows();
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'Фильтр по строкам таблицы...',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    prefixIcon: const Icon(Icons.search, color: Colors.white54, size: 18),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.06),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Назад',
+                icon: const Icon(Icons.chevron_left, color: Colors.white70),
+                onPressed: _dbOffset > 0
+                    ? () {
+                        setState(() => _dbOffset = (_dbOffset - _dbLimit).clamp(0, _dbTotalRows));
+                        _loadTableRows();
+                      }
+                    : null,
+              ),
+              Text(
+                '${_dbOffset + 1}..${(_dbOffset + _dbRows.length).clamp(0, _dbTotalRows)} / $_dbTotalRows',
+                style: const TextStyle(color: Colors.white60, fontSize: 11),
+              ),
+              IconButton(
+                tooltip: 'Вперёд',
+                icon: const Icon(Icons.chevron_right, color: Colors.white70),
+                onPressed: _dbOffset + _dbLimit < _dbTotalRows
+                    ? () {
+                        setState(() => _dbOffset += _dbLimit);
+                        _loadTableRows();
+                      }
+                    : null,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loadingDB
+              ? const Center(child: CircularProgressIndicator())
+              : _dbRows.isEmpty
+                  ? const Center(child: Text('Таблица пуста', style: TextStyle(color: Colors.white54)))
+                  : SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 20),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: DataTable(
+                          headingRowColor: WidgetStateProperty.all(Colors.white.withValues(alpha: 0.06)),
+                          columns: _dbCols
+                              .map((c) => DataColumn(
+                                    label: Text(
+                                      c,
+                                      style: const TextStyle(
+                                        color: Color(0xFF00E5FF),
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ))
+                              .toList(),
+                          rows: _dbRows
+                              .map((r) => DataRow(
+                                    cells: _dbCols
+                                        .map((c) => DataCell(
+                                              ConstrainedBox(
+                                                constraints: const BoxConstraints(maxWidth: 260),
+                                                child: SelectableText(
+                                                  r[c]?.toString() ?? '',
+                                                  style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                                                ),
+                                              ),
+                                            ))
+                                        .toList(),
+                                  ))
+                              .toList(),
+                        ),
+                      ),
+                    ),
+        ),
+      ],
+    );
+  }
+}
