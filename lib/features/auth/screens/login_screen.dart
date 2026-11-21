@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/services/auth_service.dart';
+import '../../../core/services/music_preferences_service.dart';
 import '../../../core/presentation/liquid_glass.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -72,8 +73,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         email: _loginEmail.text.trim(),
         password: _loginPass.text,
       );
+      final needsOnboarding = await ref
+          .read(musicPreferencesServiceProvider)
+          .needsOnboarding(userId: user.userId, token: user.token);
+      ref.read(needsTasteOnboardingProvider.notifier).state = needsOnboarding;
       ref.read(authUserProvider.notifier).state = user;
-      if (mounted) context.go('/home');
+      if (mounted) {
+        context.go(needsOnboarding ? '/taste-onboarding' : '/home');
+      }
     } on DioException catch (e) {
       setState(() => _error = _getErrorMessage(e.response?.data));
     } catch (e) {
@@ -125,8 +132,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         username: cleanUsername,
         password: _regPass.text,
       );
+      ref.read(needsTasteOnboardingProvider.notifier).state = true;
       ref.read(authUserProvider.notifier).state = user;
-      if (mounted) context.go('/home');
+      if (mounted) context.go('/taste-onboarding');
     } on DioException catch (e) {
       setState(() => _error = _getErrorMessage(e.response?.data));
     } catch (e) {

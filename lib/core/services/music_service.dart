@@ -13,6 +13,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../domain/track.dart';
 import 'api_config.dart';
+import 'music_preferences_service.dart';
 
 final musicServiceProvider = Provider<MusicService>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
@@ -253,6 +254,75 @@ class MusicService {
       if (cached != null && cached.isNotEmpty) return cached;
       rethrow;
     }
+  }
+
+  // -----------------------------------------------------------
+  // Персональные рекомендации («Для вас») на основе вкусов и лайков
+  // -----------------------------------------------------------
+  Future<List<Track>> getForYouRecommendations({
+    String userId = '',
+    String? token,
+    List<String> genres = const [],
+    List<String> artists = const [],
+    int limit = 20,
+  }) async {
+    final cleanGenres =
+        genres.map(stripGenreDecorations).where((s) => s.isNotEmpty).toList();
+    final cleanArtists =
+        artists.map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    final cacheKey = 'cached_feed_for_you_${userId.isEmpty ? "anon" : userId}';
+
+    try {
+      final response = await _dio.get(
+        '/music/for-you',
+        queryParameters: {
+          'limit': limit,
+          if (cleanGenres.isNotEmpty) 'genres': cleanGenres.join(','),
+          if (cleanArtists.isNotEmpty) 'artists': cleanArtists.join(','),
+        },
+        options: token != null && token.isNotEmpty
+            ? Options(headers: {'Authorization': 'Bearer $token'})
+            : null,
+      );
+      final data = _parseMap(response.data);
+      final results = (data['tracks'] as List?) ?? [];
+      if (results.isNotEmpty) {
+        _saveFeedCache(cacheKey, results);
+        return results.map((r) => Track.fromBackendJson(r)).toList();
+      }
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) {
+        final cached = _loadFeedCache(cacheKey);
+        if (cached != null && cached.isNotEmpty) return cached;
+      }
+    } catch (_) {}
+
+    // Fallback: собираем подборку напрямую через /music/search по вкусам
+    final queries = buildClientRecommendationQueries(cleanGenres, cleanArtists);
+    if (queries.isNotEmpty) {
+      final buckets = await Future.wait(
+        queries.map((q) => search(q).catchError((_) => <Track>[])),
+      );
+      final seen = <String>{};
+      final combined = <Track>[];
+      final maxLen = buckets.fold<int>(0, (m, b) => b.length > m ? b.length : m);
+      for (var row = 0; row < maxLen && combined.length < limit; row++) {
+        for (final bucket in buckets) {
+          if (row >= bucket.length) continue;
+          final t = bucket[row];
+          if (seen.add(t.id)) {
+            combined.add(t);
+            if (combined.length >= limit) break;
+          }
+        }
+      }
+      if (combined.isNotEmpty) {
+        _memoryFeedCache[cacheKey] = combined;
+        return combined;
+      }
+    }
+
+    return _loadFeedCache(cacheKey) ?? await getRecommendations(source: 'all');
   }
 
   // -----------------------------------------------------------

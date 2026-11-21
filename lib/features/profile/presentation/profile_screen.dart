@@ -13,7 +13,9 @@ import '../../../core/services/api_config.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/discord_service.dart';
 import '../../../core/services/e2e_service.dart';
+import '../../../core/services/music_preferences_service.dart';
 import '../../../core/services/telegram_service.dart';
+import '../../auth/screens/music_preferences_screen.dart';
 import '../../chat/presentation/chat_provider.dart';
 
 part 'widgets/profile_discord_controller.dart';
@@ -269,6 +271,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             onPressed: () {
               Navigator.of(ctx).pop();
               ref.read(authServiceProvider).logout();
+              ref.read(needsTasteOnboardingProvider.notifier).state = false;
               ref.read(authUserProvider.notifier).state = null;
               context.go('/login');
             },
@@ -545,6 +548,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           setState(() => _defaultSource = val);
                           _setPref('pref_default_source', val);
                         },
+                      ),
+                    ),
+                    const Divider(color: Colors.white10, height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.auto_awesome, color: Color(0xFF00E5FF), size: 20),
+                      title: const Text(
+                        'Музыкальные предпочтения',
+                        style: TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      subtitle: const Text(
+                        'Любимые жанры и артисты для рекомендаций',
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                      trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const MusicPreferencesScreen(isOnboarding: false),
+                        ),
                       ),
                     ),
                   ],

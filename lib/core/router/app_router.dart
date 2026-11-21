@@ -10,13 +10,16 @@ import '../../features/chat/presentation/chats_list_screen.dart';
 import '../../features/chat/presentation/chat_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
+import '../../features/auth/screens/music_preferences_screen.dart';
 import '../services/auth_service.dart';
+import '../services/music_preferences_service.dart';
 import '../presentation/main_scaffold.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   // ValueNotifier — простой способ уведомить GoRouter об изменении авторизации
   final authListenable = ValueNotifier<int>(0);
   ref.listen(authUserProvider, (_, __) => authListenable.value++);
+  ref.listen(needsTasteOnboardingProvider, (_, __) => authListenable.value++);
   ref.onDispose(authListenable.dispose);
 
   return GoRouter(
@@ -24,7 +27,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final isLoggedIn = ref.read(authUserProvider) != null;
       final isLoginPage = state.matchedLocation == '/login';
+      final isOnboardingPage = state.matchedLocation == '/taste-onboarding';
+      final needsOnboarding = ref.read(needsTasteOnboardingProvider);
       if (!isLoggedIn && !isLoginPage) return '/login';
+      if (isLoggedIn && needsOnboarding && !isOnboardingPage) {
+        return '/taste-onboarding';
+      }
       if (isLoggedIn && isLoginPage) return '/home';
       return null;
     },
@@ -37,6 +45,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/taste-onboarding',
+        builder: (context, state) => const MusicPreferencesScreen(isOnboarding: true),
       ),
       ShellRoute(
         builder: (context, state, child) => MainScaffold(child: child),

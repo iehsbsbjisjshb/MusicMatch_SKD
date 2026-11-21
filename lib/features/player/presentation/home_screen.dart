@@ -13,8 +13,10 @@ import '../../../core/presentation/app_toast.dart';
 import '../../../core/presentation/music_animations.dart';
 import '../../../core/presentation/streaming_logos.dart';
 import '../../../core/services/music_service.dart';
+import '../../../core/services/music_preferences_service.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/presentation/server_settings_dialog.dart';
+import '../../auth/screens/music_preferences_screen.dart';
 import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
 import 'track_actions_sheet.dart';
@@ -36,6 +38,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   late Future<List<Track>> _recommendedFuture;
   late Future<List<Track>> _soundCloudViralFuture;
   late Future<List<Track>> _vkHitsFuture;
+  late Future<List<Track>> _forYouFuture;
+  UserMusicPreferences _userPrefs = const UserMusicPreferences();
 
   // Встроенный поиск на главном экране
   final _searchCtrl = TextEditingController();
@@ -137,6 +141,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<List<Track>> _fetchForYou() async {
+    final user = ref.read(authUserProvider);
+    final prefsSvc = ref.read(musicPreferencesServiceProvider);
+    var prefs = user != null
+        ? prefsSvc.loadLocal(user.userId)
+        : const UserMusicPreferences();
+    if (user != null && prefs.isEmpty) {
+      prefs = await prefsSvc.fetchPreferences(
+        userId: user.userId,
+        token: user.token,
+      );
+    }
+    if (mounted) {
+      setState(() => _userPrefs = prefs);
+    } else {
+      _userPrefs = prefs;
+    }
+    return ref.read(musicServiceProvider).getForYouRecommendations(
+          userId: user?.userId ?? '',
+          token: user?.token,
+          genres: prefs.genres,
+          artists: prefs.artists,
+        );
+  }
+
+  Future<void> _openPreferencesEditor() async {
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const MusicPreferencesScreen(isOnboarding: false),
+      ),
+    );
+    if (updated == true && mounted) {
+      setState(() {
+        _forYouFuture = _fetchForYou();
+      });
+    }
+  }
+
   void _loadData() {
     final musicService = ref.read(musicServiceProvider);
     final feedSrc = _selectedSource == 'liked' ? 'all' : _selectedSource;
@@ -144,6 +186,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _recommendedFuture = musicService.getRecommendations(source: feedSrc);
     _soundCloudViralFuture = musicService.getSoundCloudViral();
     _vkHitsFuture = musicService.getVKHits();
+    _forYouFuture = _fetchForYou();
   }
 
   void _onSourceChanged(String source) {
@@ -246,6 +289,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   showServerSettingsDialog(context, ref);
                 } else if (v == 'logout') {
                   ref.read(authServiceProvider).logout();
+                  ref.read(needsTasteOnboardingProvider.notifier).state = false;
                   ref.read(authUserProvider.notifier).state = null;
                   context.go('/login');
                 }
@@ -256,13 +300,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          final musicService = ref.read(musicServiceProvider);
-          setState(() {
-            _trendingFuture = musicService.getTrending(source: _selectedSource);
-            _recommendedFuture = musicService.getRecommendations(source: _selectedSource);
-            _soundCloudViralFuture = musicService.getSoundCloudViral();
-            _vkHitsFuture = musicService.getVKHits();
-          });
+          setState(_loadData);
         },
         child: CustomScrollView(
           slivers: [
@@ -550,6 +588,122 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 },
               ),
             ] else ...[
+            if (_selectedSource == 'all') ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.auto_awesome, color: Color(0xFF00E5FF), size: 17),
+                          SizedBox(width: 6),
+                          Text(
+                            'Рекомендации для вас',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      TextButton.icon(
+                        onPressed: _openPreferencesEditor,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.tune, size: 14, color: Color(0xFF00E5FF)),
+                        label: Text(
+                          _userPrefs.isEmpty ? 'Выбрать вкусы' : 'Мои вкусы',
+                          style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_userPrefs.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final tag in [
+                          ..._userPrefs.artists,
+                          ..._userPrefs.genres,
+                        ].take(5))
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF7C4DFF).withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFF00E5FF).withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Text(
+                              tag,
+                              style: const TextStyle(color: Colors.white70, fontSize: 11),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: InkWell(
+                      onTap: _openPreferencesEditor,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF7C4DFF).withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0xFF00E5FF).withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.music_note, color: Color(0xFF00E5FF), size: 18),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Укажите любимые жанры и артистов для точных рекомендаций',
+                                style: TextStyle(color: Colors.white70, fontSize: 12),
+                              ),
+                            ),
+                            Icon(Icons.chevron_right, color: Colors.white54, size: 18),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: FutureBuilder<List<Track>>(
+                  future: _forYouFuture,
+                  builder: (context, snap) {
+                    if (snap.hasData && snap.data!.isNotEmpty) {
+                      return _HorizontalTrackList(tracks: snap.data!);
+                    }
+                    if (snap.hasError) {
+                      return const SizedBox.shrink();
+                    }
+                    return const HomeHorizontalFeedSkeleton();
+                  },
+                ),
+              ),
+            ],
             // Тренды
             SliverToBoxAdapter(
               child: Padding(
