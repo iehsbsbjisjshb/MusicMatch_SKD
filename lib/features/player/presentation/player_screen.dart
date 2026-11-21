@@ -217,6 +217,31 @@ class PlayerScreen extends ConsumerWidget {
                                       ],
                                     ),
                                   ),
+                                ] else if (track.source == 'anime') ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    margin: const EdgeInsets.only(right: 6),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFF4D9D).withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: const Color(0xFFFF4D9D).withValues(alpha: 0.6), width: 0.8),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        StreamingLogo(source: 'anime', size: 12),
+                                        SizedBox(width: 5),
+                                        Text(
+                                          'Аниме OP',
+                                          style: TextStyle(
+                                            color: Color(0xFFFF66B2),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ] else ...[
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

@@ -152,7 +152,11 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
         );
       }
 
-      final streamUrl = _musicService.getStreamProxyUrl(track.youtubeId!);
+      final streamUrl = _musicService.getStreamProxyUrl(
+        track.youtubeId!,
+        title: track.title,
+        artist: track.artist,
+      );
       final setUrlFuture = _player.setAudioSource(
         AudioSource.uri(
           Uri.parse(streamUrl),

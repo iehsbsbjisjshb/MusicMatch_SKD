@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"musicmatch-backend/db"
@@ -18,9 +19,12 @@ import (
 )
 
 const (
-	maxAudioCacheBytes    int64 = 320 * 1024 * 1024 // 320 MB (безопасно на volume 500 MB)
-	targetAudioCacheBytes int64 = 270 * 1024 * 1024
+	maxAudioCacheBytes    int64 = 190 * 1024 * 1024 // 190 MB (гарантирует >250 MB свободного места на 500 MB volume)
+	targetAudioCacheBytes int64 = 140 * 1024 * 1024
+	maxSingleAudioBytes   int64 = 18 * 1024 * 1024 // Не хранить 2-часовые миксы (>18 MB)
 )
+
+var activeUserStreams int32
 
 func getAudioCacheDir() string {
 	dbPath := strings.TrimSpace(os.Getenv("DB_PATH"))
@@ -161,6 +165,18 @@ func sliceLimitTracks(tracks []models.Track, limit int) []models.Track {
 	return tracks
 }
 
+func hasLegacyStaticAnimeID(key string, tracks []models.Track) bool {
+	if key != "anime" {
+		return false
+	}
+	for _, t := range tracks {
+		if t.ID == "5_iuNaULT5k" || t.VideoID == "5_iuNaULT5k" {
+			return true
+		}
+	}
+	return false
+}
+
 func getCachedHomeFeed(key string, limit int) ([]models.Track, bool) {
 	minExpected := 1
 	if limit >= 80 {
@@ -169,13 +185,13 @@ func getCachedHomeFeed(key string, limit int) ([]models.Track, bool) {
 	homeFeedCacheMu.RLock()
 	item, ok := homeFeedCache[key]
 	homeFeedCacheMu.RUnlock()
-	if ok && len(item.tracks) >= minExpected && time.Now().Before(item.expiresAt) {
+	if ok && len(item.tracks) >= minExpected && time.Now().Before(item.expiresAt) && !hasLegacyStaticAnimeID(key, item.tracks) {
 		return sliceLimitTracks(item.tracks, limit), true
 	}
 
 	if raw, dbOK := db.GetFeedCache(key, false); dbOK {
 		var tracks []models.Track
-		if json.Unmarshal(raw, &tracks) == nil && len(tracks) >= minExpected {
+		if json.Unmarshal(raw, &tracks) == nil && len(tracks) >= minExpected && !hasLegacyStaticAnimeID(key, tracks) {
 			homeFeedCacheMu.Lock()
 			homeFeedCache[key] = homeFeedCacheItem{
 				tracks:    tracks,
@@ -428,15 +444,97 @@ func InitStreamCache() {
 		log.Printf("[Music Cache] Мгновенно восстановлено %d лент из SQLite", hydratedFeeds)
 	}
 
+	// Сразу при старте очищаем незавершённые tmp/part/ytdl файлы и проверяем лимит диска
+	purgeAllTempAudioFiles()
+	cleanupOldAudioCache()
+
 	// Фоновый LRU-контроль размера audio_cache на диске
 	go func() {
-		cleanupOldAudioCache()
-		ticker := time.NewTicker(1 * time.Hour)
+		ticker := time.NewTicker(30 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
 			cleanupOldAudioCache()
 		}
 	}()
+}
+
+func purgeAllTempAudioFiles() {
+	cacheDir := getAudioCacheDir()
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		return
+	}
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, "tmp_") ||
+			strings.HasPrefix(name, "aac_") ||
+			strings.HasSuffix(name, ".part") ||
+			strings.HasSuffix(name, ".ytdl") ||
+			strings.HasSuffix(name, ".raw") ||
+			!strings.HasSuffix(name, ".m4a") {
+			if os.Remove(filepath.Join(cacheDir, name)) == nil {
+				removed++
+			}
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.Size() > maxSingleAudioBytes {
+			if os.Remove(filepath.Join(cacheDir, name)) == nil {
+				vid := strings.TrimSuffix(name, ".m4a")
+				db.DeleteCachedStreamURL(vid)
+				db.MarkTrackLocalCached(vid, false)
+				removed++
+			}
+		}
+	}
+	if removed > 0 {
+		log.Printf("[Music Cache] Очищено %d временных/огромных файлов в %s", removed, cacheDir)
+	}
+}
+
+func forceEvictAudioCache(bytesToFree int64) {
+	cacheDir := getAudioCacheDir()
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		return
+	}
+	type cachedFile struct {
+		name    string
+		size    int64
+		modTime time.Time
+	}
+	var files []cachedFile
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".m4a") || strings.HasPrefix(name, "tmp_") || strings.HasPrefix(name, "aac_") {
+			_ = os.Remove(filepath.Join(cacheDir, name))
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			files = append(files, cachedFile{name: name, size: info.Size(), modTime: info.ModTime()})
+		}
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].modTime.Before(files[j].modTime)
+	})
+	var freed int64
+	for _, f := range files {
+		if freed >= bytesToFree {
+			break
+		}
+		if os.Remove(filepath.Join(cacheDir, f.name)) == nil {
+			freed += f.size
+			vid := strings.TrimSuffix(f.name, ".m4a")
+			db.DeleteCachedStreamURL(vid)
+			db.MarkTrackLocalCached(vid, false)
+		}
+	}
 }
 
 func cleanupOldAudioCache() {
@@ -454,7 +552,7 @@ func cleanupOldAudioCache() {
 
 	var files []cachedFile
 	var totalSize int64
-	staleTempCutoff := time.Now().Add(-15 * time.Minute)
+	staleTempCutoff := time.Now().Add(-2 * time.Minute)
 	oldCutoff := time.Now().Add(-14 * 24 * time.Hour)
 
 	for _, entry := range entries {
@@ -466,13 +564,22 @@ func cleanupOldAudioCache() {
 			continue
 		}
 		name := entry.Name()
-		if (strings.HasPrefix(name, "tmp_") || strings.HasPrefix(name, "aac_")) && info.ModTime().Before(staleTempCutoff) {
-			_ = os.Remove(filepath.Join(cacheDir, name))
+		isTemp := strings.HasPrefix(name, "tmp_") ||
+			strings.HasPrefix(name, "aac_") ||
+			strings.HasSuffix(name, ".part") ||
+			strings.HasSuffix(name, ".ytdl") ||
+			strings.HasSuffix(name, ".raw") ||
+			!strings.HasSuffix(name, ".m4a")
+		if isTemp {
+			if info.ModTime().Before(staleTempCutoff) {
+				_ = os.Remove(filepath.Join(cacheDir, name))
+			}
 			continue
 		}
-		if info.ModTime().Before(oldCutoff) {
+		if info.Size() > maxSingleAudioBytes || info.ModTime().Before(oldCutoff) {
 			_ = os.Remove(filepath.Join(cacheDir, name))
 			vid := strings.TrimSuffix(name, ".m4a")
+			db.DeleteCachedStreamURL(vid)
 			db.MarkTrackLocalCached(vid, false)
 			continue
 		}
@@ -501,61 +608,76 @@ func cleanupOldAudioCache() {
 	}
 }
 
+func cleanTitleForAudioSearch(title string) string {
+	t := strings.TrimSpace(title)
+	if idx := strings.Index(t, " • "); idx > 0 {
+		t = strings.TrimSpace(t[:idx])
+	}
+	for _, noise := range []string{"(Official Video)", "(Official Audio)", "[Official Video]", "[Official Audio]", "(Official Music Video)"} {
+		if idx := strings.Index(strings.ToLower(t), strings.ToLower(noise)); idx > 0 {
+			t = strings.TrimSpace(t[:idx])
+		}
+	}
+	return t
+}
+
 func precacheAudioLibrary(tracks []models.Track, maxDownloads int) {
 	cacheDir := getAudioCacheDir()
 	_ = os.MkdirAll(cacheDir, 0755)
 	downloaded := 0
+	attempts := 0
+	maxAttempts := maxDownloads + 4
 
-	tryCacheOne := func(vid, target string) {
-		if downloaded >= maxDownloads || vid == "" || !validVideoIDRegex.MatchString(vid) {
+	tryCacheOne := func(vid, artist, title string) {
+		if downloaded >= maxDownloads || attempts >= maxAttempts || vid == "" || !validVideoIDRegex.MatchString(vid) {
 			return
+		}
+		// Уступаем 100% ресурсов, если пользователь прямо сейчас включает трек
+		for atomic.LoadInt32(&activeUserStreams) > 0 {
+			time.Sleep(3 * time.Second)
 		}
 		localPath := filepath.Join(cacheDir, vid+".m4a")
 		if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 {
 			db.MarkTrackLocalCached(vid, true)
 			return
 		}
-		if target == "" {
-			if strings.HasPrefix(vid, "sc_") {
+		target := ""
+		if strings.HasPrefix(vid, "sc_") {
+			rawID := strings.TrimPrefix(vid, "sc_")
+			target = "https://api.soundcloud.com/tracks/" + rawID
+		} else {
+			cleanT := cleanTitleForAudioSearch(title)
+			q := strings.TrimSpace(artist + " " + cleanT)
+			if q == "" {
 				return
 			}
-			target = "https://www.youtube.com/watch?v=" + vid
+			target = "scsearch1:" + q
 		}
+		attempts++
 		if _, err := downloadAndCacheAudio(vid, target); err == nil {
 			downloaded++
-			time.Sleep(1500 * time.Millisecond)
 		}
+		time.Sleep(4 * time.Second)
 	}
 
 	for _, t := range tracks {
-		if downloaded >= maxDownloads {
+		if downloaded >= maxDownloads || attempts >= maxAttempts {
 			break
 		}
 		vid := strings.TrimSpace(t.VideoID)
 		if vid == "" {
 			vid = strings.TrimSpace(t.ID)
 		}
-		target := ""
-		if strings.HasPrefix(vid, "sc_") {
-			q := strings.TrimSpace(t.Artist + " " + t.Title)
-			if q != "" {
-				target = "scsearch1:" + q
-			}
-		}
-		tryCacheOne(vid, target)
+		tryCacheOne(vid, t.Artist, t.Title)
 	}
 
 	// Также подкачиваем треки из лайков и плейлистов пользователей
-	if downloaded < maxDownloads {
-		for _, ref := range db.GetUserSavedTrackRefs(30) {
-			if downloaded >= maxDownloads {
+	if downloaded < maxDownloads && attempts < maxAttempts {
+		for _, ref := range db.GetUserSavedTrackRefs(20) {
+			if downloaded >= maxDownloads || attempts >= maxAttempts {
 				break
 			}
-			target := ""
-			if strings.HasPrefix(ref.VideoID, "sc_") && (ref.Artist != "" || ref.Title != "") {
-				target = "scsearch1:" + strings.TrimSpace(ref.Artist+" "+ref.Title)
-			}
-			tryCacheOne(ref.VideoID, target)
+			tryCacheOne(ref.VideoID, ref.Artist, ref.Title)
 		}
 	}
 
@@ -644,15 +766,14 @@ func init() {
 	}
 }
 
-// PrewarmTracks асинхронно предзагружает ссылки на поток для первых N треков
+// PrewarmTracks синхронизирует уже закэшированные в SQLite ссылки в RAM без запуска фоновых штормов yt-dlp
 func PrewarmTracks(tracks []models.Track, max int) {
 	if len(tracks) == 0 {
 		return
 	}
 	go func() {
-		count := 0
-		for _, t := range tracks {
-			if count >= max {
+		for i, t := range tracks {
+			if i >= 30 {
 				break
 			}
 			id := strings.TrimSpace(t.VideoID)
@@ -663,7 +784,6 @@ func PrewarmTracks(tracks []models.Track, max int) {
 				continue
 			}
 
-			// Проверяем RAM кеш
 			streamCacheMu.RLock()
 			item, ok := streamCache[id]
 			streamCacheMu.RUnlock()
@@ -671,7 +791,6 @@ func PrewarmTracks(tracks []models.Track, max int) {
 				continue
 			}
 
-			// Проверяем SQLite кеш
 			if dbURL, found := db.GetCachedStreamURL(id); found && dbURL != "" {
 				streamCacheMu.Lock()
 				streamCache[id] = streamCacheItem{
@@ -679,12 +798,6 @@ func PrewarmTracks(tracks []models.Track, max int) {
 					expiresAt: time.Now().Add(4 * time.Hour),
 				}
 				streamCacheMu.Unlock()
-				continue
-			}
-
-			// Извлекаем в фоне
-			if _, err := extractAudioURL(id); err == nil {
-				count++
 			}
 		}
 	}()

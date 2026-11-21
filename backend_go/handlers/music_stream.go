@@ -13,11 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"musicmatch-backend/db"
 	"musicmatch-backend/models"
 )
+
+var youtubeBotBlockedUntil int64
 
 // Извлечение прямой ссылки на аудиопоток с двухуровневым кешем (RAM + SQLite) и Singleflight
 func extractAudioURL(videoID string) (string, error) {
@@ -28,6 +31,38 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 	videoID = strings.TrimSpace(videoID)
 	if !validVideoIDRegex.MatchString(videoID) {
 		return "", fmt.Errorf("недопустимый формат идентификатора трека")
+	}
+
+	// 0. Проверяем наличие готового файла на диске /app/data/audio_cache/<videoID>.m4a (0 мс)
+	diskPath := filepath.Join(getAudioCacheDir(), videoID+".m4a")
+	if fi, err := os.Stat(diskPath); err == nil && fi.Size() > 10000 && fi.Size() <= maxSingleAudioBytes {
+		resURL := "local:" + diskPath
+		streamCacheMu.Lock()
+		streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: time.Now().Add(72 * time.Hour)}
+		streamCacheMu.Unlock()
+		return resURL, nil
+	}
+
+	// Подтягиваем title/artist из локального каталога SQLite или каталога аниме, если клиент передал только video_id
+	if titleHint == "" || artistHint == "" {
+		if row, ok := db.GetCatalogTrackByID(videoID); ok {
+			if titleHint == "" {
+				titleHint = row.Title
+			}
+			if artistHint == "" {
+				artistHint = row.Artist
+			}
+		}
+		if titleHint == "" || artistHint == "" {
+			if aTitle, aArtist := lookupAnimeCatalogByID(videoID); aTitle != "" {
+				if titleHint == "" {
+					titleHint = aTitle
+				}
+				if artistHint == "" {
+					artistHint = aArtist
+				}
+			}
+		}
 	}
 
 	// 1. Проверяем сверхбыстрый RAM кеш (0 миллисекунд)
@@ -100,9 +135,18 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		return resURL, nil
 	}
 
-	// 5. Оптимизированный запуск yt-dlp (ограничен семафором для защиты CPU/RAM)
+	// 5. Если IP сервера временно заблокирован YouTube анти-ботом, не тратим 5 секунд на заведомо падающий yt-dlp YouTube,
+	// а сразу за 0 мс переключаемся на быстрый одношаговый SoundCloud-кэш
+	if time.Now().Unix() < atomic.LoadInt64(&youtubeBotBlockedUntil) {
+		if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint); scErr == nil {
+			c.val = scRes
+			return scRes, nil
+		}
+	}
+
+	// 6. Оптимизированный запуск yt-dlp (ограничен семафором для защиты CPU/RAM)
 	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
 
 	select {
@@ -145,7 +189,11 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 			log.Printf("[Stream] googlevideo probe failed (403/unavailable) для %s, включаем SoundCloud fallback", videoID)
 		}
 	} else {
-		log.Printf("[Stream] yt-dlp YouTube fallback для %s: err=%v, stderr=%s", videoID, runErr, strings.TrimSpace(errBuf.String()))
+		stderrStr := strings.TrimSpace(errBuf.String())
+		if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") {
+			atomic.StoreInt64(&youtubeBotBlockedUntil, time.Now().Add(2*time.Hour).Unix())
+		}
+		log.Printf("[Stream] yt-dlp YouTube fallback для %s: err=%v, stderr=%s", videoID, runErr, stderrStr)
 	}
 
 	if !probeOK {
@@ -256,11 +304,13 @@ func buildSoundCloudFallbackQueries(titleHint, artistHint, oembedTitle, oembedAu
 		queries = append(queries, clean)
 	}
 
-	if artistHint != "" && titleHint != "" {
-		add(artistHint + " " + titleHint)
+	cleanTitle := cleanTitleForAudioSearch(titleHint)
+
+	if artistHint != "" && cleanTitle != "" {
+		add(artistHint + " " + cleanTitle)
 		// Если в артисте перечислено несколько имён через запятую или " и ", пробуем первого артиста
 		primaryArtist := artistHint
-		for _, sep := range []string{",", " и ", " & ", " feat", " ft."} {
+		for _, sep := range []string{",", " и ", " & ", " feat", " ft.", " × ", " x "} {
 			if idx := strings.Index(strings.ToLower(primaryArtist), sep); idx > 0 {
 				primaryArtist = primaryArtist[:idx]
 				break
@@ -268,7 +318,7 @@ func buildSoundCloudFallbackQueries(titleHint, artistHint, oembedTitle, oembedAu
 		}
 		primaryArtist = strings.TrimSpace(primaryArtist)
 		if primaryArtist != "" && primaryArtist != artistHint {
-			add(primaryArtist + " " + titleHint)
+			add(primaryArtist + " " + cleanTitle)
 		}
 	}
 	if oembedTitle != "" {
@@ -281,43 +331,52 @@ func buildSoundCloudFallbackQueries(titleHint, artistHint, oembedTitle, oembedAu
 		}
 		add(oembedTitle)
 	}
-	if titleHint != "" {
-		add(titleHint)
+	if cleanTitle != "" {
+		add(cleanTitle)
+	}
+	if titleHint != "" && titleHint != cleanTitle {
+		add(strings.ReplaceAll(titleHint, " • ", " "))
 	}
 	return queries
 }
 
 func fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint string) (string, error) {
-	oTitle, oAuthor := fetchYouTubeOEmbedInfo(videoID)
+	var oTitle, oAuthor string
+	if titleHint == "" || artistHint == "" {
+		oTitle, oAuthor = fetchYouTubeOEmbedInfo(videoID)
+	}
 	queries := buildSoundCloudFallbackQueries(titleHint, artistHint, oTitle, oAuthor)
 	if len(queries) == 0 {
 		return "", fmt.Errorf("не удалось определить название трека для SoundCloud fallback")
 	}
 
 	var lastErr error
-	for _, q := range queries {
-		// Ищем до 5 вариантов на SoundCloud и пропускаем короткие превью (<= 40с) и DRM-защищённые треки
-		candidates, sErr := searchSoundCloud(q, 5)
-		if sErr == nil && len(candidates) > 0 {
-			var ordered []models.Track
-			var short []models.Track
-			for _, c := range candidates {
-				if c.DurationSeconds == 0 || c.DurationSeconds > 40 {
-					ordered = append(ordered, c)
-				} else {
-					short = append(short, c)
-				}
-			}
-			ordered = append(ordered, short...)
+	for i, q := range queries {
+		if i >= 2 {
+			break
+		}
+		// 1. Сначала пробуем одношаговую загрузку scsearch1: (в 2 раза быстрее, без второго процесса yt-dlp)
+		if scRes, err := downloadAndCacheAudio(videoID, "scsearch1:"+q); err == nil {
+			log.Printf("[Stream] SoundCloud fallback успешен для %s по запросу %q", videoID, q)
+			return scRes, nil
+		} else {
+			lastErr = err
+		}
 
+		// 2. Если первый трек оказался DRM-защищённым или слишком коротким, ищем топ-4 кандидата
+		candidates, sErr := searchSoundCloud(q, 4)
+		if sErr == nil && len(candidates) > 1 {
 			tried := 0
-			for _, cand := range ordered {
+			for _, cand := range candidates[1:] {
+				if cand.DurationSeconds > 0 && (cand.DurationSeconds < 35 || cand.DurationSeconds > 600) {
+					continue
+				}
 				rawID := strings.TrimPrefix(cand.ID, "sc_")
 				if rawID == "" {
 					continue
 				}
 				tried++
-				if tried > 4 {
+				if tried > 2 {
 					break
 				}
 				target := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID)
@@ -328,13 +387,6 @@ func fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint string) (string,
 					lastErr = err
 				}
 			}
-		}
-
-		if scRes, err := downloadAndCacheAudio(videoID, "scsearch1:"+q); err == nil {
-			log.Printf("[Stream] SoundCloud fallback успешен для %s по запросу %q", videoID, q)
-			return scRes, nil
-		} else {
-			lastErr = err
 		}
 	}
 	if lastErr == nil {
@@ -356,13 +408,24 @@ func isMP4OrMP3Header(head []byte) bool {
 	return false
 }
 
+func removeTempArtifacts(baseTmp string) {
+	_ = os.Remove(baseTmp)
+	_ = os.Remove(baseTmp + ".part")
+	_ = os.Remove(baseTmp + ".ytdl")
+	if matches, err := filepath.Glob(baseTmp + "*"); err == nil {
+		for _, m := range matches {
+			_ = os.Remove(m)
+		}
+	}
+}
+
 func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 	cacheDir := getAudioCacheDir()
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return "", err
 	}
 	localPath := filepath.Join(cacheDir, videoID+".m4a")
-	if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 {
+	if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 && fi.Size() <= maxSingleAudioBytes {
 		resURL := "local:" + localPath
 		exp := time.Now().Add(336 * time.Hour)
 		streamCacheMu.Lock()
@@ -373,27 +436,48 @@ func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 		return resURL, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
-
 	tmpPath := filepath.Join(cacheDir, fmt.Sprintf("tmp_%s_%d.raw", videoID, time.Now().UnixNano()))
-	cmd := exec.CommandContext(ctx, ytdlpPath,
-		"--no-playlist",
-		"--no-warnings",
-		"-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best",
-		"-o", tmpPath,
-		ytdlpTarget,
-	)
-	var errBuf bytes.Buffer
-	cmd.Stderr = &errBuf
+	defer removeTempArtifacts(tmpPath)
 
-	if err := cmd.Run(); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("ошибка загрузки аудио (%s): %w (%s)", ytdlpTarget, err, strings.TrimSpace(errBuf.String()))
+	runDownload := func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 28*time.Second)
+		defer cancel()
+		args := []string{
+			"--no-playlist",
+			"--no-warnings",
+			"--no-part",
+			"--max-filesize", "18M",
+			"-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best",
+			"-o", tmpPath,
+		}
+		if strings.HasPrefix(ytdlpTarget, "scsearch") {
+			args = append(args, "--match-filter", "duration > 35 & duration < 600")
+		}
+		args = append(args, ytdlpTarget)
+		cmd := exec.CommandContext(ctx, ytdlpPath, args...)
+		var errBuf bytes.Buffer
+		cmd.Stderr = &errBuf
+		err := cmd.Run()
+		return strings.TrimSpace(errBuf.String()), err
+	}
+
+	stderrStr, err := runDownload()
+	if err != nil {
+		removeTempArtifacts(tmpPath)
+		if strings.Contains(stderrStr, "No space left on device") || strings.Contains(stderrStr, "Errno 28") {
+			log.Printf("[Music Cache] Диск заполнен (Errno 28), экстренно освобождаем 70 MB и повторяем для %s", videoID)
+			purgeAllTempAudioFiles()
+			forceEvictAudioCache(70 * 1024 * 1024)
+			stderrStr, err = runDownload()
+		}
+		if err != nil {
+			removeTempArtifacts(tmpPath)
+			return "", fmt.Errorf("ошибка загрузки аудио (%s): %w (%s)", ytdlpTarget, err, stderrStr)
+		}
 	}
 
 	if fi, err := os.Stat(tmpPath); err != nil || fi.Size() < 5000 {
-		_ = os.Remove(tmpPath)
+		removeTempArtifacts(tmpPath)
 		return "", fmt.Errorf("не удалось сохранить аудиопоток")
 	}
 
@@ -440,11 +524,15 @@ func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 	streamCacheMu.Unlock()
 	db.SetCachedStreamURL(videoID, resURL, exp.Unix())
 	db.MarkTrackLocalCached(videoID, true)
+	go cleanupOldAudioCache()
 	return resURL, nil
 }
 
 // GET /music/stream-url?video_id=...
 func MusicStreamURLHandler(w http.ResponseWriter, r *http.Request) {
+	atomic.AddInt32(&activeUserStreams, 1)
+	defer atomic.AddInt32(&activeUserStreams, -1)
+
 	videoID := r.URL.Query().Get("video_id")
 	if videoID == "" {
 		w.Header().Set("Content-Type", "application/json")
@@ -453,7 +541,9 @@ func MusicStreamURLHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audioURL, err := extractAudioURL(videoID)
+	titleHint := strings.TrimSpace(r.URL.Query().Get("title"))
+	artistHint := strings.TrimSpace(r.URL.Query().Get("artist"))
+	audioURL, err := extractAudioURLWithHint(videoID, titleHint, artistHint)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -510,6 +600,9 @@ func serveLocalAudioFile(w http.ResponseWriter, r *http.Request, videoID, localP
 }
 
 func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
+	atomic.AddInt32(&activeUserStreams, 1)
+	defer atomic.AddInt32(&activeUserStreams, -1)
+
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) < 3 || parts[2] == "" {
 		http.Error(w, "video_id не указан", http.StatusBadRequest)
@@ -517,8 +610,9 @@ func MusicStreamProxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	videoID := parts[2]
 	titleHint := strings.TrimSpace(r.URL.Query().Get("title"))
+	artistHint := strings.TrimSpace(r.URL.Query().Get("artist"))
 
-	audioURL, err := extractAudioURLWithHint(videoID, titleHint, "")
+	audioURL, err := extractAudioURLWithHint(videoID, titleHint, artistHint)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Ошибка получения аудио: %v", err), http.StatusInternalServerError)
 		return

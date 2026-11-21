@@ -139,6 +139,23 @@ func SearchLocalTrackCatalog(query, source string, limit int) []CatalogTrackRow 
 	return out
 }
 
+func GetCatalogTrackByID(videoID string) (CatalogTrackRow, bool) {
+	if DB == nil || strings.TrimSpace(videoID) == "" {
+		return CatalogTrackRow{}, false
+	}
+	var r CatalogTrackRow
+	var localInt int
+	err := DB.QueryRow(
+		"SELECT video_id, title, artist, thumbnail_url, duration_seconds, source, has_local FROM track_catalog WHERE video_id = ?",
+		strings.TrimSpace(videoID),
+	).Scan(&r.VideoID, &r.Title, &r.Artist, &r.ThumbnailURL, &r.DurationSeconds, &r.Source, &localInt)
+	if err != nil {
+		return CatalogTrackRow{}, false
+	}
+	r.HasLocal = localInt > 0
+	return r, true
+}
+
 func GetCatalogStats() (totalTracks int, localTracks int) {
 	if DB == nil {
 		return 0, 0

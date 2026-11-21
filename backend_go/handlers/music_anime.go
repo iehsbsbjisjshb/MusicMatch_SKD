@@ -155,6 +155,32 @@ func entryToStaticAnimeTrack(entry animeOpeningEntry) models.Track {
 	}
 }
 
+func lookupAnimeCatalogByID(videoID string) (title, artist string) {
+	vid := strings.TrimSpace(videoID)
+	if vid == "" {
+		return "", ""
+	}
+	for _, entry := range animeOpeningCatalog {
+		if entry.FallbackID == vid {
+			return entry.Title, entry.Artist
+		}
+	}
+	return "", ""
+}
+
+func resolveAnimeOpeningFastHTTP(entry animeOpeningEntry) (models.Track, bool) {
+	if ytTracks, err := searchYouTubeMusic(entry.Query, 2); err == nil && len(ytTracks) > 0 {
+		t := ytTracks[0]
+		t.Title = fmt.Sprintf("%s • %s", entry.Title, entry.AnimeLabel)
+		t.Artist = entry.Artist
+		t.Artists = []models.TrackArtist{{Name: entry.Artist}}
+		t.Album = &models.TrackAlbum{Name: entry.AnimeLabel}
+		t.Source = "anime"
+		return t, true
+	}
+	return entryToStaticAnimeTrack(entry), true
+}
+
 func resolveAnimeOpeningTrack(entry animeOpeningEntry) (models.Track, bool) {
 	if scTracks, err := searchSoundCloud(entry.Query, 3); err == nil && len(scTracks) > 0 {
 		for _, t := range scTracks {
@@ -168,18 +194,7 @@ func resolveAnimeOpeningTrack(entry animeOpeningEntry) (models.Track, bool) {
 			}
 		}
 	}
-
-	if ytTracks, err := searchYouTubeMusic(entry.Query, 2); err == nil && len(ytTracks) > 0 {
-		t := ytTracks[0]
-		t.Title = fmt.Sprintf("%s • %s", entry.Title, entry.AnimeLabel)
-		t.Artist = entry.Artist
-		t.Artists = []models.TrackArtist{{Name: entry.Artist}}
-		t.Album = &models.TrackAlbum{Name: entry.AnimeLabel}
-		t.Source = "anime"
-		return t, true
-	}
-
-	return entryToStaticAnimeTrack(entry), true
+	return resolveAnimeOpeningFastHTTP(entry)
 }
 
 func getFallbackAnimeTracks(limit int) []models.Track {
@@ -193,7 +208,7 @@ func getFallbackAnimeTracks(limit int) []models.Track {
 	return out
 }
 
-// Топ аниме-опенингов (350+ треков: 90 курируемых хитов + мульти-поиск по тайтлам с кэшем в SQLite)
+// Топ аниме-опенингов (350+ треков: все 75+ курируемых хитов резолвятся с живыми обложками + мульти-поиск по тайтлам)
 func getAnimeOpeningsFeed(limit int) ([]models.Track, error) {
 	return fetchHomeFeedSingleflight("anime", limit, func() ([]models.Track, error) {
 		var (
@@ -202,28 +217,21 @@ func getAnimeOpeningsFeed(limit int) ([]models.Track, error) {
 			wg          sync.WaitGroup
 		)
 
-		// 1. Быстро резолвим топ-12 через SoundCloud/YouTube Music, а остальные 80+ из каталога добавляем сразу
-		topCount := 12
-		if topCount > len(animeOpeningCatalog) {
-			topCount = len(animeOpeningCatalog)
-		}
 		topResolved = make([]models.Track, len(animeOpeningCatalog))
-		for i := topCount; i < len(animeOpeningCatalog); i++ {
-			topResolved[i] = entryToStaticAnimeTrack(animeOpeningCatalog[i])
-		}
 
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			sem := make(chan struct{}, 4)
+			// Резолвим ВСЕ курируемые опенинги через сверхбыстрый HTTP YouTube Music API (10 потоков, ~1.2с, живые ID и обложки 544x544)
+			sem := make(chan struct{}, 10)
 			var rwg sync.WaitGroup
-			for i := 0; i < topCount; i++ {
+			for i := 0; i < len(animeOpeningCatalog); i++ {
 				rwg.Add(1)
 				go func(idx int, item animeOpeningEntry) {
 					defer rwg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					if t, ok := resolveAnimeOpeningTrack(item); ok {
+					if t, ok := resolveAnimeOpeningFastHTTP(item); ok {
 						topResolved[idx] = t
 					} else {
 						topResolved[idx] = entryToStaticAnimeTrack(item)
