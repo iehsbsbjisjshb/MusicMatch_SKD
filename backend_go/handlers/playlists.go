@@ -109,7 +109,6 @@ func PlaylistsHandler(w http.ResponseWriter, r *http.Request) {
 			sendJSONError(w, "Ошибка загрузки плейлистов", http.StatusInternalServerError)
 			return
 		}
-		defer rows.Close()
 
 		list := make([]playlistDTO, 0)
 		for rows.Next() {
@@ -117,9 +116,13 @@ func PlaylistsHandler(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.CoverColor, &p.CreatedAt, &p.UpdatedAt); err != nil {
 				continue
 			}
-			p.Tracks = loadPlaylistTracks(p.ID)
-			p.TrackCount = len(p.Tracks)
 			list = append(list, p)
+		}
+		rows.Close()
+
+		for i := range list {
+			list[i].Tracks = loadPlaylistTracks(list[i].ID)
+			list[i].TrackCount = len(list[i].Tracks)
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"playlists": list,
