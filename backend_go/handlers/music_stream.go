@@ -144,40 +144,19 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 	}
 
 	// 6. Оптимизированный запуск yt-dlp (ограничен семафором для защиты CPU/RAM)
-	// При наличии пула прокси пробуем до 3 разных рабочих прокси, выкидывая мёртвые и откладывая ограниченные YouTube
+	// Приоритет 1: Прокси БЕЗ куков (чтобы не было конфликта IP сессии "The page needs to be reloaded").
+	// Приоритет 2: Куки на стабильном IP сервера (если прокси не сработали или не заданы).
 	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
-	triedProxies := make(map[string]bool)
-	maxAttempts := 1
-	if avail := len(getAvailableYouTubeProxies()); avail > 1 {
-		maxAttempts = avail
-		if maxAttempts > 3 {
-			maxAttempts = 3
-		}
-	}
+	runYTDLPExtract := func(proxyURL, cookiesFile string) (string, string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
 
-	var runErr error
-	var directURL string
-	var probeOK bool
-	var usedProxy string
-
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		usedProxy = pickYouTubeProxy(triedProxies)
-		if usedProxy != "" {
-			triedProxies[usedProxy] = true
-		} else if attempt > 0 {
-			break
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 		select {
 		case ytdlpSem <- struct{}{}:
 		case <-ctx.Done():
-			cancel()
-			c.err = fmt.Errorf("сервер перегружен, попробуйте позже")
-			return "", c.err
+			return "", "", fmt.Errorf("сервер перегружен, попробуйте позже")
 		}
 
-		cookiesFile := getYouTubeCookiesFile()
 		clientArgs := "youtube:player_client=tv,android_vr,web_safari"
 		if cookiesFile != "" {
 			clientArgs = "youtube:player_client=tv,web_embedded,web_safari"
@@ -191,8 +170,8 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		if cookiesFile != "" {
 			ytArgs = append(ytArgs, "--cookies", cookiesFile)
 		}
-		if usedProxy != "" {
-			ytArgs = append(ytArgs, "--proxy", usedProxy)
+		if proxyURL != "" {
+			ytArgs = append(ytArgs, "--proxy", proxyURL)
 		}
 		ytArgs = append(ytArgs, "-g", videoURL)
 		cmd := exec.CommandContext(ctx, ytdlpPath, ytArgs...)
@@ -201,51 +180,94 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		cmd.Stdout = &out
 		cmd.Stderr = &errBuf
 
-		runErr = cmd.Run()
+		err := cmd.Run()
 		<-ytdlpSem
-		cancel()
 
-		directURL = ""
-		if runErr == nil {
-			raw := strings.TrimSpace(out.String())
-			lines := strings.Split(raw, "\n")
+		urlOut := ""
+		if err == nil {
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 			if len(lines) > 0 {
-				directURL = strings.TrimSpace(lines[0])
+				urlOut = strings.TrimSpace(lines[0])
 			}
 		}
+		return urlOut, strings.TrimSpace(errBuf.String()), err
+	}
 
-		probeOK = false
+	triedProxies := make(map[string]bool)
+	availCount := len(getAvailableYouTubeProxies())
+	maxProxyAttempts := availCount
+	if maxProxyAttempts > 2 {
+		maxProxyAttempts = 2
+	}
+
+	var runErr error
+	var directURL string
+	var probeOK bool
+
+	// Этап 1: Прокси без куков
+	for attempt := 0; attempt < maxProxyAttempts; attempt++ {
+		usedProxy := pickYouTubeProxy(triedProxies)
+		if usedProxy == "" {
+			break
+		}
+		triedProxies[usedProxy] = true
+
+		var stderrStr string
+		directURL, stderrStr, runErr = runYTDLPExtract(usedProxy, "")
 		if runErr == nil && directURL != "" {
-			probeOK = probeDirectAudioURL(directURL)
-			if probeOK {
+			if probeDirectAudioURL(directURL) {
+				probeOK = true
 				reportProxySuccess(usedProxy)
 				break
 			}
-			log.Printf("[Stream] googlevideo probe failed (403/unavailable) для %s (прокси %s), включаем fallback", videoID, maskProxyHost(usedProxy))
+			log.Printf("[Stream] googlevideo probe failed (403/unavailable) для %s (прокси %s)", videoID, maskProxyHost(usedProxy))
 			reportProxyYouTubeLimited(usedProxy, "googlevideo 403")
-			break
+			continue
 		}
 
-		stderrStr := strings.TrimSpace(errBuf.String())
-		log.Printf("[Stream] yt-dlp YouTube fallback для %s (прокси %s): err=%v, stderr=%s", videoID, maskProxyHost(usedProxy), runErr, stderrStr)
-
-		if usedProxy != "" && isDeadProxyError(stderrStr, runErr) {
+		log.Printf("[Stream] yt-dlp YouTube (прокси %s) для %s: err=%v, stderr=%s", maskProxyHost(usedProxy), videoID, runErr, stderrStr)
+		if isDeadProxyError(stderrStr, runErr) {
 			reportProxyConnectionFailure(usedProxy, stderrStr, runErr)
 			continue
 		}
-		if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") || strings.Contains(stderrStr, "429") {
-			if usedProxy != "" {
-				reportProxyYouTubeLimited(usedProxy, "ограничение YouTube (anti-bot/429)")
-				if len(getAvailableYouTubeProxies()) > 0 {
-					continue
-				}
-				// Все прокси временно на паузе — ставим короткий общий cooldown на 10 мин
-				atomic.StoreInt64(&youtubeBotBlockedUntil, time.Now().Add(10*time.Minute).Unix())
+		if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") || strings.Contains(stderrStr, "429") || strings.Contains(stderrStr, "reloaded") {
+			reportProxyYouTubeLimited(usedProxy, "ограничение YouTube")
+			continue
+		}
+		break
+	}
+
+	// Этап 2: Если прокси не справились (или их нет) — пробуем YOUTUBE_COOKIES на стабильном IP сервера
+	cookiesFile := getYouTubeCookiesFile()
+	if !probeOK && cookiesFile != "" {
+		var stderrStr string
+		directURL, stderrStr, runErr = runYTDLPExtract("", cookiesFile)
+		if runErr == nil && directURL != "" {
+			if probeDirectAudioURL(directURL) {
+				probeOK = true
 			} else {
+				log.Printf("[Stream] googlevideo probe failed (403/unavailable) для %s (cookies)", videoID)
+			}
+		} else {
+			log.Printf("[Stream] yt-dlp YouTube (cookies) для %s: err=%v, stderr=%s", videoID, runErr, stderrStr)
+			if availCount == 0 && (strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm")) {
+				atomic.StoreInt64(&youtubeBotBlockedUntil, time.Now().Add(15*time.Minute).Unix())
+			}
+		}
+	}
+
+	// Этап 3: Если нет ни прокси, ни куков — пробуем прямой запрос
+	if !probeOK && maxProxyAttempts == 0 && cookiesFile == "" {
+		var stderrStr string
+		directURL, stderrStr, runErr = runYTDLPExtract("", "")
+		if runErr == nil && directURL != "" {
+			probeOK = probeDirectAudioURL(directURL)
+		} else {
+			log.Printf("[Stream] yt-dlp YouTube (direct) для %s: err=%v, stderr=%s", videoID, runErr, stderrStr)
+			if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") {
 				atomic.StoreInt64(&youtubeBotBlockedUntil, time.Now().Add(30*time.Minute).Unix())
 			}
 		}
-		break
 	}
 
 	if !probeOK {
