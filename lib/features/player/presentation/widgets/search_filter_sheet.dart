@@ -7,6 +7,7 @@ import '../../../../core/services/music_service.dart';
 /// Варианты источников для фильтра поиска.
 const searchSourceOptions = <(String, String)>[
   ('all', 'Все'),
+  ('anime', 'Аниме Опенинги'),
   ('vk', 'VK Музыка'),
   ('spotify', 'Spotify'),
   ('youtube', 'YouTube Music'),
@@ -27,6 +28,7 @@ const searchMoodOptions = <String>[
 
 /// Человекочитаемое название источника треков.
 String searchSourceLabel(String source) => switch (source) {
+      'anime' => 'Аниме Опенинги',
       'vk' => 'VK Музыка',
       'spotify' => 'Spotify',
       'youtube' => 'YouTube Music',

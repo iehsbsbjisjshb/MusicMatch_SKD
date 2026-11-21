@@ -58,6 +58,24 @@ class StreamingLogo extends StatelessWidget {
             size: size * 0.62,
           ),
         );
+      case 'anime':
+        return Container(
+          width: size,
+          height: size,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFFF4D9D), Color(0xFF9B5DE5)],
+            ),
+          ),
+          child: Icon(
+            Icons.auto_awesome_rounded,
+            color: Colors.white,
+            size: size * 0.62,
+          ),
+        );
       case 'all':
       default:
         return Container(

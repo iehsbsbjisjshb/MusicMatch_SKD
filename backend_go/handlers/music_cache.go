@@ -219,6 +219,9 @@ func setCachedHomeFeed(key string, tracks []models.Track) {
 
 // Гарантированный резервный список треков (если внешние сервисы временно недоступны)
 func getFallbackFeedTracks(key string, limit int) []models.Track {
+	if key == "anime" {
+		return getFallbackAnimeTracks(limit)
+	}
 	src := key
 	if src == "mixed" || src == "" {
 		src = "youtube"
@@ -344,7 +347,7 @@ func InitStreamCache() {
 
 	// Мгновенно поднимаем сохранённые ленты главной страницы из SQLite после рестарта
 	hydratedFeeds := 0
-	for _, feedKey := range []string{"mixed", "vk", "spotify", "soundcloud", "youtube"} {
+	for _, feedKey := range []string{"mixed", "vk", "spotify", "soundcloud", "youtube", "anime"} {
 		if raw, ok := db.GetFeedCache(feedKey, true); ok {
 			var tracks []models.Track
 			if json.Unmarshal(raw, &tracks) == nil && len(tracks) > 0 {
@@ -504,9 +507,21 @@ func WarmupTrending() {
 	refreshAll := func() {
 		log.Println("[Music Warmup] Начало обновления лент и локальной базы музыки...")
 		tracks, _ := getMixedRecommendations(20)
-		if len(tracks) > 0 {
-			PrewarmTracks(tracks, 6)
-			precacheAudioLibrary(tracks, 12)
+		animeTracks, _ := getAnimeOpeningsFeed(18)
+
+		combinedSeed := make([]models.Track, 0, len(tracks)+len(animeTracks))
+		combinedSeed = append(combinedSeed, tracks...)
+		// Подмешиваем топовые аниме-опенинги в фоновую докачку на диск
+		for i, at := range animeTracks {
+			if i >= 6 {
+				break
+			}
+			combinedSeed = append(combinedSeed, at)
+		}
+
+		if len(combinedSeed) > 0 {
+			PrewarmTracks(combinedSeed, 6)
+			precacheAudioLibrary(combinedSeed, 14)
 		} else {
 			precacheAudioLibrary(nil, 8)
 		}

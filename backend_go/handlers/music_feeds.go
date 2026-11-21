@@ -145,6 +145,8 @@ func loadFeedBySource(src string, limit int) ([]models.Track, error) {
 		return getSoundCloudViral(limit)
 	case "youtube":
 		return getYouTubeTopCharts(limit)
+	case "anime":
+		return getAnimeOpeningsFeed(limit)
 	default:
 		return getMixedRecommendations(limit)
 	}

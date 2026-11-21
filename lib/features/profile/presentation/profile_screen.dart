@@ -539,6 +539,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         items: const [
                           DropdownMenuItem(value: 'all', child: Text('Микс')),
                           DropdownMenuItem(value: 'liked', child: Text('Любимые')),
+                          DropdownMenuItem(value: 'anime', child: Text('Аниме Опенинги')),
                           DropdownMenuItem(value: 'spotify', child: Text('Spotify')),
                           DropdownMenuItem(value: 'soundcloud', child: Text('SoundCloud')),
                           DropdownMenuItem(value: 'youtube', child: Text('YouTube')),

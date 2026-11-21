@@ -421,7 +421,7 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 
 func normalizeSearchSource(source string) string {
 	switch strings.ToLower(strings.TrimSpace(source)) {
-	case "youtube", "soundcloud", "spotify", "vk":
+	case "youtube", "soundcloud", "spotify", "vk", "anime":
 		return strings.ToLower(strings.TrimSpace(source))
 	default:
 		return "all"
@@ -464,22 +464,43 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 	}
 
 	var (
-		ytTracks []models.Track
-		scTracks []models.Track
-		ytDone   = make(chan struct{})
-		scDone   = make(chan struct{})
+		ytTracks    []models.Track
+		scTracks    []models.Track
+		animeTracks []models.Track
+		ytDone      = make(chan struct{})
+		scDone      = make(chan struct{})
+		animeDone   = make(chan struct{})
 	)
 
-	if source == "all" || source == "youtube" || source == "spotify" {
+	if source == "anime" || isAnimeIntentQuery(query) {
+		go func() {
+			defer close(animeDone)
+			animeTracks = searchAnimeCatalogTracks(query, 8)
+		}()
+	} else {
+		close(animeDone)
+	}
+
+	remoteQuery := query
+	if source == "anime" {
+		lowQ := strings.ToLower(query)
+		if !strings.Contains(lowQ, "anime") && !strings.Contains(lowQ, "opening") && !strings.Contains(lowQ, "опенинг") && !strings.Contains(lowQ, "аниме") {
+			remoteQuery = query + " anime opening"
+		}
+	}
+
+	if source == "all" || source == "youtube" || source == "spotify" || source == "anime" {
 		go func() {
 			defer close(ytDone)
-			tracks, err := searchYouTubeMusic(query, limit)
+			tracks, err := searchYouTubeMusic(remoteQuery, limit)
 			if err != nil || len(tracks) == 0 {
-				tracks, _ = searchYouTubeFallback(query, limit)
+				tracks, _ = searchYouTubeFallback(remoteQuery, limit)
 			}
 			for i := range tracks {
 				if source == "spotify" {
 					tracks[i].Source = "spotify"
+				} else if source == "anime" {
+					tracks[i].Source = "anime"
 				} else if tracks[i].Source == "" {
 					tracks[i].Source = "youtube"
 				}
@@ -490,7 +511,7 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 		close(ytDone)
 	}
 
-	if source == "all" || source == "soundcloud" {
+	if source == "all" || source == "soundcloud" || source == "anime" {
 		go func() {
 			defer close(scDone)
 			scLimit := limit
@@ -503,8 +524,13 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 					scLimit = 5
 				}
 			}
-			tracks, err := searchSoundCloud(query, scLimit)
+			tracks, err := searchSoundCloud(remoteQuery, scLimit)
 			if err == nil {
+				if source == "anime" {
+					for i := range tracks {
+						tracks[i].Source = "anime"
+					}
+				}
 				scTracks = tracks
 			} else {
 				log.Printf("[Music] Ошибка поиска SoundCloud: %v", err)
@@ -514,9 +540,10 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 		close(scDone)
 	}
 
+	<-animeDone
 	<-ytDone
-	if source == "all" && len(ytTracks) > 0 {
-		// Если YouTube уже ответил, ждём SoundCloud максимум 6 секунд, чтобы не ронять весь поиск
+	if (source == "all" || source == "anime") && (len(ytTracks) > 0 || len(animeTracks) > 0) {
+		// Если YouTube или каталог аниме уже ответили, ждём SoundCloud максимум 6 секунд, чтобы не ронять весь поиск
 		select {
 		case <-scDone:
 		case <-time.After(6 * time.Second):
@@ -526,8 +553,26 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 		<-scDone
 	}
 
-	// Чередование результатов для баланса двух платформ (1: YouTube, 2: SoundCloud, ...)
+	// Чередование результатов для баланса платформ (сначала точные совпадения аниме-каталога, затем YouTube/SoundCloud)
 	var combined []models.Track
+	seenIDs := make(map[string]struct{}, limit)
+	appendUnique := func(t models.Track) {
+		id := t.ID
+		if id == "" {
+			id = t.VideoID
+		}
+		if id != "" {
+			if _, exists := seenIDs[id]; exists {
+				return
+			}
+			seenIDs[id] = struct{}{}
+		}
+		combined = append(combined, t)
+	}
+	for _, t := range animeTracks {
+		appendUnique(t)
+	}
+
 	maxLen := len(ytTracks)
 	if len(scTracks) > maxLen {
 		maxLen = len(scTracks)
@@ -535,10 +580,10 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 
 	for i := 0; i < maxLen; i++ {
 		if i < len(ytTracks) {
-			combined = append(combined, ytTracks[i])
+			appendUnique(ytTracks[i])
 		}
 		if i < len(scTracks) {
-			combined = append(combined, scTracks[i])
+			appendUnique(scTracks[i])
 		}
 	}
 
