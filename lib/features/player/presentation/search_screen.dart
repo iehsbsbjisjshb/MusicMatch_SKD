@@ -7,11 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../../core/domain/track.dart';
+import '../../../core/presentation/app_toast.dart';
 import '../../../core/services/music_service.dart';
 import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
+import 'search_history_provider.dart';
 import 'track_actions_sheet.dart';
 import 'widgets/search_filter_sheet.dart';
+import 'widgets/search_history_section.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -38,6 +41,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         _isLoading = false;
       });
       return;
+    }
+    if (query.trim().isNotEmpty) {
+      ref.read(searchHistoryProvider.notifier).addQuery(query);
     }
 
     setState(() { _isLoading = true; _error = null; });
@@ -95,6 +101,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final activeFilters = _filters.activeCount;
+    final searchHistory = ref.watch(searchHistoryProvider);
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 46,
@@ -290,6 +297,23 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               child: Text(
                 _error!,
                 style: const TextStyle(color: Colors.red, fontSize: 12),
+              ),
+            ),
+          if (_results == null && !_isLoading && searchHistory.isNotEmpty)
+            Expanded(
+              child: SearchHistorySection(
+                history: searchHistory,
+                compact: false,
+                onSelect: (q) {
+                  _controller.text = q;
+                  _search(q);
+                },
+                onRemove: (q) =>
+                    ref.read(searchHistoryProvider.notifier).removeQuery(q),
+                onClearAll: () {
+                  ref.read(searchHistoryProvider.notifier).clearAll();
+                  AppToast.show(context, 'История поиска очищена');
+                },
               ),
             ),
           if (_results != null)

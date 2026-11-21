@@ -19,8 +19,10 @@ import '../../../core/presentation/server_settings_dialog.dart';
 import '../../auth/screens/music_preferences_screen.dart';
 import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
+import 'search_history_provider.dart';
 import 'track_actions_sheet.dart';
 import 'widgets/search_filter_sheet.dart';
+import 'widgets/search_history_section.dart';
 
 part 'widgets/home_source_selector.dart';
 part 'widgets/home_track_carousel.dart';
@@ -75,6 +77,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (query.trim().isEmpty && _filters.activeCount == 0) {
       _clearSearch();
       return;
+    }
+    if (query.trim().isNotEmpty) {
+      ref.read(searchHistoryProvider.notifier).addQuery(query);
     }
 
     setState(() {
@@ -205,6 +210,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final searchHistory = ref.watch(searchHistoryProvider);
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 46,
@@ -425,6 +431,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                       ],
                     ),
+                    if (!_isSearchMode && searchHistory.isNotEmpty)
+                      SearchHistorySection(
+                        history: searchHistory,
+                        compact: true,
+                        onSelect: (q) {
+                          _searchCtrl.text = q;
+                          _runSearch(q);
+                        },
+                        onRemove: (q) =>
+                            ref.read(searchHistoryProvider.notifier).removeQuery(q),
+                        onClearAll: () {
+                          ref.read(searchHistoryProvider.notifier).clearAll();
+                          AppToast.show(context, 'История поиска очищена');
+                        },
+                      ),
                   ],
                 ),
               ),
