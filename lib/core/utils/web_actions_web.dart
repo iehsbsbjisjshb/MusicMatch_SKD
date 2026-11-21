@@ -1,9 +1,13 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:async';
 import 'dart:html' as html;
+import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'web_actions_types.dart';
+
+@JS('openOwnerPanel')
+external set _openOwnerPanel(JSFunction fn);
 
 Future<bool> triggerFileDownload(String url, String filename) async {
   try {
@@ -97,4 +101,14 @@ Future<PickedFileResult?> pickFileBytes({required String accept}) {
   input.click();
 
   return completer.future;
+}
+
+void registerOwnerConsoleCommand(void Function(String? key) onOpen) {
+  try {
+    _openOwnerPanel = ((JSAny? key) {
+      final k = key?.toString();
+      onOpen(k == 'null' || k == 'undefined' ? null : k);
+      return 'Открываю панель владельца...'.toJS;
+    }).toJS;
+  } catch (_) {}
 }

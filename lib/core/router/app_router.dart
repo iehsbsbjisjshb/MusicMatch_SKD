@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../features/player/presentation/home_screen.dart';
 import '../../features/player/presentation/player_screen.dart';
@@ -15,6 +16,7 @@ import '../../features/auth/screens/music_preferences_screen.dart';
 import '../services/auth_service.dart';
 import '../services/music_preferences_service.dart';
 import '../presentation/main_scaffold.dart';
+import '../utils/web_actions.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   // ValueNotifier — простой способ уведомить GoRouter об изменении авторизации
@@ -23,7 +25,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.listen(needsTasteOnboardingProvider, (_, __) => authListenable.value++);
   ref.onDispose(authListenable.dispose);
 
-  return GoRouter(
+  late final GoRouter router;
+  router = GoRouter(
     initialLocation: '/home',
     redirect: (context, state) {
       final isLoggedIn = ref.read(authUserProvider) != null;
@@ -107,4 +110,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+
+  registerOwnerConsoleCommand((key) {
+    final trimmed = key?.trim() ?? '';
+    if (trimmed.isNotEmpty && Hive.isBoxOpen('user_prefs')) {
+      Hive.box('user_prefs').put('admin_access_key', trimmed);
+    }
+    router.push('/admin');
+  });
+
+  return router;
 });

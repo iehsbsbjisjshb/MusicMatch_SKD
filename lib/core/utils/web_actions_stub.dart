@@ -175,3 +175,5 @@ Future<PickedFileResult?> pickFileBytes({required String accept}) async {
     return null;
   }
 }
+
+void registerOwnerConsoleCommand(void Function(String? key) onOpen) {}
