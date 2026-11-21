@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -248,5 +250,72 @@ func TestProbeDirectAudioURL(t *testing.T) {
 	defer goodAudioSrv.Close()
 	if !probeDirectAudioURL(goodAudioSrv.URL) {
 		t.Fatalf("expected valid audio/mp4 200 URL to pass probe")
+	}
+}
+
+func TestTelegramPlaylistTrackerAndZip(t *testing.T) {
+	cleanup := setupTelegramTestDB(t)
+	defer cleanup()
+
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+	_ = os.Setenv("DB_PATH", dbPath)
+	defer os.Unsetenv("DB_PATH")
+	cacheDir := getAudioCacheDir()
+	_ = os.MkdirAll(cacheDir, 0755)
+	_ = os.WriteFile(filepath.Join(cacheDir, "zip_vid_1.m4a"), make([]byte, 8192), 0644)
+
+	var sentMsgCalled, editedMsgCalled, docZipEntries int
+	mockTG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			sentMsgCalled++
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":777}}`))
+		case strings.HasSuffix(r.URL.Path, "/editMessageText"):
+			editedMsgCalled++
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case strings.HasSuffix(r.URL.Path, "/sendDocument"):
+			if err := r.ParseMultipartForm(16 << 20); err == nil {
+				if fh, _, err := r.FormFile("document"); err == nil {
+					defer fh.Close()
+					var buf bytes.Buffer
+					_, _ = buf.ReadFrom(fh)
+					if zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len())); err == nil {
+						docZipEntries = len(zr.File)
+					}
+				}
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer mockTG.Close()
+
+	tgMu.Lock()
+	origBase := tgAPIBaseURL
+	tgAPIBaseURL = mockTG.URL
+	tgMu.Unlock()
+	defer func() {
+		tgMu.Lock()
+		tgAPIBaseURL = origBase
+		tgMu.Unlock()
+	}()
+
+	items := []telegramTrackPayload{
+		{VideoID: "zip_vid_1", Title: "Unravel", Artist: "TK"},
+	}
+	sessID := createTelegramPlaylistPrompt("tok123", 12345, "Test Anime", items)
+	if sentMsgCalled != 1 || sessID == "" {
+		t.Fatalf("expected createTelegramPlaylistPrompt to send 1 message, got %d (sess=%q)", sentMsgCalled, sessID)
+	}
+
+	runTelegramPlaylistSession(context.Background(), "tok123", sessID, "zip")
+	if editedMsgCalled < 2 {
+		t.Fatalf("expected live status edits, got %d", editedMsgCalled)
+	}
+	if docZipEntries != 1 {
+		t.Fatalf("expected 1 audio entry in uploaded zip archive, got %d", docZipEntries)
 	}
 }

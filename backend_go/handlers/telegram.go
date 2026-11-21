@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -51,7 +52,22 @@ var (
 
 	tgSearchMu    sync.RWMutex
 	tgSearchCache = make(map[string]tgCachedSearchItem)
+
+	tgPlaylistSessionsMu sync.Mutex
+	tgPlaylistSessions   = make(map[string]*tgPlaylistSession)
 )
+
+type tgPlaylistSession struct {
+	ID           string
+	ChatID       int64
+	MessageID    int64
+	PlaylistName string
+	Tracks       []telegramTrackPayload
+	Statuses     []string // "wait", "loading", "ok", "err"
+	ErrNotes     []string
+	Started      bool
+	CreatedAt    time.Time
+}
 
 func telegramBotURL(token, method string) string {
 	tgMu.RLock()
@@ -259,9 +275,24 @@ func pollTelegramUpdates(ctx context.Context, token string) {
 						handleTelegramMessage(ctx, token, chatID, "", "/"+cmd)
 					case strings.HasPrefix(cb.Data, "pl:"):
 						plID := strings.TrimSpace(strings.TrimPrefix(cb.Data, "pl:"))
-						answerTelegramCallbackQuery(token, cb.ID, "🎶 Запускаю отправку плейлиста...")
+						answerTelegramCallbackQuery(token, cb.ID, "📋 Открываю список треков...")
 						if plID != "" {
 							go handleTelegramSendPlaylistByID(ctx, token, chatID, plID)
+						}
+					case strings.HasPrefix(cb.Data, "plmode:"):
+						rest := strings.TrimPrefix(cb.Data, "plmode:")
+						parts := strings.SplitN(rest, ":", 2)
+						if len(parts) == 2 {
+							mode := strings.TrimSpace(parts[0])
+							sessID := strings.TrimSpace(parts[1])
+							msgText := "🎵 Отправляю треки..."
+							if mode == "zip" {
+								msgText = "📦 Собираю ZIP-архив..."
+							}
+							answerTelegramCallbackQuery(token, cb.ID, msgText)
+							go runTelegramPlaylistSession(ctx, token, sessID, mode)
+						} else {
+							answerTelegramCallbackQuery(token, cb.ID, "")
 						}
 					default:
 						answerTelegramCallbackQuery(token, cb.ID, "")
@@ -517,7 +548,24 @@ func buildOpenAppMarkup() map[string]interface{} {
 	}
 }
 
+func buildAudioTrackMarkup() map[string]interface{} {
+	return map[string]interface{}{
+		"inline_keyboard": [][]map[string]string{
+			{
+				{
+					"text": "🎧 Открыть MusicMatch",
+					"url":  getPublicAppURL(),
+				},
+			},
+		},
+	}
+}
+
 func sendTelegramHTMLMessage(token string, chatID int64, htmlText string, replyMarkup interface{}) {
+	_ = sendTelegramHTMLMessageWithID(token, chatID, htmlText, replyMarkup)
+}
+
+func sendTelegramHTMLMessageWithID(token string, chatID int64, htmlText string, replyMarkup interface{}) int64 {
 	payload := map[string]interface{}{
 		"chat_id":    chatID,
 		"text":       htmlText,
@@ -533,9 +581,418 @@ func sendTelegramHTMLMessage(token string, chatID int64, htmlText string, replyM
 		"application/json",
 		bytes.NewReader(body),
 	)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+
+	var tgResp struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			MessageID int64 `json:"message_id"`
+		} `json:"result"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&tgResp) == nil && tgResp.OK {
+		return tgResp.Result.MessageID
+	}
+	return 0
+}
+
+func editTelegramHTMLMessage(token string, chatID, messageID int64, htmlText string, replyMarkup interface{}) {
+	if messageID == 0 {
+		return
+	}
+	payload := map[string]interface{}{
+		"chat_id":    chatID,
+		"message_id": messageID,
+		"text":       htmlText,
+		"parse_mode": "HTML",
+	}
+	if replyMarkup != nil {
+		payload["reply_markup"] = replyMarkup
+	}
+	body, _ := json.Marshal(payload)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Post(
+		telegramBotURL(token, "editMessageText"),
+		"application/json",
+		bytes.NewReader(body),
+	)
 	if err == nil {
 		resp.Body.Close()
 	}
+}
+
+func sanitizeArchiveEntryName(s string) string {
+	s = strings.TrimSpace(s)
+	replacer := strings.NewReplacer(
+		"/", "_", "\\", "_", ":", "-", "*", "", "?", "", "\"", "", "<", "", ">", "", "|", "-",
+	)
+	s = replacer.Replace(s)
+	if len([]rune(s)) > 75 {
+		runes := []rune(s)
+		s = string(runes[:75])
+	}
+	return strings.TrimSpace(s)
+}
+
+func formatPlaylistTrackerHTML(sess *tgPlaylistSession, mode string, done bool, sentCount, failCount int, footerNote string) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("🛡 <b>MusicMatch • «%s»</b>\n", html.EscapeString(sess.PlaylistName)))
+
+	if mode == "" {
+		sb.WriteString(fmt.Sprintf("Треков: <b>%d</b> • Выберите способ отправки:\n\n", len(sess.Tracks)))
+	} else if !done {
+		modeLabel := "🎵 Отдельными треками"
+		if mode == "zip" {
+			modeLabel = "📦 Сборка ZIP-архива"
+		}
+		sb.WriteString(fmt.Sprintf("Режим: <b>%s</b> • Прогресс: <b>%d / %d</b>\n\n", modeLabel, sentCount+failCount, len(sess.Tracks)))
+	} else {
+		modeLabel := "Отдельными треками"
+		if mode == "zip" {
+			modeLabel = "ZIP-архив"
+		}
+		sb.WriteString(fmt.Sprintf("Режим: <b>%s</b> • Готово: ✅ <b>%d</b> | ❌ <b>%d</b>\n\n", modeLabel, sentCount, failCount))
+	}
+
+	for i, tr := range sess.Tracks {
+		icon := "▫️"
+		switch sess.Statuses[i] {
+		case "loading":
+			icon = "⏳"
+		case "ok":
+			icon = "✅"
+		case "err":
+			icon = "❌"
+		}
+		artist := strings.TrimSpace(tr.Artist)
+		title := strings.TrimSpace(tr.Title)
+		if title == "" {
+			title = tr.VideoID
+		}
+		label := title
+		if artist != "" {
+			label = artist + " — " + title
+		}
+		if len([]rune(label)) > 52 {
+			runes := []rune(label)
+			label = string(runes[:49]) + "..."
+		}
+		line := fmt.Sprintf("%d. %s %s", i+1, icon, html.EscapeString(label))
+		if sess.Statuses[i] == "err" && i < len(sess.ErrNotes) && sess.ErrNotes[i] != "" {
+			line += fmt.Sprintf(" <i>(%s)</i>", html.EscapeString(sess.ErrNotes[i]))
+		}
+		sb.WriteString(line + "\n")
+	}
+
+	if footerNote != "" {
+		sb.WriteString("\n" + footerNote)
+	}
+	return sb.String()
+}
+
+func buildPlaylistModeMarkup(sessID string) map[string]interface{} {
+	return map[string]interface{}{
+		"inline_keyboard": [][]map[string]string{
+			{
+				{"text": "🎵 Отправить треками", "callback_data": "plmode:tracks:" + sessID},
+				{"text": "📦 Скачать ZIP", "callback_data": "plmode:zip:" + sessID},
+			},
+		},
+	}
+}
+
+func createTelegramPlaylistPrompt(token string, chatID int64, playlistName string, items []telegramTrackPayload) string {
+	sessID := generateRandomTokenHex(6)
+	sess := &tgPlaylistSession{
+		ID:           sessID,
+		ChatID:       chatID,
+		PlaylistName: playlistName,
+		Tracks:       items,
+		Statuses:     make([]string, len(items)),
+		ErrNotes:     make([]string, len(items)),
+		CreatedAt:    time.Now(),
+	}
+	for i := range sess.Statuses {
+		sess.Statuses[i] = "wait"
+	}
+
+	text := formatPlaylistTrackerHTML(sess, "", false, 0, 0, "")
+	msgID := sendTelegramHTMLMessageWithID(token, chatID, text, buildPlaylistModeMarkup(sessID))
+	sess.MessageID = msgID
+
+	now := time.Now()
+	tgPlaylistSessionsMu.Lock()
+	for k, old := range tgPlaylistSessions {
+		if now.Sub(old.CreatedAt) > 30*time.Minute {
+			delete(tgPlaylistSessions, k)
+		}
+	}
+	tgPlaylistSessions[sessID] = sess
+	tgPlaylistSessionsMu.Unlock()
+	return sessID
+}
+
+func runTelegramPlaylistSession(ctx context.Context, token, sessID, mode string) {
+	tgPlaylistSessionsMu.Lock()
+	sess, ok := tgPlaylistSessions[sessID]
+	if !ok || sess.Started {
+		tgPlaylistSessionsMu.Unlock()
+		return
+	}
+	sess.Started = true
+	tgPlaylistSessionsMu.Unlock()
+
+	if mode != "zip" {
+		mode = "tracks"
+	}
+
+	editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+		formatPlaylistTrackerHTML(sess, mode, false, 0, 0, "<i>Подготавливаю файлы...</i>"),
+		nil,
+	)
+
+	if mode == "tracks" {
+		sent, failed := 0, 0
+		for i, tr := range sess.Tracks {
+			sess.Statuses[i] = "loading"
+			editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+				formatPlaylistTrackerHTML(sess, mode, false, sent, failed, ""),
+				nil,
+			)
+			if _, _, err := deliverTrackToTelegramChat(ctx, token, sess.ChatID, tr); err != nil {
+				sess.Statuses[i] = "err"
+				sess.ErrNotes[i] = "недоступен"
+				failed++
+				log.Printf("[Telegram] Ошибка отправки трека %q (%s): %v", tr.Title, tr.VideoID, err)
+			} else {
+				sess.Statuses[i] = "ok"
+				sent++
+			}
+			editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+				formatPlaylistTrackerHTML(sess, mode, false, sent, failed, ""),
+				nil,
+			)
+			time.Sleep(450 * time.Millisecond)
+		}
+		editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+			formatPlaylistTrackerHTML(sess, mode, true, sent, failed, ""),
+			buildAudioTrackMarkup(),
+		)
+		return
+	}
+
+	// Режим ZIP-архива
+	type zipEntry struct {
+		path    string
+		name    string
+		size    int64
+		cleanup bool
+	}
+	var entries []zipEntry
+	defer func() {
+		for _, e := range entries {
+			if e.cleanup && e.path != "" {
+				_ = os.Remove(e.path)
+			}
+		}
+	}()
+
+	ready, failed := 0, 0
+	for i, tr := range sess.Tracks {
+		sess.Statuses[i] = "loading"
+		editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+			formatPlaylistTrackerHTML(sess, mode, false, ready, failed, "<i>Скачиваю треки для архива...</i>"),
+			nil,
+		)
+		fpath, size, isTemp, err := prepareLocalTrackFileForArchive(ctx, tr)
+		if err != nil {
+			sess.Statuses[i] = "err"
+			sess.ErrNotes[i] = "недоступен"
+			failed++
+		} else {
+			sess.Statuses[i] = "ok"
+			ready++
+			baseTitle := sanitizeArchiveEntryName(strings.TrimSpace(tr.Title))
+			if baseTitle == "" {
+				baseTitle = tr.VideoID
+			}
+			baseArtist := sanitizeArchiveEntryName(strings.TrimSpace(tr.Artist))
+			entryName := fmt.Sprintf("%02d - %s.m4a", i+1, baseTitle)
+			if baseArtist != "" {
+				entryName = fmt.Sprintf("%02d - %s - %s.m4a", i+1, baseArtist, baseTitle)
+			}
+			entries = append(entries, zipEntry{path: fpath, name: entryName, size: size, cleanup: isTemp})
+		}
+		editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+			formatPlaylistTrackerHTML(sess, mode, false, ready, failed, "<i>Скачиваю треки для архива...</i>"),
+			nil,
+		)
+	}
+
+	if len(entries) == 0 {
+		editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+			formatPlaylistTrackerHTML(sess, mode, true, 0, failed, "⚠️ <i>Не удалось скачать ни одного трека для архива.</i>"),
+			buildAudioTrackMarkup(),
+		)
+		return
+	}
+
+	// Упаковываем в один или несколько ZIP-архивов не тяжелее 46 МБ
+	const maxZipChunkBytes int64 = 46 << 20
+	var batches [][]zipEntry
+	var curBatch []zipEntry
+	var curBytes int64
+	for _, e := range entries {
+		if len(curBatch) > 0 && curBytes+e.size > maxZipChunkBytes {
+			batches = append(batches, curBatch)
+			curBatch = nil
+			curBytes = 0
+		}
+		curBatch = append(curBatch, e)
+		curBytes += e.size
+	}
+	if len(curBatch) > 0 {
+		batches = append(batches, curBatch)
+	}
+
+	baseZipName := sanitizeArchiveEntryName(sess.PlaylistName)
+	if baseZipName == "" {
+		baseZipName = "MusicMatch_Playlist"
+	}
+
+	sendTelegramChatAction(token, sess.ChatID, "upload_document")
+	sentArchives := 0
+	for bIdx, batch := range batches {
+		tmpZip, err := os.CreateTemp("", "mm_pl_*.zip")
+		if err != nil {
+			continue
+		}
+		tmpZipPath := tmpZip.Name()
+		zw := zip.NewWriter(tmpZip)
+		for _, item := range batch {
+			f, err := os.Open(item.path)
+			if err != nil {
+				continue
+			}
+			w, err := zw.Create(item.name)
+			if err == nil {
+				_, _ = io.Copy(w, f)
+			}
+			f.Close()
+		}
+		_ = zw.Close()
+		_ = tmpZip.Close()
+
+		zipFilename := baseZipName + ".zip"
+		caption := fmt.Sprintf("📦 <b>%s</b> (%d трек.)\nОтправлено через MusicMatch Official", html.EscapeString(sess.PlaylistName), len(batch))
+		if len(batches) > 1 {
+			zipFilename = fmt.Sprintf("%s_part%d.zip", baseZipName, bIdx+1)
+			caption = fmt.Sprintf("📦 <b>%s</b> • Часть %d/%d (%d трек.)", html.EscapeString(sess.PlaylistName), bIdx+1, len(batches), len(batch))
+		}
+		if err := sendTelegramDocumentFile(token, sess.ChatID, tmpZipPath, zipFilename, caption); err != nil {
+			log.Printf("[Telegram] Ошибка отправки ZIP %s: %v", zipFilename, err)
+		} else {
+			sentArchives++
+		}
+		_ = os.Remove(tmpZipPath)
+	}
+
+	footer := "📦 <i>ZIP-архив отправлен выше.</i>"
+	if sentArchives == 0 {
+		footer = "⚠️ <i>Не удалось отправить ZIP-архив в Telegram.</i>"
+	}
+	editTelegramHTMLMessage(token, sess.ChatID, sess.MessageID,
+		formatPlaylistTrackerHTML(sess, mode, true, ready, failed, footer),
+		buildAudioTrackMarkup(),
+	)
+}
+
+func prepareLocalTrackFileForArchive(ctx context.Context, tr telegramTrackPayload) (string, int64, bool, error) {
+	videoID := strings.TrimSpace(tr.VideoID)
+	if videoID == "" {
+		return "", 0, false, fmt.Errorf("empty video_id")
+	}
+	title := strings.TrimSpace(tr.Title)
+	artist := strings.TrimSpace(tr.Artist)
+
+	localDirect := filepath.Join(getAudioCacheDir(), videoID+".m4a")
+	if fi, err := os.Stat(localDirect); err == nil && fi.Size() > 5000 {
+		return localDirect, fi.Size(), false, nil
+	}
+
+	audioSource, err := extractAudioURLWithHint(videoID, title, artist)
+	if err != nil {
+		return "", 0, false, err
+	}
+	if strings.HasPrefix(audioSource, "local:") {
+		p := filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(audioSource, "local:")))
+		if fi, err := os.Stat(p); err == nil && fi.Size() > 5000 {
+			return p, fi.Size(), false, nil
+		}
+	}
+
+	dlPath, _, dlErr := downloadAudioToTempFile(ctx, audioSource)
+	if dlErr == nil {
+		if fi, err := os.Stat(dlPath); err == nil && fi.Size() > 5000 {
+			return dlPath, fi.Size(), true, nil
+		}
+		_ = os.Remove(dlPath)
+	}
+
+	if !strings.HasPrefix(videoID, "sc_") {
+		if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, title, artist); scErr == nil && strings.HasPrefix(scRes, "local:") {
+			p := filepath.Join(getAudioCacheDir(), filepath.Base(strings.TrimPrefix(scRes, "local:")))
+			if fi, err := os.Stat(p); err == nil && fi.Size() > 5000 {
+				return p, fi.Size(), false, nil
+			}
+		}
+	}
+	return "", 0, false, fmt.Errorf("source unavailable")
+}
+
+func sendTelegramDocumentFile(botToken string, chatID int64, filePath, filename, captionHTML string) error {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("chat_id", fmt.Sprintf("%d", chatID))
+	_ = writer.WriteField("caption", captionHTML)
+	_ = writer.WriteField("parse_mode", "HTML")
+
+	part, err := writer.CreateFormFile("document", filename)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, f); err != nil {
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, telegramBotURL(botToken, "sendDocument"), &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	resp, err := (&http.Client{Timeout: 90 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return fmt.Errorf("sendDocument status %d: %s", resp.StatusCode, string(errBytes))
+	}
+	return nil
 }
 
 func handleTelegramPlaylistsMenu(token string, chatID int64) {
@@ -614,24 +1071,14 @@ func handleTelegramSendPlaylistByID(ctx context.Context, token string, chatID in
 			ThumbnailURL:    t.ThumbnailURL,
 			DurationSeconds: t.DurationSeconds,
 		})
-		if len(items) >= 10 {
+		if len(items) >= 25 {
 			break
 		}
 	}
 	if len(items) == 0 {
 		return
 	}
-	sendTelegramHTMLMessage(token, chatID, fmt.Sprintf("🎶 Плейлист <b>«%s»</b> (%d трек.): начинаю отправку...", html.EscapeString(pl.Name), len(items)), nil)
-	sent := 0
-	for _, item := range items {
-		if _, _, err := deliverTrackToTelegramChat(ctx, token, chatID, item); err == nil {
-			sent++
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if sent == 0 {
-		sendTelegramHTMLMessage(token, chatID, fmt.Sprintf("⚠️ Не удалось отправить треки из «%s».", html.EscapeString(pl.Name)), nil)
-	}
+	createTelegramPlaylistPrompt(token, chatID, pl.Name, items)
 }
 
 func handleTelegramLikesMenu(token string, chatID int64) {
@@ -1016,7 +1463,7 @@ func TelegramSendPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		if t.VideoID != "" {
 			valid = append(valid, t)
 		}
-		if len(valid) >= 10 {
+		if len(valid) >= 25 {
 			break
 		}
 	}
@@ -1030,34 +1477,14 @@ func TelegramSendPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		playlistName = "Плейлист MusicMatch"
 	}
 
-	sendTelegramMessage(botToken, chatID, fmt.Sprintf("🎶 Плейлист «%s» (%d трек.): начинаю отправку...", playlistName, len(valid)), nil)
-
-	go func(items []telegramTrackPayload) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		sent := 0
-		failed := 0
-		for _, item := range items {
-			if _, _, err := deliverTrackToTelegramChat(ctx, botToken, chatID, item); err != nil {
-				failed++
-				log.Printf("[Telegram] Ошибка отправки трека %q (%s) из плейлиста в %d: %v", item.Title, item.VideoID, chatID, err)
-			} else {
-				sent++
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-		if sent == 0 {
-			sendTelegramMessage(botToken, chatID, fmt.Sprintf("⚠️ Не удалось отправить треки из «%s» — источники этих треков временно заблокированы.", playlistName), nil)
-		} else if failed > 0 {
-			sendTelegramMessage(botToken, chatID, fmt.Sprintf("✅ Отправлено %d из %d треков из «%s».", sent, len(items), playlistName), nil)
-		}
-	}(valid)
+	sessID := createTelegramPlaylistPrompt(botToken, chatID, playlistName, valid)
 
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"ok":      true,
-		"queued":  len(valid),
-		"message": fmt.Sprintf("Отправка %d треков в Telegram запущена", len(valid)),
+		"ok":         true,
+		"queued":     len(valid),
+		"session_id": sessID,
+		"message":    fmt.Sprintf("Список из %d треков отправлен в Telegram — выберите формат (треками или ZIP)", len(valid)),
 	})
 }
 
@@ -1271,7 +1698,7 @@ func sendTelegramAudioByFileID(botToken string, chatID int64, fileID, title, art
 		"audio":        fileID,
 		"title":        title,
 		"caption":      caption,
-		"reply_markup": buildOpenAppMarkup(),
+		"reply_markup": buildAudioTrackMarkup(),
 	}
 	if artist != "" {
 		payload["performer"] = artist
@@ -1330,7 +1757,7 @@ func sendTelegramAudioFile(
 		_ = writer.WriteField("duration", strconv.Itoa(durationSec))
 	}
 	_ = writer.WriteField("caption", caption)
-	if markupBytes, err := json.Marshal(buildOpenAppMarkup()); err == nil {
+	if markupBytes, err := json.Marshal(buildAudioTrackMarkup()); err == nil {
 		_ = writer.WriteField("reply_markup", string(markupBytes))
 	}
 

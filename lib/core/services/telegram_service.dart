@@ -347,7 +347,7 @@ class TelegramService {
       AppToast.info(context, 'Плейлист пуст');
       return;
     }
-    final batch = tracks.take(10).toList();
+    final batch = tracks.take(25).toList();
     final baseUrl = ref.read(apiBaseUrlProvider);
 
     try {
@@ -376,7 +376,7 @@ class TelegramService {
       if (context.mounted) {
         AppToast.show(
           context,
-          'Отправляем ${batch.length} трек(ов) в Telegram...',
+          'Список (${batch.length} трек.) открыт в боте — выберите «Треками» или «ZIP»',
           type: AppToastType.success,
           actionLabel: 'Открыть бота',
           onAction: () => openBotChat(ref),
