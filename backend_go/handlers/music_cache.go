@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -731,7 +732,27 @@ func WarmupTrending() {
 	}
 }
 
+func getStreamProxyURL() string {
+	for _, k := range []string{"STREAM_PROXY_URL", "YTDLP_PROXY", "MUSIC_PROXY_URL"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func init() {
+	if rawProxy := getStreamProxyURL(); rawProxy != "" {
+		if u, err := url.Parse(rawProxy); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			if tr, ok := audioProxyClient.Transport.(*http.Transport); ok {
+				tr.Proxy = http.ProxyURL(u)
+			}
+			log.Printf("[Music Stream] Потоковый HTTP-прокси включён (%s)", u.Host)
+		} else if u != nil && u.Host != "" {
+			log.Printf("[Music Stream] Прокси для yt-dlp включён (%s://%s)", u.Scheme, u.Host)
+		}
+	}
+
 	// 1. Явная переменная окружения YTDLP_PATH
 	if envPath := strings.TrimSpace(os.Getenv("YTDLP_PATH")); envPath != "" {
 		ytdlpPath = envPath

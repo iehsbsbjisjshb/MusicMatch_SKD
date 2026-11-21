@@ -155,14 +155,17 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		return "", c.err
 	}
 
-	cmd := exec.CommandContext(ctx, ytdlpPath,
+	ytArgs := []string{
 		"--no-playlist",
 		"--no-warnings",
 		"-f", "140/251/ba/b",
 		"--extractor-args", "youtube:player_client=tv,android_vr,web_safari",
-		"-g",
-		videoURL,
-	)
+	}
+	if proxyURL := getStreamProxyURL(); proxyURL != "" {
+		ytArgs = append(ytArgs, "--proxy", proxyURL)
+	}
+	ytArgs = append(ytArgs, "-g", videoURL)
+	cmd := exec.CommandContext(ctx, ytdlpPath, ytArgs...)
 	var out bytes.Buffer
 	var errBuf bytes.Buffer
 	cmd.Stdout = &out
@@ -196,6 +199,14 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 	}
 
 	if !probeOK {
+		// Если YouTube дал прямую ссылку (без bot-check), но googlevideo отверг её по заголовкам,
+		// пробуем скачать аудио напрямую через yt-dlp (он сам дешифрует n-параметр и ставит нужный User-Agent)
+		if runErr == nil && directURL != "" {
+			if ytLocal, ytDlErr := downloadAndCacheAudio(videoID, videoURL); ytDlErr == nil {
+				c.val = ytLocal
+				return ytLocal, nil
+			}
+		}
 		if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint); scErr == nil {
 			c.val = scRes
 			return scRes, nil
@@ -362,8 +373,8 @@ func fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint string) (string,
 			lastErr = err
 		}
 
-		// 2. Если первый трек оказался DRM-защищённым или слишком коротким, ищем топ-4 кандидата
-		candidates, sErr := searchSoundCloud(q, 4)
+		// 2. Если первый трек оказался DRM-защищённым или слишком коротким, ищем топ-6 кандидатов
+		candidates, sErr := searchSoundCloud(q, 6)
 		if sErr == nil && len(candidates) > 1 {
 			tried := 0
 			for _, cand := range candidates[1:] {
@@ -375,7 +386,7 @@ func fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint string) (string,
 					continue
 				}
 				tried++
-				if tried > 2 {
+				if tried > 5 {
 					break
 				}
 				target := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID)
@@ -385,6 +396,15 @@ func fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint string) (string,
 				} else {
 					lastErr = err
 				}
+			}
+		}
+	}
+	// 3. Последний шанс при DRM на всех официальных версиях: ремикс / кавер / slowed-версия без DRM
+	if len(queries) > 0 && lastErr != nil && strings.Contains(lastErr.Error(), "DRM") {
+		for _, suffix := range []string{" remix", " cover"} {
+			if scRes, err := downloadAndCacheAudio(videoID, "scsearch1:"+queries[0]+suffix); err == nil {
+				log.Printf("[Stream] SoundCloud DRM-bypass успешен для %s (%q)", videoID, queries[0]+suffix)
+				return scRes, nil
 			}
 		}
 	}
@@ -448,6 +468,9 @@ func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 			"--max-filesize", "18M",
 			"-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best",
 			"-o", tmpPath,
+		}
+		if proxyURL := getStreamProxyURL(); proxyURL != "" {
+			args = append(args, "--proxy", proxyURL)
 		}
 		if strings.HasPrefix(ytdlpTarget, "scsearch") {
 			args = append(args, "--match-filter", "duration > 35 & duration < 600")
