@@ -56,7 +56,7 @@ class ChatRichContentView extends ConsumerWidget {
           _buildFileCard(baseUrl, payload.attachment!),
         if (payload.text.isNotEmpty) ...[
           if (payload.kind != 'text') const SizedBox(height: 6),
-          Text(
+          SelectableText(
             payload.text,
             style: const TextStyle(color: Colors.white, fontSize: 13.5),
           ),
