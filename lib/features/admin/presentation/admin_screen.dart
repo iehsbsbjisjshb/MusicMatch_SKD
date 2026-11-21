@@ -1181,7 +1181,12 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
       final isSet = _configStatus['${key}_configured'] == true;
       final preview = _configStatus['${key}_preview']?.toString() ?? '';
       final count = key == 'stream_proxy' ? (_configStatus['stream_proxy_count'] as num?)?.toInt() ?? 0 : 0;
-      final displayLabel = count > 1 ? '$label ($count шт.)' : label;
+      final active = key == 'stream_proxy' ? (_configStatus['stream_proxy_active'] as num?)?.toInt() ?? count : 0;
+      final cooldown = key == 'stream_proxy' ? (_configStatus['stream_proxy_cooldown'] as num?)?.toInt() ?? 0 : 0;
+      String displayLabel = label;
+      if (key == 'stream_proxy' && count > 0) {
+        displayLabel = cooldown > 0 ? '$label ($active актив, $cooldown пауза)' : '$label ($count шт.)';
+      }
       return Chip(
         backgroundColor: isSet ? const Color(0xFF10B981).withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.06),
         label: Text(

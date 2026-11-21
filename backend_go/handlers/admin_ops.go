@@ -148,9 +148,13 @@ func AdminConfigHandler(w http.ResponseWriter, r *http.Request) {
 			orVal = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
 		}
 
+		activeCnt, cooldownCnt, deadCnt := getProxyHealthCounts()
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"stream_proxy_configured": len(proxyList) > 0,
 			"stream_proxy_count":      len(proxyList),
+			"stream_proxy_active":     activeCnt,
+			"stream_proxy_cooldown":   cooldownCnt,
+			"stream_proxy_dead":       deadCnt,
 			"stream_proxy_preview":    maskSecretPreview(proxyVal),
 			"gemini_configured":       gemVal != "",
 			"gemini_preview":          maskSecretPreview(gemVal),

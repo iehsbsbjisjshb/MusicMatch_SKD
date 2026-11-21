@@ -257,4 +257,26 @@ func TestAdminOpsLogsConfigBroadcastCacheAndBackup(t *testing.T) {
 	if p1 == p2 || p2 == p3 {
 		t.Fatalf("expected round-robin proxy rotation, got %q, %q, %q", p1, p2, p3)
 	}
+
+	// 9. Откладывание (cooldown) прокси при ограничении YouTube и удаление мёртвого прокси
+	applyStreamProxyTransport(multiProxy)
+	defer applyStreamProxyTransport("")
+	reportProxyYouTubeLimited("http://u:p@1.1.1.1:8080", "not a bot")
+	avail := getAvailableYouTubeProxies()
+	if len(avail) != 2 {
+		t.Fatalf("expected 2 available proxies after cooldown, got %d: %+v", len(avail), avail)
+	}
+	act, cd, dead := getProxyHealthCounts()
+	if act != 2 || cd != 1 || dead != 0 {
+		t.Fatalf("expected (2,1,0) health counts, got (%d,%d,%d)", act, cd, dead)
+	}
+
+	reportProxyConnectionFailure("http://u:p@2.2.2.2:8080", "407 Proxy Authentication Required", nil)
+	remaining := getStreamProxyList()
+	if len(remaining) != 2 {
+		t.Fatalf("expected dead proxy evicted leaving 2 proxies, got %d: %+v", len(remaining), remaining)
+	}
+	if strings.Contains(db.GetAdminSetting("STREAM_PROXY_URL"), "2.2.2.2") {
+		t.Fatalf("expected dead proxy 2.2.2.2 removed from admin_settings")
+	}
 }

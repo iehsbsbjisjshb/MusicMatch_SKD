@@ -732,40 +732,112 @@ func WarmupTrending() {
 	}
 }
 
-var streamProxyCursor uint64
+var (
+	streamProxyCursor uint64
+	proxyHealthMu     sync.RWMutex
+	proxyHealthMap    = make(map[string]*proxyHealthState)
+)
+
+type proxyHealthState struct {
+	dead            bool
+	ytCooldownUntil time.Time
+	ytCooldownCount int
+	connFailCount   int
+}
+
+func maskProxyHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	return u.Host
+}
 
 func parseProxyList(raw string) []string {
 	parts := strings.FieldsFunc(raw, func(r rune) bool {
 		return r == '\n' || r == '\r' || r == ',' || r == ';'
 	})
 	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
-		if p == "" {
+		if p == "" || seen[p] {
 			continue
 		}
 		if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") ||
 			strings.HasPrefix(p, "socks5://") || strings.HasPrefix(p, "socks5h://") {
+			seen[p] = true
 			out = append(out, p)
 		}
 	}
 	return out
 }
 
-func getStreamProxyList() []string {
+func getRawStreamProxySetting() string {
 	if dbVal := db.GetAdminSetting("STREAM_PROXY_URL"); dbVal != "" {
-		if list := parseProxyList(dbVal); len(list) > 0 {
-			return list
-		}
+		return dbVal
 	}
 	for _, k := range []string{"STREAM_PROXY_URL", "YTDLP_PROXY", "MUSIC_PROXY_URL"} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			if list := parseProxyList(v); len(list) > 0 {
-				return list
-			}
+			return v
 		}
 	}
-	return nil
+	return ""
+}
+
+func getStreamProxyList() []string {
+	all := parseProxyList(getRawStreamProxySetting())
+	if len(all) == 0 {
+		return nil
+	}
+	proxyHealthMu.RLock()
+	defer proxyHealthMu.RUnlock()
+	active := make([]string, 0, len(all))
+	for _, p := range all {
+		if st := proxyHealthMap[p]; st != nil && st.dead {
+			continue
+		}
+		active = append(active, p)
+	}
+	return active
+}
+
+func getAvailableYouTubeProxies() []string {
+	active := getStreamProxyList()
+	if len(active) == 0 {
+		return nil
+	}
+	now := time.Now()
+	proxyHealthMu.RLock()
+	defer proxyHealthMu.RUnlock()
+	ready := make([]string, 0, len(active))
+	for _, p := range active {
+		if st := proxyHealthMap[p]; st != nil && now.Before(st.ytCooldownUntil) {
+			continue
+		}
+		ready = append(ready, p)
+	}
+	return ready
+}
+
+func getProxyHealthCounts() (activeCount int, cooldownCount int, deadCount int) {
+	all := parseProxyList(getRawStreamProxySetting())
+	now := time.Now()
+	proxyHealthMu.RLock()
+	defer proxyHealthMu.RUnlock()
+	for _, p := range all {
+		st := proxyHealthMap[p]
+		if st != nil && st.dead {
+			deadCount++
+			continue
+		}
+		if st != nil && now.Before(st.ytCooldownUntil) {
+			cooldownCount++
+			continue
+		}
+		activeCount++
+	}
+	return activeCount, cooldownCount, deadCount
 }
 
 func getStreamProxyURL() string {
@@ -780,16 +852,144 @@ func getStreamProxyURL() string {
 	return list[idx%uint64(len(list))]
 }
 
-func applyStreamProxyTransport(rawProxy string) {
-	// При смене или сбросе прокси сразу сбрасываем 2-часовой флаг анти-бот блокировки YouTube
-	atomic.StoreInt64(&youtubeBotBlockedUntil, 0)
-	tr, ok := audioProxyClient.Transport.(*http.Transport)
-	if !ok {
+func pickYouTubeProxy(tried map[string]bool) string {
+	ready := getAvailableYouTubeProxies()
+	if len(ready) == 0 {
+		return ""
+	}
+	start := atomic.AddUint64(&streamProxyCursor, 1) - 1
+	for i := 0; i < len(ready); i++ {
+		cand := ready[(int(start)+i)%len(ready)]
+		if !tried[cand] {
+			return cand
+		}
+	}
+	return ""
+}
+
+func reportProxySuccess(proxyURL string) {
+	if proxyURL == "" {
 		return
 	}
-	list := parseProxyList(rawProxy)
-	if len(list) == 0 {
-		tr.Proxy = http.ProxyFromEnvironment
+	proxyHealthMu.Lock()
+	if st := proxyHealthMap[proxyURL]; st != nil {
+		st.connFailCount = 0
+		st.ytCooldownCount = 0
+		st.ytCooldownUntil = time.Time{}
+	}
+	proxyHealthMu.Unlock()
+}
+
+func reportProxyYouTubeLimited(proxyURL string, reason string) {
+	if proxyURL == "" {
+		return
+	}
+	proxyHealthMu.Lock()
+	st := proxyHealthMap[proxyURL]
+	if st == nil {
+		st = &proxyHealthState{}
+		proxyHealthMap[proxyURL] = st
+	}
+	st.connFailCount = 0
+	st.ytCooldownCount++
+	mins := 10 * st.ytCooldownCount
+	if mins > 60 {
+		mins = 60
+	}
+	dur := time.Duration(mins) * time.Minute
+	st.ytCooldownUntil = time.Now().Add(dur)
+	proxyHealthMu.Unlock()
+
+	log.Printf("[Proxy] %s отложен на %dm (%s)", maskProxyHost(proxyURL), mins, reason)
+}
+
+func isDeadProxyError(stderr string, runErr error) bool {
+	s := strings.ToLower(stderr)
+	if runErr != nil {
+		s += " " + strings.ToLower(runErr.Error())
+	}
+	markers := []string{
+		"proxyerror",
+		"unable to connect to proxy",
+		"tunnel connection failed",
+		"407 proxy authentication required",
+		"proxy authentication required",
+		"connection refused",
+		"no such host",
+		"socks",
+		"remote error: tls",
+	}
+	for _, m := range markers {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func evictDeadProxy(proxyURL string, reason string) {
+	if proxyURL == "" {
+		return
+	}
+	proxyHealthMu.Lock()
+	st := proxyHealthMap[proxyURL]
+	if st == nil {
+		st = &proxyHealthState{}
+		proxyHealthMap[proxyURL] = st
+	}
+	if st.dead {
+		proxyHealthMu.Unlock()
+		return
+	}
+	st.dead = true
+	proxyHealthMu.Unlock()
+
+	log.Printf("[Proxy] Удалён нерабочий прокси %s (%s)", maskProxyHost(proxyURL), reason)
+
+	// Если список хранится в БД (admin_settings), автоматически вычищаем мёртвый прокси из сохранённого списка
+	if dbVal := db.GetAdminSetting("STREAM_PROXY_URL"); dbVal != "" {
+		all := parseProxyList(dbVal)
+		kept := make([]string, 0, len(all))
+		for _, p := range all {
+			if p != proxyURL {
+				kept = append(kept, p)
+			}
+		}
+		if len(kept) != len(all) {
+			_ = db.SetAdminSetting("STREAM_PROXY_URL", strings.Join(kept, "\n"))
+			refreshProxyTransportFromList(kept)
+		}
+	}
+}
+
+func reportProxyConnectionFailure(proxyURL string, stderr string, runErr error) {
+	if proxyURL == "" {
+		return
+	}
+	// Моментально выкидываем при явной ошибке авторизации/недоступности прокси,
+	// либо после 2 подряд сетевых сбоев этого прокси
+	instant := strings.Contains(strings.ToLower(stderr), "407") ||
+		strings.Contains(strings.ToLower(stderr), "unable to connect to proxy") ||
+		strings.Contains(strings.ToLower(stderr), "no such host")
+
+	proxyHealthMu.Lock()
+	st := proxyHealthMap[proxyURL]
+	if st == nil {
+		st = &proxyHealthState{}
+		proxyHealthMap[proxyURL] = st
+	}
+	st.connFailCount++
+	fails := st.connFailCount
+	proxyHealthMu.Unlock()
+
+	if instant || fails >= 2 {
+		evictDeadProxy(proxyURL, "прокси не отвечает / ошибка подключения")
+	}
+}
+
+func refreshProxyTransportFromList(list []string) {
+	tr, ok := audioProxyClient.Transport.(*http.Transport)
+	if !ok {
 		return
 	}
 	var parsed []*url.URL
@@ -803,9 +1003,24 @@ func applyStreamProxyTransport(rawProxy string) {
 		return
 	}
 	tr.Proxy = func(req *http.Request) (*url.URL, error) {
+		h := req.URL.Hostname()
+		if h == "127.0.0.1" || h == "localhost" {
+			return nil, nil
+		}
 		idx := atomic.AddUint64(&streamProxyCursor, 1) - 1
 		return parsed[idx%uint64(len(parsed))], nil
 	}
+}
+
+func applyStreamProxyTransport(rawProxy string) {
+	// При смене или сбросе прокси сбрасываем статистику здоровья и 2-часовую паузу YouTube
+	atomic.StoreInt64(&youtubeBotBlockedUntil, 0)
+	proxyHealthMu.Lock()
+	proxyHealthMap = make(map[string]*proxyHealthState)
+	proxyHealthMu.Unlock()
+
+	list := parseProxyList(rawProxy)
+	refreshProxyTransportFromList(list)
 }
 
 func refreshAllFeedsNow() {
