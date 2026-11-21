@@ -19,6 +19,8 @@ func TestNormalizeSearchSource(t *testing.T) {
 		"soundcloud": "soundcloud",
 		"spotify":    "spotify",
 		" Spotify ":  "spotify",
+		"vk":         "vk",
+		" VK ":       "vk",
 		"unknown":    "all",
 	}
 	for input, want := range cases {

@@ -11,7 +11,8 @@ Lightweight HTTP/WebSocket API server (`musicmatch-backend`, Go 1.27 + SQLite). 
   - `music_cache.go`: Stream/feed/search RAM caches, singleflight deduplication, `yt-dlp` binary discovery (`init()`), `InitStreamCache`, `WarmupTrending`, `PrewarmTracks`.
   - `music_search.go`: YouTube Music (`WEB_REMIX`) & `yt-dlp` YouTube/SoundCloud search, source merging, and `MusicSearchHandler`.
   - `music_stream.go`: Audio URL extraction (`extractAudioURL*`), direct stream probing, YouTube-to-SoundCloud fallback, `audio_cache/` `.m4a` caching, and `MusicStreamURLHandler` / `MusicPrewarmHandler` / `MusicStreamProxyHandler`.
-  - `music_feeds.go`: Curated feeds (`Spotify`, `SoundCloud`, `YouTube`, mixed), MusicBrainz metadata, and track likes (`MusicRecommendationsHandler`, `MusicTrendingHandler`, `MusicMetadataHandler`, `MusicLikeHandler`, `MusicLikesHandler`).
+  - `music_feeds.go`: Curated feeds (`VK`, `Spotify`, `SoundCloud`, `YouTube`, mixed), MusicBrainz metadata, and track likes (`MusicRecommendationsHandler`, `MusicTrendingHandler`, `MusicMetadataHandler`, `MusicLikeHandler`, `MusicLikesHandler`).
+  - `music_vk.go`: Public VK Music playlist/album HTML parser (Windows-1251 safe), SSRF-checked URL resolver (`/music/vk/resolve`), and VK chart hits (`/music/vk-hits`).
   - `auth.go`: Strict CORS origin whitelist (`ALLOWED_ORIGIN`), JWT HS256 auth (`/auth/register`, `/auth/login`, `/auth/me`, `/auth/public-key`).
   - `anti_bot.go`: Disposable email blocking, email normalization, credential validation, and honeypot checks.
   - `chat.go`: E2E WebSocket relay (`WebSocketHandler`, client hub, per-connection frame rate limit), `/chat/sync`, `/chat/users`, `/chat/status`.

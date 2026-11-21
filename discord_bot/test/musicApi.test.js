@@ -6,6 +6,7 @@ import {
   getTrending,
   isSoundCloudUrl,
   isSpotifyTrackUrl,
+  isVKMusicUrl,
   normalizeTrack,
   resolveQueryOrUrl,
   searchTracks,
@@ -60,6 +61,12 @@ test('Spotify and SoundCloud URL detection', () => {
   assert.equal(isSoundCloudUrl('https://soundcloud.com/artist/cool-track'), true);
   assert.equal(isSoundCloudUrl('https://m.soundcloud.com/artist/cool-track'), true);
   assert.equal(isSoundCloudUrl('https://example.com/artist/cool-track'), false);
+
+  assert.equal(isVKMusicUrl('https://vk.com/music/playlist/-147845620_5'), true);
+  assert.equal(isVKMusicUrl('https://m.vk.ru/music/album/-2000_100'), true);
+  assert.equal(isVKMusicUrl('https://vk.com/audio123_456'), true);
+  assert.equal(isVKMusicUrl('https://vk.com.evil.com/music/playlist/-1_1'), false);
+  assert.equal(isVKMusicUrl('https://vk.com/durov'), false);
 });
 
 test('normalizeTrack handles Go models.Track and snake_case bridge payloads', () => {
@@ -166,6 +173,28 @@ test('resolveQueryOrUrl handles YouTube, Spotify, SoundCloud, and plain queries'
         ],
       });
     }
+    if (url.includes('/music/vk/resolve')) {
+      return jsonResponse({
+        title: 'VK Топ-Чарт',
+        source: 'vk',
+        tracks: [
+          {
+            videoId: 'vk123456789',
+            title: 'VK Song 1',
+            artist: 'VK Artist 1',
+            duration_seconds: 190,
+            source: 'vk',
+          },
+          {
+            videoId: 'vk987654321',
+            title: 'VK Song 2',
+            artist: 'VK Artist 2',
+            duration_seconds: 210,
+            source: 'vk',
+          },
+        ],
+      });
+    }
     throw new Error(`Unexpected URL: ${url}`);
   };
 
@@ -201,4 +230,11 @@ test('resolveQueryOrUrl handles YouTube, Spotify, SoundCloud, and plain queries'
   assert.equal(trending.length, 1);
   assert.equal(trending[0].videoId, 'trend123456');
   assert.ok(calls.some((u) => u.includes('/music/trending?source=all&limit=5')));
+
+  // 6. VK Music playlist URL resolve
+  const vkTracks = await resolveQueryOrUrl('https://vk.com/music/playlist/-147845620_5', opts);
+  assert.equal(vkTracks.length, 2);
+  assert.equal(vkTracks.playlistTitle, 'VK Топ-Чарт');
+  assert.equal(vkTracks[0].source, 'vk');
+  assert.ok(calls.some((u) => u.includes('/music/vk/resolve?url=')));
 });

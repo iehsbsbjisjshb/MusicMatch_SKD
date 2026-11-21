@@ -18,7 +18,7 @@ import {
   buildSearchSelectComponents,
   formatDuration,
 } from './embeds.js';
-import { getTrending, resolveQueryOrUrl, searchTracks } from './musicApi.js';
+import { getTrending, isVKMusicUrl, resolveQueryOrUrl, searchTracks } from './musicApi.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -26,7 +26,7 @@ export function buildSlashCommands() {
   return [
     new SlashCommandBuilder()
       .setName('play')
-      .setDescription('Включить трек по названию или ссылке (YouTube / Spotify / SoundCloud)')
+      .setDescription('Включить трек по названию или ссылке (YouTube / VK / Spotify / SoundCloud)')
       .addStringOption((opt) =>
         opt
           .setName('query')
@@ -60,6 +60,7 @@ export function buildSlashCommands() {
           .setRequired(false)
           .addChoices(
             { name: 'Все источники', value: 'all' },
+            { name: 'VK Музыка', value: 'vk' },
             { name: 'YouTube', value: 'youtube' },
             { name: 'Spotify', value: 'spotify' },
             { name: 'SoundCloud', value: 'soundcloud' }
@@ -443,6 +444,21 @@ export class InteractionRouter {
           await interaction.editReply({
             content: `🔍 По запросу **${query}** ничего не найдено.`,
           });
+          return;
+        }
+
+        if (isVKMusicUrl(query) && tracks.length > 1 && !playNow) {
+          const batch = tracks.slice(0, 25);
+          const res = await this.voiceEngine.playTracks(check.voiceChannel, batch, {
+            textChannelId: interaction.channelId,
+          });
+          const plTitle = tracks.playlistTitle || 'VK Музыка';
+          const msg = await interaction.editReply({
+            content: `🎵 Загружен плейлист **«${plTitle}»** (${res.added} треков)!`,
+            embeds: [buildNowPlayingEmbed(res.queue, this.appUrl, this._embedOptions(guildId))],
+            components: buildPlayerControls(res.queue),
+          });
+          this._registerCard(guildId, msg);
           return;
         }
 

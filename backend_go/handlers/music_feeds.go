@@ -62,17 +62,24 @@ func getYouTubeTopCharts(limit int) ([]models.Track, error) {
 	})
 }
 
-// Смешанные рекомендации из разных стримингов (Spotify + SoundCloud + YouTube Music)
+// Смешанные рекомендации из разных стримингов (VK + Spotify + SoundCloud + YouTube Music)
 func getMixedRecommendations(limit int) ([]models.Track, error) {
 	return fetchHomeFeedSingleflight("mixed", limit, func() ([]models.Track, error) {
 		var (
+			vkTracks []models.Track
 			spTracks []models.Track
 			scTracks []models.Track
 			ytTracks []models.Track
 			wg       sync.WaitGroup
 		)
 
-		wg.Add(3)
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			if t, err := getVKTopHits(10); err == nil {
+				vkTracks = t
+			}
+		}()
 		go func() {
 			defer wg.Done()
 			if t, err := getSpotifyTopHits(10); err == nil {
@@ -93,7 +100,10 @@ func getMixedRecommendations(limit int) ([]models.Track, error) {
 		}()
 		wg.Wait()
 
-		maxLen := len(spTracks)
+		maxLen := len(vkTracks)
+		if len(spTracks) > maxLen {
+			maxLen = len(spTracks)
+		}
 		if len(scTracks) > maxLen {
 			maxLen = len(scTracks)
 		}
@@ -103,6 +113,9 @@ func getMixedRecommendations(limit int) ([]models.Track, error) {
 
 		var combined []models.Track
 		for i := 0; i < maxLen; i++ {
+			if i < len(vkTracks) {
+				combined = append(combined, vkTracks[i])
+			}
 			if i < len(spTracks) {
 				combined = append(combined, spTracks[i])
 			}
@@ -123,6 +136,8 @@ func getMixedRecommendations(limit int) ([]models.Track, error) {
 
 func loadFeedBySource(src string, limit int) ([]models.Track, error) {
 	switch src {
+	case "vk":
+		return getVKTopHits(limit)
 	case "spotify":
 		return getSpotifyTopHits(limit)
 	case "soundcloud":

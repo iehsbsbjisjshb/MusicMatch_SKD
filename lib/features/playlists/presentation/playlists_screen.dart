@@ -119,6 +119,23 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
             },
           ),
           Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                backgroundColor: const Color(0xFF0077FF).withValues(alpha: 0.22),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: const BorderSide(color: Color(0xFF0077FF)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              ),
+              onPressed: () => showImportVKPlaylistDialog(context, ref),
+              icon: const Icon(Icons.download_rounded, size: 16, color: Color(0xFF60A5FA)),
+              label: const Text('Из VK', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
+          ),
+          Padding(
             padding: const EdgeInsets.only(right: 10),
             child: TextButton.icon(
               style: TextButton.styleFrom(

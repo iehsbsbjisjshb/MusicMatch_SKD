@@ -34,6 +34,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   late Future<List<Track>> _trendingFuture;
   late Future<List<Track>> _recommendedFuture;
   late Future<List<Track>> _soundCloudViralFuture;
+  late Future<List<Track>> _vkHitsFuture;
 
   // Встроенный поиск на главном экране
   final _searchCtrl = TextEditingController();
@@ -49,7 +50,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (Hive.isBoxOpen('user_prefs')) {
       final savedSrc = Hive.box('user_prefs').get('pref_default_source') as String?;
       if (savedSrc != null &&
-          const {'all', 'liked', 'spotify', 'soundcloud', 'youtube'}.contains(savedSrc)) {
+          const {'all', 'liked', 'vk', 'spotify', 'soundcloud', 'youtube'}.contains(savedSrc)) {
         _selectedSource = savedSrc;
       }
     }
@@ -84,7 +85,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) {
         setState(() {
           _rawSearchResults = list;
-          _searchResults = _filters.applyTo(list);
+          _searchResults = _filters.applyTo(list, query: query);
           _searchLoading = false;
         });
       }
@@ -124,7 +125,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         setState(() {
           _filters = next;
           if (_rawSearchResults != null && !sourceOrMoodChanged) {
-            _searchResults = _filters.applyTo(_rawSearchResults!);
+            _searchResults = _filters.applyTo(_rawSearchResults!, query: _searchCtrl.text);
           }
         });
         if (sourceOrMoodChanged ||
@@ -141,6 +142,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _trendingFuture = musicService.getTrending(source: feedSrc);
     _recommendedFuture = musicService.getRecommendations(source: feedSrc);
     _soundCloudViralFuture = musicService.getSoundCloudViral();
+    _vkHitsFuture = musicService.getVKHits();
   }
 
   void _onSourceChanged(String source) {
@@ -239,6 +241,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             _trendingFuture = musicService.getTrending(source: _selectedSource);
             _recommendedFuture = musicService.getRecommendations(source: _selectedSource);
             _soundCloudViralFuture = musicService.getSoundCloudViral();
+            _vkHitsFuture = musicService.getVKHits();
           });
         },
         child: CustomScrollView(
@@ -271,7 +274,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               onSubmitted: _runSearch,
                               onChanged: (_) => setState(() {}),
                               decoration: InputDecoration(
-                                hintText: 'Поиск треков, исполнителей...',
+                                hintText: 'Поиск треков или ссылка VK Музыки...',
                                 hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
                                 prefixIcon: const Icon(Icons.search, size: 19, color: Colors.white54),
                                 suffixIcon: _searchLoading
@@ -551,11 +554,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: Text(
                         _selectedSource == 'all'
                             ? 'Микс стримингов'
-                            : _selectedSource == 'spotify'
-                                ? 'Spotify Top'
-                                : _selectedSource == 'soundcloud'
-                                    ? 'SoundCloud Viral'
-                                    : 'YouTube Music',
+                            : _selectedSource == 'vk'
+                                ? 'VK Музыка'
+                                : _selectedSource == 'spotify'
+                                    ? 'Spotify Top'
+                                    : _selectedSource == 'soundcloud'
+                                        ? 'SoundCloud Viral'
+                                        : 'YouTube Music',
                         style: const TextStyle(color: Colors.white70, fontSize: 10),
                       ),
                     ),
@@ -577,6 +582,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 },
               ),
             ),
+
+            // VK Музыка (при выборе "Все стриминги")
+            if (_selectedSource == 'all') ...[
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Row(
+                    children: [
+                      StreamingLogo(source: 'vk', size: 18),
+                      SizedBox(width: 8),
+                      Text(
+                        'VK Музыка: Чарт и новинки',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: FutureBuilder<List<Track>>(
+                  future: _vkHitsFuture,
+                  builder: (context, snap) {
+                    if (snap.hasData && snap.data!.isNotEmpty) {
+                      return _HorizontalTrackList(tracks: snap.data!);
+                    }
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ],
 
             // SoundCloud эксклюзивы и фонк (при выборе "Все стриминги")
             if (_selectedSource == 'all') ...[
@@ -627,11 +666,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         Text(
                           _selectedSource == 'all'
                               ? 'Смешанные рекомендации'
-                              : _selectedSource == 'spotify'
-                                  ? 'Spotify: Топ чарты'
-                                  : _selectedSource == 'soundcloud'
-                                      ? 'SoundCloud: Трендовое'
-                                      : 'YouTube Music: Хиты',
+                              : _selectedSource == 'vk'
+                                  ? 'VK Музыка: Топ чарт'
+                                  : _selectedSource == 'spotify'
+                                      ? 'Spotify: Топ чарты'
+                                      : _selectedSource == 'soundcloud'
+                                          ? 'SoundCloud: Трендовое'
+                                          : 'YouTube Music: Хиты',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 15,

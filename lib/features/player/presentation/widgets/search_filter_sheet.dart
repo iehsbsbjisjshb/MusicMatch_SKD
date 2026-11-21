@@ -7,6 +7,7 @@ import '../../../../core/services/music_service.dart';
 /// Варианты источников для фильтра поиска.
 const searchSourceOptions = <(String, String)>[
   ('all', 'Все'),
+  ('vk', 'VK Музыка'),
   ('spotify', 'Spotify'),
   ('youtube', 'YouTube Music'),
   ('soundcloud', 'SoundCloud'),
@@ -26,6 +27,7 @@ const searchMoodOptions = <String>[
 
 /// Человекочитаемое название источника треков.
 String searchSourceLabel(String source) => switch (source) {
+      'vk' => 'VK Музыка',
       'spotify' => 'Spotify',
       'youtube' => 'YouTube Music',
       'soundcloud' => 'SoundCloud',
@@ -77,10 +79,12 @@ class SearchFilters {
   }
 
   /// Применяет фильтр источника, длительности и сортировку к списку треков.
-  List<Track> applyTo(List<Track> input) {
+  List<Track> applyTo(List<Track> input, {String query = ''}) {
+    final qLower = query.toLowerCase();
+    final isVKLink = qLower.contains('vk.com/') || qLower.contains('vk.ru/');
     final (minDur, maxDur) = durationBounds;
     final filtered = input.where((t) {
-      if (source != 'all' && t.source != source) return false;
+      if (!isVKLink && source != 'all' && t.source != source) return false;
       final sec = t.duration.inSeconds;
       if (minDur != null && sec < minDur) return false;
       if (maxDur != null && sec > maxDur) return false;

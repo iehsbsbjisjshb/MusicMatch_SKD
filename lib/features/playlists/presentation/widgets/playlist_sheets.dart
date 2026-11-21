@@ -294,3 +294,175 @@ Future<Playlist?> showPlaylistEditorDialog(
     ),
   );
 }
+
+Future<void> showImportVKPlaylistDialog(BuildContext context, WidgetRef ref) async {
+  final urlCtrl = TextEditingController();
+  final nameCtrl = TextEditingController();
+  bool isLoading = false;
+  String? errorMsg;
+
+  try {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !isLoading,
+      builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDlgState) => AlertDialog(
+        backgroundColor: const Color(0xFF18162A),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.download_rounded, color: Color(0xFF60A5FA), size: 22),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Импорт из VK Музыки',
+                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Вставьте публичную ссылку на плейлист, альбом или трек VK (vk.com / vk.ru):',
+                style: TextStyle(color: Colors.white70, fontSize: 12.5),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: urlCtrl,
+                enabled: !isLoading,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'Ссылка VK Музыки',
+                  hintText: 'https://vk.com/music/playlist/...',
+                  labelStyle: TextStyle(color: Colors.white60),
+                  hintStyle: TextStyle(color: Colors.white24),
+                  enabledBorder: UnderlineInputBorder(
+                    borderSide: BorderSide(color: Colors.white24),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: nameCtrl,
+                enabled: !isLoading,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: 'Название плейлиста (опционально)',
+                  hintText: 'Возьмём из VK автоматически',
+                  labelStyle: TextStyle(color: Colors.white60),
+                  hintStyle: TextStyle(color: Colors.white24),
+                  enabledBorder: UnderlineInputBorder(
+                    borderSide: BorderSide(color: Colors.white24),
+                  ),
+                ),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  errorMsg!,
+                  style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                ),
+              ],
+              if (isLoading) ...[
+                const SizedBox(height: 14),
+                const Row(
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF60A5FA)),
+                    ),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Загружаем и подбираем треки...',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: isLoading ? null : () => Navigator.pop(ctx),
+            child: const Text('Отмена', style: TextStyle(color: Colors.white54)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0077FF),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: isLoading
+                ? null
+                : () async {
+                    final rawUrl = urlCtrl.text.trim();
+                    if (rawUrl.isEmpty) {
+                      setDlgState(() => errorMsg = 'Вставьте ссылку на плейлист VK.');
+                      return;
+                    }
+                    setDlgState(() {
+                      isLoading = true;
+                      errorMsg = null;
+                    });
+                    try {
+                      final resolved = await ref.read(musicServiceProvider).resolveVKUrl(rawUrl, limit: 25);
+                      if (resolved.tracks.isEmpty) {
+                        setDlgState(() {
+                          isLoading = false;
+                          errorMsg = 'По ссылке не найдено доступных треков (возможно, плейлист закрытый).';
+                        });
+                        return;
+                      }
+                      final finalName = nameCtrl.text.trim().isNotEmpty
+                          ? nameCtrl.text.trim()
+                          : (resolved.title.isNotEmpty ? resolved.title : 'VK Плейлист');
+                      final created = await ref.read(playlistsProvider.notifier).createPlaylist(
+                            name: finalName,
+                            description: 'Импортировано из VK Музыки',
+                            coverColor: '#2979FF',
+                          );
+                      if (created == null) {
+                        setDlgState(() {
+                          isLoading = false;
+                          errorMsg = 'Войдите в аккаунт, чтобы сохранять плейлисты.';
+                        });
+                        return;
+                      }
+                      var added = 0;
+                      for (final t in resolved.tracks) {
+                        final ok = await ref.read(playlistsProvider.notifier).addTrack(created.id, t);
+                        if (ok) added++;
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Импортировано $added треков в «$finalName»'),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      setDlgState(() {
+                        isLoading = false;
+                        errorMsg = 'Ошибка импорта VK: $e';
+                      });
+                    }
+                  },
+            child: const Text('Импортировать'),
+          ),
+        ],
+      ),
+    ),
+  );
+  } finally {
+    urlCtrl.dispose();
+    nameCtrl.dispose();
+  }
+}

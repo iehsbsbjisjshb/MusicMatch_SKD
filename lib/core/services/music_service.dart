@@ -300,6 +300,44 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
+  // Топ-чарт VK Музыки (публичный чарт + умный фолбэк)
+  // -----------------------------------------------------------
+  Future<List<Track>> getVKHits() async {
+    const cacheKey = 'cached_feed_vk_hits';
+    try {
+      final response = await _getWithRetry('/music/vk-hits');
+      final data = _parseMap(response.data);
+      final results = (data['tracks'] as List?) ?? [];
+      if (results.isNotEmpty) {
+        _saveFeedCache(cacheKey, results);
+        return results.map((r) => Track.fromBackendJson(r)).toList();
+      }
+      return _loadFeedCache(cacheKey) ?? [];
+    } catch (_) {
+      return _loadFeedCache(cacheKey) ?? [];
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Импорт и резолв публичной ссылки VK Музыки (плейлист / альбом / трек)
+  // -----------------------------------------------------------
+  Future<({String title, List<Track> tracks})> resolveVKUrl(
+    String url, {
+    int limit = 25,
+  }) async {
+    final response = await _dio.get(
+      '/music/vk/resolve',
+      queryParameters: {'url': url.trim(), 'limit': limit},
+      options: Options(receiveTimeout: const Duration(seconds: 35)),
+    );
+    final data = _parseMap(response.data);
+    final title = (data['title'] as String? ?? '').trim();
+    final rawTracks = (data['tracks'] as List?) ?? [];
+    final tracks = rawTracks.map((r) => Track.fromBackendJson(r)).toList();
+    return (title: title, tracks: tracks);
+  }
+
+  // -----------------------------------------------------------
   // Метаданные из MusicBrainz — без регистрации!
   // Лимит: 1 запрос/сек
   // -----------------------------------------------------------

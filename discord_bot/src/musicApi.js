@@ -144,6 +144,30 @@ export function isSoundCloudUrl(input) {
   }
 }
 
+export function isVKMusicUrl(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host !== 'vk.com' && host !== 'm.vk.com' && host !== 'vk.ru' && host !== 'm.vk.ru') {
+      return false;
+    }
+    const p = parsed.pathname.toLowerCase();
+    return (
+      p.includes('/music/playlist/') ||
+      p.includes('/music/album/') ||
+      p.includes('/audios') ||
+      p.includes('/audio')
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function fetchJson(url, { fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -290,6 +314,25 @@ async function resolveSoundCloudUrl(url, options = {}) {
   return tracks;
 }
 
+async function resolveVKUrl(url, options = {}) {
+  const apiUrl = String(options.apiUrl || config.musicmatchApiUrl).replace(/\/+$/, '');
+  const limit = Math.max(1, Math.min(25, Number(options.limit) || 20));
+  const endpoint = `${apiUrl}/music/vk/resolve?url=${encodeURIComponent(url)}&limit=${limit}`;
+  const data = await fetchJson(endpoint, {
+    ...options,
+    timeoutMs: options.timeoutMs || 25_000,
+  });
+  const rawList = Array.isArray(data?.tracks) ? data.tracks : [];
+  const tracks = rawList
+    .slice(0, limit)
+    .map((item) => normalizeTrack(item, options.requestedBy || ''))
+    .filter(Boolean);
+  if (tracks.length > 0 && typeof data?.title === 'string' && data.title.trim()) {
+    tracks.playlistTitle = data.title.trim();
+  }
+  return tracks;
+}
+
 export async function resolveQueryOrUrl(input, options = {}) {
   const trimmed = String(input || '').trim();
   if (!trimmed) {
@@ -307,6 +350,10 @@ export async function resolveQueryOrUrl(input, options = {}) {
 
   if (isSoundCloudUrl(trimmed)) {
     return resolveSoundCloudUrl(trimmed, options);
+  }
+
+  if (isVKMusicUrl(trimmed)) {
+    return resolveVKUrl(trimmed, { ...options, limit: options.vkLimit || 25 });
   }
 
   return searchTracks(trimmed, options.limit || 5, options);

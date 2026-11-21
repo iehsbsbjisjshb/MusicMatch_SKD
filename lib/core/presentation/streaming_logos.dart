@@ -16,6 +16,12 @@ class StreamingLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     switch (source) {
+      case 'vk':
+        return SizedBox(
+          width: size,
+          height: size,
+          child: CustomPaint(painter: _VKMusicLogoPainter()),
+        );
       case 'spotify':
         return SizedBox(
           width: size,
@@ -223,6 +229,66 @@ class _YouTubeMusicLogoPainter extends CustomPainter {
       ..lineTo(ox - triR * 0.65, oy + triR * 0.85)
       ..close();
     canvas.drawPath(playPath, playPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _VKMusicLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.shortestSide;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = s / 2;
+
+    final bgPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF0077FF), Color(0xFF5B5CE6)],
+      ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawCircle(center, radius, bgPaint);
+
+    final fillPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+
+    // Две связанные восьмые ноты (иконка VK Музыки)
+    final strokePaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.2, s * 0.088)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final leftNoteX = s * 0.34;
+    final leftNoteY = s * 0.65;
+    final rightNoteX = s * 0.64;
+    final rightNoteY = s * 0.59;
+    final headRx = s * 0.105;
+    final headRy = s * 0.082;
+
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(leftNoteX, leftNoteY), width: headRx * 2, height: headRy * 2),
+      fillPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(rightNoteX, rightNoteY), width: headRx * 2, height: headRy * 2),
+      fillPaint,
+    );
+
+    final stemLeftX = leftNoteX + headRx * 0.65;
+    final stemRightX = rightNoteX + headRx * 0.65;
+    final beamLeftY = s * 0.33;
+    final beamRightY = s * 0.27;
+
+    final notesPath = Path()
+      ..moveTo(stemLeftX, leftNoteY)
+      ..lineTo(stemLeftX, beamLeftY)
+      ..lineTo(stemRightX, beamRightY)
+      ..lineTo(stemRightX, rightNoteY);
+    canvas.drawPath(notesPath, strokePaint);
   }
 
   @override

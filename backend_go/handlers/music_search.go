@@ -420,19 +420,26 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 
 func normalizeSearchSource(source string) string {
 	switch strings.ToLower(strings.TrimSpace(source)) {
-	case "youtube", "soundcloud", "spotify":
+	case "youtube", "soundcloud", "spotify", "vk":
 		return strings.ToLower(strings.TrimSpace(source))
 	default:
 		return "all"
 	}
 }
 
-// Главная функция поиска музыки (поддерживает source: all, youtube, soundcloud, spotify + RAM-кэш + таймаут SoundCloud)
+// Главная функция поиска музыки (поддерживает source: all, vk, youtube, soundcloud, spotify + ссылки VK + RAM-кэш + таймаут SoundCloud)
 func searchMusicWithSource(query, source string, limit int) ([]models.Track, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
+	if isVKMusicURL(query) {
+		_, tracks, err := resolveVKPublicURL(query, limit)
+		return tracks, err
+	}
 	source = normalizeSearchSource(source)
+	if source == "vk" {
+		return searchVKMusic(query, limit)
+	}
 
 	cacheKey := source + ":" + strings.ToLower(strings.TrimSpace(query))
 	searchCacheMu.RLock()

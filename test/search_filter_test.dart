@@ -36,8 +36,9 @@ void main() {
   test('searchSourceOptions includes spotify and searchSourceLabel maps it', () {
     expect(
       searchSourceOptions.map((e) => e.$1),
-      containsAll(['all', 'spotify', 'youtube', 'soundcloud']),
+      containsAll(['all', 'vk', 'spotify', 'youtube', 'soundcloud']),
     );
+    expect(searchSourceLabel('vk'), 'VK Музыка');
     expect(searchSourceLabel('spotify'), 'Spotify');
     expect(searchSourceLabel('youtube'), 'YouTube Music');
     expect(searchSourceLabel('soundcloud'), 'SoundCloud');

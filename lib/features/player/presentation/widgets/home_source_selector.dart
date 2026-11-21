@@ -14,7 +14,10 @@ class _PlatformBadge extends StatelessWidget {
     Color color;
     String label;
 
-    if (source == 'soundcloud') {
+    if (source == 'vk') {
+      color = const Color(0xFF0077FF);
+      label = 'VK Музыка';
+    } else if (source == 'soundcloud') {
       color = const Color(0xFFFF5500);
       label = 'SoundCloud';
     } else if (source == 'spotify') {
@@ -93,6 +96,7 @@ class _StreamingSourceSelector extends StatelessWidget {
   static const _sources = [
     ('Все стриминги (Микс)', 'all'),
     ('Любимые', 'liked'),
+    ('VK Музыка', 'vk'),
     ('Spotify Hits', 'spotify'),
     ('SoundCloud', 'soundcloud'),
     ('YouTube Music', 'youtube'),

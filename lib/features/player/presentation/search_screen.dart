@@ -51,7 +51,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       if (!mounted) return;
       setState(() {
         _rawResults = results;
-        _results = _filters.applyTo(results);
+        _results = _filters.applyTo(results, query: query);
         _isLoading = false;
       });
     } catch (e) {
@@ -75,7 +75,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     setState(() {
       _filters = next;
       if (_rawResults != null && !sourceOrMoodChanged) {
-        _results = _filters.applyTo(_rawResults!);
+        _results = _filters.applyTo(_rawResults!, query: _controller.text);
       }
     });
     if (sourceOrMoodChanged || (_rawResults == null && next.activeCount > 0)) {
@@ -142,7 +142,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     height: 42,
                     child: SearchBar(
                       controller: _controller,
-                      hintText: 'Трек, исполнитель или альбом...',
+                      hintText: 'Трек, исполнитель или ссылка VK...',
                       hintStyle: WidgetStateProperty.all(
                         const TextStyle(color: Colors.white38, fontSize: 13),
                       ),

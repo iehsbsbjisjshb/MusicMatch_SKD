@@ -20,6 +20,7 @@
 - `handlers/music_search.go` — поиск YouTube/SoundCloud и `/music/search`.
 - `handlers/music_stream.go` — извлечение аудио, SoundCloud-фолбэк (anti-DRM), `/music/stream/*` прокси и кэш файлов.
 - `handlers/music_feeds.go` — рекомендации, чарты, лайки и метаданные.
+- `handlers/music_vk.go` — публичный парсер VK Музыки (`Windows-1251`), чарт `/music/vk-hits` и резолвер ссылок `/music/vk/resolve`.
 - `handlers/discord.go`, `telegram.go`, `chat.go`, `ai_bot.go`, `playlists.go`, `matching.go`, `auth.go`.
 
 ### `discord_bot/` — Node.js 22 Discord Voice + Bridge
