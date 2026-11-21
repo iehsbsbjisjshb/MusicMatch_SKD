@@ -220,7 +220,12 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 				reportProxySuccess(usedProxy)
 				break
 			}
-			log.Printf("[Stream] googlevideo probe failed (403/unavailable) для %s (прокси %s)", videoID, maskProxyHost(usedProxy))
+			log.Printf("[Stream] googlevideo probe failed (403/unavailable) для %s (прокси %s), качаем напрямую через тот же прокси", videoID, maskProxyHost(usedProxy))
+			if ytLocal, ytDlErr := downloadAndCacheAudioWithOptions(videoID, videoURL, usedProxy, false); ytDlErr == nil {
+				reportProxySuccess(usedProxy)
+				c.val = ytLocal
+				return ytLocal, nil
+			}
 			reportProxyYouTubeLimited(usedProxy, "googlevideo 403")
 			continue
 		}
@@ -511,6 +516,10 @@ func removeTempArtifacts(baseTmp string) {
 }
 
 func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
+	return downloadAndCacheAudioWithOptions(videoID, ytdlpTarget, "", true)
+}
+
+func downloadAndCacheAudioWithOptions(videoID, ytdlpTarget, forcedProxy string, allowCookies bool) (string, error) {
 	cacheDir := getAudioCacheDir()
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return "", err
@@ -541,10 +550,14 @@ func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 			"-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best",
 			"-o", tmpPath,
 		}
-		if proxyURL := getStreamProxyURL(); proxyURL != "" {
+		proxyURL := forcedProxy
+		if proxyURL == "" {
+			proxyURL = getStreamProxyURL()
+		}
+		if proxyURL != "" {
 			args = append(args, "--proxy", proxyURL)
 		}
-		if strings.HasPrefix(ytdlpTarget, "http") {
+		if allowCookies && strings.HasPrefix(ytdlpTarget, "http") {
 			if cookiesFile := getYouTubeCookiesFile(); cookiesFile != "" {
 				args = append(args, "--cookies", cookiesFile)
 			}
