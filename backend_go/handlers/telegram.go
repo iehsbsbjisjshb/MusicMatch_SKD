@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"mime/multipart"
@@ -124,17 +125,9 @@ func InitTelegramBot(ctx context.Context) {
 	}()
 }
 
-func registerTelegramCommands(ctx context.Context, token string) {
-	payload := map[string]interface{}{
-		"commands": []map[string]string{
-			{"command": "status", "description": "Проверить привязанный аккаунт MusicMatch"},
-			{"command": "search", "description": "Найти трек и скачать в Telegram"},
-			{"command": "unlink", "description": "Отвязать аккаунт MusicMatch"},
-			{"command": "help", "description": "Помощь по боту"},
-		},
-	}
+func callTelegramPostJSON(ctx context.Context, token, method string, payload interface{}) {
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, telegramBotURL(token, "setMyCommands"), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, telegramBotURL(token, method), bytes.NewReader(body))
 	if err != nil {
 		return
 	}
@@ -143,6 +136,37 @@ func registerTelegramCommands(ctx context.Context, token string) {
 	if resp, err := client.Do(req); err == nil {
 		resp.Body.Close()
 	}
+}
+
+func registerTelegramCommands(ctx context.Context, token string) {
+	// 1. Официальное меню команд
+	callTelegramPostJSON(ctx, token, "setMyCommands", map[string]interface{}{
+		"commands": []map[string]string{
+			{"command": "start", "description": "Главное меню и статус аккаунта"},
+			{"command": "playlists", "description": "Мои плейлисты MusicMatch"},
+			{"command": "likes", "description": "Мои любимые треки"},
+			{"command": "anime", "description": "Подборка аниме-опенингов"},
+			{"command": "search", "description": "Найти и скачать трек"},
+			{"command": "status", "description": "Статус профиля и базы треков"},
+			{"command": "help", "description": "Справка по официальному боту"},
+			{"command": "unlink", "description": "Отвязать аккаунт MusicMatch"},
+		},
+	})
+
+	// 2. Официальный профиль и описание бота
+	callTelegramPostJSON(ctx, token, "setMyName", map[string]string{
+		"name": "MusicMatch • Official",
+	})
+	callTelegramPostJSON(ctx, token, "setMyShortDescription", map[string]string{
+		"short_description": "🎧 Официальный бот MusicMatch — поиск музыки, аниме-опенингов, синхронизация плейлистов и мгновенная загрузка треков.",
+	})
+	callTelegramPostJSON(ctx, token, "setMyDescription", map[string]string{
+		"description": "🎧 MusicMatch • Official Bot\n\n" +
+			"• Мгновенный поиск и загрузка музыки в высоком качестве (.m4a)\n" +
+			"• Синхронизация ваших плейлистов и «Любимых» треков с сайтом\n" +
+			"• Специальный каталог аниме-опенингов и чартов VK / Spotify / SoundCloud\n\n" +
+			"Нажмите «Запустить», чтобы начать.",
+	})
 }
 
 func getTelegramConfig() (token string, username string) {
@@ -220,12 +244,27 @@ func pollTelegramUpdates(ctx context.Context, token string) {
 			}
 			if u.CallbackQuery != nil {
 				cb := u.CallbackQuery
-				if strings.HasPrefix(cb.Data, "dl:") && cb.Message != nil {
-					videoID := strings.TrimSpace(strings.TrimPrefix(cb.Data, "dl:"))
+				if cb.Message != nil {
 					chatID := cb.Message.Chat.ID
-					answerTelegramCallbackQuery(token, cb.ID, "⏳ Отправляю аудио...")
-					if videoID != "" {
-						go handleTelegramCallbackDownload(ctx, token, chatID, videoID)
+					switch {
+					case strings.HasPrefix(cb.Data, "dl:"):
+						videoID := strings.TrimSpace(strings.TrimPrefix(cb.Data, "dl:"))
+						answerTelegramCallbackQuery(token, cb.ID, "⏳ Отправляю аудио...")
+						if videoID != "" {
+							go handleTelegramCallbackDownload(ctx, token, chatID, videoID)
+						}
+					case strings.HasPrefix(cb.Data, "cmd:"):
+						cmd := strings.TrimSpace(strings.TrimPrefix(cb.Data, "cmd:"))
+						answerTelegramCallbackQuery(token, cb.ID, "")
+						handleTelegramMessage(ctx, token, chatID, "", "/"+cmd)
+					case strings.HasPrefix(cb.Data, "pl:"):
+						plID := strings.TrimSpace(strings.TrimPrefix(cb.Data, "pl:"))
+						answerTelegramCallbackQuery(token, cb.ID, "🎶 Запускаю отправку плейлиста...")
+						if plID != "" {
+							go handleTelegramSendPlaylistByID(ctx, token, chatID, plID)
+						}
+					default:
+						answerTelegramCallbackQuery(token, cb.ID, "")
 					}
 				} else {
 					answerTelegramCallbackQuery(token, cb.ID, "")
@@ -261,56 +300,90 @@ func handleTelegramMessage(ctx context.Context, token string, chatID int64, tgUs
 			linkToken := strings.TrimSpace(parts[1])
 			if userID, ok := db.ConsumeTelegramLinkToken(linkToken); ok {
 				if err := db.SaveTelegramLink(userID, chatID, tgUser); err == nil {
-					accName := db.GetUsernameByID(userID)
+					accName := html.EscapeString(db.GetUsernameByID(userID))
 					label := ""
 					if accName != "" {
-						label = fmt.Sprintf(" (@%s)", accName)
+						label = fmt.Sprintf(" (<b>@%s</b>)", accName)
 					}
-					sendTelegramMessage(token, chatID,
-						fmt.Sprintf("✅ Аккаунт MusicMatch%s успешно привязан!\n\nТеперь вы можете:\n• нажимать «Отправить в Telegram» на сайте и в приложении;\n• писать название любого трека прямо сюда — я найду и пришлю файл.", label),
+					sendTelegramHTMLMessage(token, chatID,
+						fmt.Sprintf("🛡 <b>MusicMatch • Official</b>\n\n"+
+							"✅ <b>Аккаунт%s успешно привязан!</b>\n\n"+
+							"<blockquote>Теперь ваш профиль синхронизирован с официальным ботом:</blockquote>\n"+
+							"• Нажимайте <b>«Отправить в Telegram»</b> на сайте или в приложении\n"+
+							"• Открывайте свои плейлисты и любимые треки кнопками ниже\n"+
+							"• Пишите название любого трека прямо в этот чат — пришлю аудиофайл с обложкой", label),
 						openAppMarkup,
 					)
 				} else {
-					sendTelegramMessage(token, chatID, "❌ Не удалось сохранить привязку. Попробуйте ещё раз из профиля MusicMatch.", nil)
+					sendTelegramHTMLMessage(token, chatID, "❌ Не удалось сохранить привязку. Попробуйте ещё раз из профиля MusicMatch.", nil)
 				}
 			} else {
-				sendTelegramMessage(token, chatID, "⏳ Ссылка устарела или уже использована. Откройте Профиль в MusicMatch и нажмите «Привязать Telegram» заново.", openAppMarkup)
+				sendTelegramHTMLMessage(token, chatID, "⏳ Ссылка устарела или уже использована.\nОткройте <b>Профиль</b> в MusicMatch и нажмите <b>«Привязать Telegram»</b> заново.", openAppMarkup)
 			}
 			return
 		}
 		if _, accUser, _, ok := db.GetTelegramLinkByChatID(chatID); ok {
-			sendTelegramMessage(token, chatID,
-				fmt.Sprintf("👋 С возвращением! Ваш аккаунт MusicMatch (@%s) уже привязан.\n\nНапишите название трека или исполнителя прямо сюда, чтобы скачать его, или отправьте трек с сайта.", accUser),
+			sendTelegramHTMLMessage(token, chatID,
+				fmt.Sprintf("🛡 <b>MusicMatch • Official</b>\n"+
+					"● Статус: <b>Подключён</b> (<code>@%s</code>)\n\n"+
+					"<blockquote>Напишите название любого трека или выберите раздел в меню ниже:</blockquote>", html.EscapeString(accUser)),
 				openAppMarkup,
 			)
 		} else {
-			sendTelegramMessage(token, chatID,
-				"👋 Привет! Я бот MusicMatch.\n\nЧтобы привязать аккаунт и получать треки в 1 клик, откройте Профиль в MusicMatch и нажмите «Привязать Telegram».\n\nТакже можете просто написать сюда название песни — я найду и пришлю её!",
+			sendTelegramHTMLMessage(token, chatID,
+				"🛡 <b>MusicMatch • Official</b>\n"+
+					"● Статус: <b>Ожидает привязки</b>\n\n"+
+					"<blockquote>Откройте <b>Профиль → Привязать Telegram</b> в приложении MusicMatch, чтобы синхронизировать плейлисты и любимые треки.</blockquote>\n\n"+
+					"Также вы уже сейчас можете написать сюда название любой песни — я найду и пришлю файл.",
 				openAppMarkup,
 			)
 		}
 
+	case text == "/playlists" || strings.HasPrefix(text, "/playlists@"):
+		handleTelegramPlaylistsMenu(token, chatID)
+
+	case text == "/likes" || strings.HasPrefix(text, "/likes@"):
+		handleTelegramLikesMenu(token, chatID)
+
+	case text == "/anime" || strings.HasPrefix(text, "/anime@"):
+		handleTelegramAnimeMenu(token, chatID)
+
 	case text == "/status" || strings.HasPrefix(text, "/status@"):
+		totalTracks, cachedTracks := db.GetCatalogStats()
 		if _, accUser, linkedAt, ok := db.GetTelegramLinkByChatID(chatID); ok {
-			sendTelegramMessage(token, chatID,
-				fmt.Sprintf("🔗 Привязанный аккаунт MusicMatch: @%s\nДата привязки: %s", accUser, linkedAt),
+			sendTelegramHTMLMessage(token, chatID,
+				fmt.Sprintf("🛡 <b>MusicMatch • Статус сервиса</b>\n\n"+
+					"• Аккаунт: <b>@%s</b> (● Подключён)\n"+
+					"• Дата привязки: <code>%s</code>\n"+
+					"• База треков: <code>%d</code> (в быстром кэше: <code>%d</code>)",
+					html.EscapeString(accUser), html.EscapeString(linkedAt), totalTracks, cachedTracks),
 				openAppMarkup,
 			)
 		} else {
-			sendTelegramMessage(token, chatID, "ℹ️ Telegram пока не привязан к аккаунту MusicMatch. Откройте Профиль в приложении и нажмите «Привязать Telegram».", openAppMarkup)
+			sendTelegramHTMLMessage(token, chatID,
+				fmt.Sprintf("🛡 <b>MusicMatch • Статус сервиса</b>\n\n"+
+					"• Аккаунт: <b>Не привязан</b>\n"+
+					"• База треков: <code>%d</code> (в быстром кэше: <code>%d</code>)\n\n"+
+					"Откройте <b>Профиль → Привязать Telegram</b> в приложении.", totalTracks, cachedTracks),
+				openAppMarkup,
+			)
 		}
 
 	case text == "/unlink" || strings.HasPrefix(text, "/unlink@"):
 		_ = db.DeleteTelegramLinkByChatID(chatID)
-		sendTelegramMessage(token, chatID, "🔌 Аккаунт MusicMatch отвязан от этого Telegram.", openAppMarkup)
+		sendTelegramHTMLMessage(token, chatID, "🔌 Аккаунт MusicMatch отвязан от этого Telegram.", openAppMarkup)
 
 	case text == "/help" || strings.HasPrefix(text, "/help@"):
-		sendTelegramMessage(token, chatID,
-			"🎧 Возможности бота MusicMatch:\n\n"+
-				"1. Отправляйте треки и плейлисты прямо с сайта или из Android-приложения — они прилетят сюда с обложкой и тегами.\n"+
-				"2. Напишите название трека или /search <название> — найду 5 вариантов, и по нажатию на кнопку пришлю аудио.\n"+
-				"3. /status — проверить привязанный аккаунт.\n"+
-				"4. /unlink — отвязать аккаунт.",
+		sendTelegramHTMLMessage(token, chatID,
+			"🛡 <b>MusicMatch • Official Bot — Справка</b>\n\n"+
+				"<b>Доступные команды:</b>\n"+
+				"• /playlists — ваши плейлисты с отправкой в 1 клик\n"+
+				"• /likes — ваши любимые треки\n"+
+				"• /anime — подборка аниме-опенингов\n"+
+				"• /search <i>название</i> — поиск и загрузка трека\n"+
+				"• /status — статус аккаунта и базы треков\n"+
+				"• /unlink — отвязать аккаунт\n\n"+
+				"<i>Совет: можно просто написать название песни или исполнителя без команд.</i>",
 			openAppMarkup,
 		)
 
@@ -432,8 +505,233 @@ func buildOpenAppMarkup() map[string]interface{} {
 					"url":  getPublicAppURL(),
 				},
 			},
+			{
+				{"text": "🎵 Мои плейлисты", "callback_data": "cmd:playlists"},
+				{"text": "❤️ Любимые", "callback_data": "cmd:likes"},
+			},
+			{
+				{"text": "🎌 Аниме Опенинги", "callback_data": "cmd:anime"},
+				{"text": "📊 Статус базы", "callback_data": "cmd:status"},
+			},
 		},
 	}
+}
+
+func sendTelegramHTMLMessage(token string, chatID int64, htmlText string, replyMarkup interface{}) {
+	payload := map[string]interface{}{
+		"chat_id":    chatID,
+		"text":       htmlText,
+		"parse_mode": "HTML",
+	}
+	if replyMarkup != nil {
+		payload["reply_markup"] = replyMarkup
+	}
+	body, _ := json.Marshal(payload)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Post(
+		telegramBotURL(token, "sendMessage"),
+		"application/json",
+		bytes.NewReader(body),
+	)
+	if err == nil {
+		resp.Body.Close()
+	}
+}
+
+func handleTelegramPlaylistsMenu(token string, chatID int64) {
+	userID, _, _, ok := db.GetTelegramLinkByChatID(chatID)
+	if !ok || userID == "" {
+		sendTelegramHTMLMessage(token, chatID, "ℹ️ Сначала привяжите аккаунт в приложении: <b>Профиль → Привязать Telegram</b>.", buildOpenAppMarkup())
+		return
+	}
+	if db.DB == nil {
+		return
+	}
+	rows, err := db.DB.Query(`SELECT id, name FROM playlists WHERE user_id = ? ORDER BY updated_at DESC LIMIT 8`, userID)
+	if err != nil {
+		sendTelegramHTMLMessage(token, chatID, "⚠️ Не удалось загрузить плейлисты.", nil)
+		return
+	}
+	type plRow struct {
+		id   string
+		name string
+	}
+	var list []plRow
+	for rows.Next() {
+		var r plRow
+		if rows.Scan(&r.id, &r.name) == nil && r.id != "" {
+			list = append(list, r)
+		}
+	}
+	rows.Close()
+
+	if len(list) == 0 {
+		sendTelegramHTMLMessage(token, chatID, "🎵 У вас пока нет сохранённых плейлистов.\nПопросите AI-бота на сайте собрать подборку или создайте свой плейлист!", buildOpenAppMarkup())
+		return
+	}
+
+	var kb [][]map[string]string
+	for _, pl := range list {
+		cnt := len(loadPlaylistTracks(pl.id))
+		label := fmt.Sprintf("📥 %s (%d трек.)", pl.name, cnt)
+		if len([]rune(label)) > 52 {
+			runes := []rune(label)
+			label = string(runes[:49]) + "..."
+		}
+		kb = append(kb, []map[string]string{
+			{"text": label, "callback_data": "pl:" + pl.id},
+		})
+	}
+	sendTelegramHTMLMessage(token, chatID, "🎵 <b>Ваши плейлисты MusicMatch</b>\nВыберите плейлист, чтобы получить треки сюда:", map[string]interface{}{
+		"inline_keyboard": kb,
+	})
+}
+
+func handleTelegramSendPlaylistByID(ctx context.Context, token string, chatID int64, playlistID string) {
+	userID, _, _, ok := db.GetTelegramLinkByChatID(chatID)
+	if !ok || userID == "" {
+		sendTelegramHTMLMessage(token, chatID, "ℹ️ Аккаунт не привязан.", nil)
+		return
+	}
+	pl, owned := loadOwnedPlaylist(playlistID, userID)
+	if !owned || pl == nil || len(pl.Tracks) == 0 {
+		sendTelegramHTMLMessage(token, chatID, "⚠️ Плейлист не найден или пуст.", nil)
+		return
+	}
+	var items []telegramTrackPayload
+	for _, t := range pl.Tracks {
+		vid := strings.TrimSpace(t.VideoID)
+		if vid == "" {
+			vid = strings.TrimSpace(t.ID)
+		}
+		if vid == "" {
+			continue
+		}
+		items = append(items, telegramTrackPayload{
+			VideoID:         vid,
+			Title:           t.Title,
+			Artist:          t.Artist,
+			ThumbnailURL:    t.ThumbnailURL,
+			DurationSeconds: t.DurationSeconds,
+		})
+		if len(items) >= 10 {
+			break
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	sendTelegramHTMLMessage(token, chatID, fmt.Sprintf("🎶 Плейлист <b>«%s»</b> (%d трек.): начинаю отправку...", html.EscapeString(pl.Name), len(items)), nil)
+	sent := 0
+	for _, item := range items {
+		if _, _, err := deliverTrackToTelegramChat(ctx, token, chatID, item); err == nil {
+			sent++
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if sent == 0 {
+		sendTelegramHTMLMessage(token, chatID, fmt.Sprintf("⚠️ Не удалось отправить треки из «%s».", html.EscapeString(pl.Name)), nil)
+	}
+}
+
+func handleTelegramLikesMenu(token string, chatID int64) {
+	userID, _, _, ok := db.GetTelegramLinkByChatID(chatID)
+	if !ok || userID == "" {
+		sendTelegramHTMLMessage(token, chatID, "ℹ️ Сначала привяжите аккаунт в приложении: <b>Профиль → Привязать Telegram</b>.", buildOpenAppMarkup())
+		return
+	}
+	if db.DB == nil {
+		return
+	}
+	rows, err := db.DB.Query(`SELECT track_json FROM liked_tracks WHERE user_id = ? ORDER BY created_at DESC LIMIT 6`, userID)
+	if err != nil {
+		return
+	}
+	var items []telegramTrackPayload
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil {
+			var t struct {
+				ID              string `json:"id"`
+				VideoID         string `json:"videoId"`
+				Title           string `json:"title"`
+				Artist          string `json:"artist"`
+				ThumbnailURL    string `json:"thumbnailUrl"`
+				DurationSeconds int    `json:"duration_seconds"`
+			}
+			if json.Unmarshal([]byte(raw), &t) == nil {
+				vid := strings.TrimSpace(t.VideoID)
+				if vid == "" {
+					vid = strings.TrimSpace(t.ID)
+				}
+				if vid != "" {
+					items = append(items, telegramTrackPayload{
+						VideoID:         vid,
+						Title:           t.Title,
+						Artist:          t.Artist,
+						ThumbnailURL:    t.ThumbnailURL,
+						DurationSeconds: t.DurationSeconds,
+					})
+				}
+			}
+		}
+	}
+	rows.Close()
+
+	if len(items) == 0 {
+		sendTelegramHTMLMessage(token, chatID, "❤️ В «Любимых» пока пусто. Поставьте ❤️ понравившимся трекам на сайте!", buildOpenAppMarkup())
+		return
+	}
+
+	var kb [][]map[string]string
+	now := time.Now()
+	tgSearchMu.Lock()
+	for _, it := range items {
+		tgSearchCache[it.VideoID] = tgCachedSearchItem{track: it, expiresAt: now.Add(30 * time.Minute)}
+		label := fmt.Sprintf("❤️ %s — %s", it.Artist, it.Title)
+		if len([]rune(label)) > 55 {
+			runes := []rune(label)
+			label = string(runes[:52]) + "..."
+		}
+		kb = append(kb, []map[string]string{{"text": label, "callback_data": "dl:" + it.VideoID}})
+	}
+	tgSearchMu.Unlock()
+
+	sendTelegramHTMLMessage(token, chatID, "❤️ <b>Ваши любимые треки</b>\nНажмите на трек для загрузки:", map[string]interface{}{
+		"inline_keyboard": kb,
+	})
+}
+
+func handleTelegramAnimeMenu(token string, chatID int64) {
+	rows := db.GetCatalogTracksBySource("anime", 6)
+	if len(rows) == 0 {
+		sendTelegramHTMLMessage(token, chatID, "🎌 Каталог аниме-опенингов сейчас обновляется, попробуйте через минуту.", nil)
+		return
+	}
+	var kb [][]map[string]string
+	now := time.Now()
+	tgSearchMu.Lock()
+	for _, r := range rows {
+		it := telegramTrackPayload{
+			VideoID:         r.VideoID,
+			Title:           r.Title,
+			Artist:          r.Artist,
+			ThumbnailURL:    r.ThumbnailURL,
+			DurationSeconds: r.DurationSeconds,
+		}
+		tgSearchCache[r.VideoID] = tgCachedSearchItem{track: it, expiresAt: now.Add(30 * time.Minute)}
+		label := fmt.Sprintf("🎌 %s — %s", r.Artist, r.Title)
+		if len([]rune(label)) > 55 {
+			runes := []rune(label)
+			label = string(runes[:52]) + "..."
+		}
+		kb = append(kb, []map[string]string{{"text": label, "callback_data": "dl:" + r.VideoID}})
+	}
+	tgSearchMu.Unlock()
+
+	sendTelegramHTMLMessage(token, chatID, "🎌 <b>Топ Аниме Опенингов • MusicMatch</b>\nНажмите на трек, чтобы получить файл:", map[string]interface{}{
+		"inline_keyboard": kb,
+	})
 }
 
 func sendTelegramMessage(token string, chatID int64, text string, replyMarkup interface{}) {
