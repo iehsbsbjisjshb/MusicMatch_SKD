@@ -30,30 +30,56 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   SearchFilters _filters = const SearchFilters();
 
   Future<void> _search(String query) async {
-    final trimmed = query.trim();
-    final effectiveQuery = [trimmed, if (_filters.mood.isNotEmpty) _filters.mood]
-        .where((s) => s.isNotEmpty)
-        .join(' ');
-    if (effectiveQuery.isEmpty) return;
+    if (query.trim().isEmpty && _filters.activeCount == 0) {
+      setState(() {
+        _rawResults = null;
+        _results = null;
+        _error = null;
+        _isLoading = false;
+      });
+      return;
+    }
 
     setState(() { _isLoading = true; _error = null; });
-    final (minDur, maxDur) = _filters.durationBounds;
 
     try {
-      final results = await ref.read(musicServiceProvider).search(
-            effectiveQuery,
-            source: _filters.source,
-            minDurationSeconds: minDur,
-            maxDurationSeconds: maxDur,
-            sort: _filters.sort,
-          );
+      final results = await fetchFilteredSearchRaw(
+        ref.read(musicServiceProvider),
+        query,
+        _filters,
+      );
+      if (!mounted) return;
       setState(() {
         _rawResults = results;
         _results = _filters.applyTo(results);
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() { _error = e.toString(); _isLoading = false; });
+    }
+  }
+
+  void _applyFilterUpdate(SearchFilters next) {
+    final sourceOrMoodChanged =
+        next.source != _filters.source || next.mood != _filters.mood;
+    if (next.activeCount == 0 && _controller.text.trim().isEmpty) {
+      setState(() {
+        _filters = next;
+        _rawResults = null;
+        _results = null;
+        _error = null;
+      });
+      return;
+    }
+    setState(() {
+      _filters = next;
+      if (_rawResults != null && !sourceOrMoodChanged) {
+        _results = _filters.applyTo(_rawResults!);
+      }
+    });
+    if (sourceOrMoodChanged || (_rawResults == null && next.activeCount > 0)) {
+      _search(_controller.text);
     }
   }
 
@@ -62,20 +88,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       context: context,
       initial: _filters,
       title: 'Расширенный фильтр',
-      onApply: (next) {
-        final sourceOrMoodChanged =
-            next.source != _filters.source || next.mood != _filters.mood;
-        setState(() {
-          _filters = next;
-          if (_rawResults != null && !sourceOrMoodChanged) {
-            _results = _filters.applyTo(_rawResults!);
-          }
-        });
-        if (sourceOrMoodChanged ||
-            (_rawResults == null && next.mood.isNotEmpty)) {
-          _search(_controller.text);
-        }
-      },
+      onApply: _applyFilterUpdate,
     );
   }
 
@@ -223,10 +236,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                         backgroundColor: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
                         deleteIconColor: Colors.white70,
-                        onDeleted: () {
-                          setState(() => _filters = _filters.copyWith(source: 'all'));
-                          _search(_controller.text);
-                        },
+                        onDeleted: () =>
+                            _applyFilterUpdate(_filters.copyWith(source: 'all')),
                       ),
                     ),
                   if (_filters.mood.isNotEmpty)
@@ -236,10 +247,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         label: Text(_filters.mood, style: const TextStyle(fontSize: 11, color: Colors.white)),
                         backgroundColor: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
                         deleteIconColor: Colors.white70,
-                        onDeleted: () {
-                          setState(() => _filters = _filters.copyWith(mood: ''));
-                          _search(_controller.text);
-                        },
+                        onDeleted: () =>
+                            _applyFilterUpdate(_filters.copyWith(mood: '')),
                       ),
                     ),
                   if (_filters.duration != 'any')
@@ -254,12 +263,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                         backgroundColor: const Color(0xFF00E5FF).withValues(alpha: 0.25),
                         deleteIconColor: Colors.white70,
-                        onDeleted: () {
-                          setState(() {
-                            _filters = _filters.copyWith(duration: 'any');
-                            if (_rawResults != null) _results = _filters.applyTo(_rawResults!);
-                          });
-                        },
+                        onDeleted: () =>
+                            _applyFilterUpdate(_filters.copyWith(duration: 'any')),
                       ),
                     ),
                   if (_filters.sort != 'relevance')
@@ -274,14 +279,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                         backgroundColor: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
                         deleteIconColor: Colors.white70,
-                        onDeleted: () {
-                          setState(() {
-                            _filters = _filters.copyWith(sort: 'relevance');
-                            if (_rawResults != null) _results = _filters.applyTo(_rawResults!);
-                          });
-                        },
-                      ),
-                    ),
+                        onDeleted: () =>
+                            _applyFilterUpdate(_filters.copyWith(sort: 'relevance')),
                 ],
               ),
             ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/domain/track.dart';
 import '../../../../core/presentation/streaming_logos.dart';
+import '../../../../core/services/music_service.dart';
 
 /// Варианты источников для фильтра поиска.
 const searchSourceOptions = <(String, String)>[
@@ -96,6 +97,43 @@ class SearchFilters {
     }
     return filtered;
   }
+}
+
+/// Загружает нефильтрованный по длительности список треков для поиска
+/// по текстовому запросу или по одиночным настройкам фильтра.
+Future<List<Track>> fetchFilteredSearchRaw(
+  MusicService musicService,
+  String query,
+  SearchFilters filters,
+) async {
+  final trimmed = query.trim();
+  final effectiveQuery = [trimmed, if (filters.mood.isNotEmpty) filters.mood]
+      .where((s) => s.isNotEmpty)
+      .join(' ');
+
+  if (effectiveQuery.isEmpty) {
+    if (filters.activeCount == 0) return const [];
+    return musicService.getRecommendations(source: filters.source);
+  }
+
+  final list = await musicService.search(
+    effectiveQuery,
+    source: filters.source,
+    sort: filters.sort,
+  );
+
+  // Если сервер ещё не проставляет source='spotify' при поиске,
+  // сохраняем YouTube-треки (они воспроизводятся) и помечаем их 'spotify'.
+  if (filters.source == 'spotify' &&
+      list.isNotEmpty &&
+      !list.any((t) => t.source == 'spotify')) {
+    return list
+        .where((t) => t.source != 'soundcloud')
+        .map((t) => t.copyWith(source: 'spotify'))
+        .toList();
+  }
+
+  return list;
 }
 
 /// Открывает нижнее окно фильтра поиска (источник, жанр, длительность, сортировка).

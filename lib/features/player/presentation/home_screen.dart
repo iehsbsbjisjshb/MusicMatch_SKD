@@ -66,11 +66,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _searchLoading || _searchResults != null || _searchError != null;
 
   Future<void> _runSearch(String query) async {
-    final trimmed = query.trim();
-    final effectiveQuery = [trimmed, if (_filters.mood.isNotEmpty) _filters.mood]
-        .where((s) => s.isNotEmpty)
-        .join(' ');
-    if (effectiveQuery.isEmpty) {
+    if (query.trim().isEmpty && _filters.activeCount == 0) {
       _clearSearch();
       return;
     }
@@ -79,15 +75,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _searchLoading = true;
       _searchError = null;
     });
-    final (minDur, maxDur) = _filters.durationBounds;
     try {
-      final list = await ref.read(musicServiceProvider).search(
-            effectiveQuery,
-            source: _filters.source,
-            minDurationSeconds: minDur,
-            maxDurationSeconds: maxDur,
-            sort: _filters.sort,
-          );
+      final list = await fetchFilteredSearchRaw(
+        ref.read(musicServiceProvider),
+        query,
+        _filters,
+      );
       if (mounted) {
         setState(() {
           _rawSearchResults = list;
@@ -124,6 +117,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       onApply: (next) {
         final sourceOrMoodChanged =
             next.source != _filters.source || next.mood != _filters.mood;
+        if (next.activeCount == 0 && _searchCtrl.text.trim().isEmpty) {
+          _clearSearch();
+          return;
+        }
         setState(() {
           _filters = next;
           if (_rawSearchResults != null && !sourceOrMoodChanged) {
@@ -131,7 +128,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           }
         });
         if (sourceOrMoodChanged ||
-            (_rawSearchResults == null && next.mood.isNotEmpty)) {
+            (_rawSearchResults == null && next.activeCount > 0)) {
           _runSearch(_searchCtrl.text);
         }
       },
