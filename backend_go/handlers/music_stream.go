@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"musicmatch-backend/db"
-	"musicmatch-backend/models"
 )
 
 var youtubeBotBlockedUntil int64
