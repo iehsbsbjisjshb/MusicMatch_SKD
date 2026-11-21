@@ -745,6 +745,8 @@ func getStreamProxyURL() string {
 }
 
 func applyStreamProxyTransport(rawProxy string) {
+	// При смене или сбросе прокси сразу сбрасываем 2-часовой флаг анти-бот блокировки YouTube
+	atomic.StoreInt64(&youtubeBotBlockedUntil, 0)
 	tr, ok := audioProxyClient.Transport.(*http.Transport)
 	if !ok {
 		return
