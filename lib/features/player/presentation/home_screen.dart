@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/domain/track.dart';
+import '../../../core/presentation/app_toast.dart';
 import '../../../core/presentation/music_animations.dart';
 import '../../../core/presentation/streaming_logos.dart';
 import '../../../core/services/music_service.dart';
@@ -183,6 +184,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: OutlinedButton(
+              onPressed: () => AppToast.show(context, 'Тест'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: const Color(0xFF7C4DFF).withValues(alpha: 0.22),
+                side: BorderSide(color: const Color(0xFF00E5FF).withValues(alpha: 0.55)),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 30),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              child: const Text(
+                'Тест',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
           Consumer(builder: (context, ref, _) {
             final user = ref.watch(authUserProvider);
             return PopupMenuButton<String>(
