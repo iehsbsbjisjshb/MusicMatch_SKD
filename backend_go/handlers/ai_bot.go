@@ -347,6 +347,179 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 	return out
 }
 
+func splitAPIKeys(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		k := strings.TrimSpace(part)
+		if k != "" {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func requestDirectGeminiReply(ctx context.Context, apiKey, sysPrompt, userText string, history []aiHistoryItem) (string, error) {
+	type geminiPart struct {
+		Text string `json:"text"`
+	}
+	type geminiContent struct {
+		Role  string       `json:"role,omitempty"`
+		Parts []geminiPart `json:"parts"`
+	}
+
+	var contents []geminiContent
+	for _, h := range history {
+		txt := strings.TrimSpace(h.Text)
+		if txt == "" {
+			continue
+		}
+		role := "user"
+		if h.Role == "model" || h.Role == "assistant" || h.Role == "bot" {
+			role = "model"
+		}
+		contents = append(contents, geminiContent{
+			Role:  role,
+			Parts: []geminiPart{{Text: txt}},
+		})
+	}
+	contents = append(contents, geminiContent{
+		Role:  "user",
+		Parts: []geminiPart{{Text: userText}},
+	})
+
+	modelsToTry := []string{
+		"gemini-3.6-flash",
+		"gemini-3.8-flash",
+		"gemini-3.5-flash-lite",
+		"gemini-3.5-flash",
+	}
+
+	var lastErr error
+	for _, modelName := range modelsToTry {
+		payload := map[string]interface{}{
+			"systemInstruction": map[string]interface{}{
+				"parts": []map[string]string{{"text": sysPrompt}},
+			},
+			"contents": contents,
+			"generationConfig": map[string]interface{}{
+				"temperature":     0.75,
+				"maxOutputTokens": 900,
+				"thinkingConfig": map[string]interface{}{
+					"thinkingBudget": 0,
+				},
+			},
+		}
+		rawJSON, _ := json.Marshal(payload)
+		mCtx, cancel := context.WithTimeout(ctx, 14*time.Second)
+		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKey)
+		req, err := http.NewRequestWithContext(mCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		resp, err := aiProxyClient.Do(req)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+		resp.Body.Close()
+		cancel()
+
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("gemini %s status %d: %s", modelName, resp.StatusCode, string(bodyBytes))
+			continue
+		}
+		var parsed struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(bodyBytes, &parsed); err == nil && len(parsed.Candidates) > 0 {
+			var sb strings.Builder
+			for _, p := range parsed.Candidates[0].Content.Parts {
+				sb.WriteString(p.Text)
+			}
+			ans := strings.TrimSpace(sb.String())
+			if ans != "" {
+				return ans, nil
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("gemini returned empty response")
+	}
+	return "", lastErr
+}
+
+func requestOpenAICompatibleReply(ctx context.Context, endpoint, apiKey, modelName, sysPrompt, userText string, history []aiHistoryItem) (string, error) {
+	type msg struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	msgs := []msg{{Role: "system", Content: sysPrompt}}
+	for _, h := range history {
+		txt := strings.TrimSpace(h.Text)
+		if txt == "" {
+			continue
+		}
+		role := "user"
+		if h.Role == "model" || h.Role == "assistant" || h.Role == "bot" {
+			role = "assistant"
+		}
+		msgs = append(msgs, msg{Role: role, Content: txt})
+	}
+	msgs = append(msgs, msg{Role: "user", Content: userText})
+
+	payload := map[string]interface{}{
+		"model":       modelName,
+		"messages":    msgs,
+		"temperature": 0.75,
+		"max_tokens":  900,
+	}
+	rawJSON, _ := json.Marshal(payload)
+	mCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(mCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp, err := aiProxyClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("openai-compat status %d: %s", resp.StatusCode, string(bodyBytes))
+	}
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(bodyBytes, &parsed); err == nil && len(parsed.Choices) > 0 {
+		ans := strings.TrimSpace(parsed.Choices[0].Message.Content)
+		if ans != "" {
+			return ans, nil
+		}
+	}
+	return "", fmt.Errorf("empty openai-compat response")
+}
+
 func requestAIReply(ctx context.Context, userText string, history []aiHistoryItem, userContext string) (string, error) {
 	proxyURL := getAIProxyURL()
 	sysPrompt := `Ты — MusicMatch Bot, умный музыкальный AI-ассистент внутри приложения MusicMatch с реальными правами управления приложением.
@@ -372,6 +545,28 @@ func requestAIReply(ctx context.Context, userText string, history []aiHistoryIte
 
 	if strings.TrimSpace(userContext) != "" {
 		sysPrompt += "\n\nДанные текущего пользователя в MusicMatch:\n" + userContext
+	}
+
+	// Если AI_PROXY_URL не переопределён тестом, сначала используем прямые быстрые ключи (GROQ_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY)
+	customProxy := strings.TrimSpace(os.Getenv("AI_PROXY_URL"))
+	if customProxy == "" || customProxy == defaultAIProxyURL {
+		for _, groqKey := range splitAPIKeys(os.Getenv("GROQ_API_KEY")) {
+			if ans, err := requestOpenAICompatibleReply(ctx, "https://api.groq.com/openai/v1/chat/completions", groqKey, "llama-3.3-70b-versatile", sysPrompt, userText, history); err == nil && ans != "" {
+				return ans, nil
+			}
+		}
+		for _, gemKey := range splitAPIKeys(os.Getenv("GEMINI_API_KEY")) {
+			if ans, err := requestDirectGeminiReply(ctx, gemKey, sysPrompt, userText, history); err == nil && ans != "" {
+				return ans, nil
+			} else if err != nil {
+				log.Printf("[AI Bot] Gemini direct key err: %v", err)
+			}
+		}
+		for _, orKey := range splitAPIKeys(os.Getenv("OPENROUTER_API_KEY")) {
+			if ans, err := requestOpenAICompatibleReply(ctx, "https://openrouter.ai/api/v1/chat/completions", orKey, "meta-llama/llama-3.3-70b-instruct:free", sysPrompt, userText, history); err == nil && ans != "" {
+				return ans, nil
+			}
+		}
 	}
 
 	reqBody := aiProxyRequest{
@@ -424,6 +619,12 @@ func resolveTrackForBot(query string) (models.Track, bool) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return models.Track{}, false
+	}
+	if localRows := db.SearchLocalTrackCatalog(q, "all", 1); len(localRows) > 0 {
+		trs := catalogRowsToTracks(localRows)
+		if len(trs) > 0 {
+			return trs[0], true
+		}
 	}
 	tracks, err := searchYouTubeMusic(q, 1)
 	if err != nil || len(tracks) == 0 {
