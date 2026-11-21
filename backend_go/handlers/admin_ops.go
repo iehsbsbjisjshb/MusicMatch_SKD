@@ -147,31 +147,47 @@ func AdminConfigHandler(w http.ResponseWriter, r *http.Request) {
 		if orVal == "" {
 			orVal = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
 		}
+		cookiesVal := db.GetAdminSetting("YOUTUBE_COOKIES")
+		if cookiesVal == "" {
+			cookiesVal = strings.TrimSpace(os.Getenv("YOUTUBE_COOKIES"))
+		}
+		cookiesLines := 0
+		if cookiesVal != "" {
+			for _, ln := range strings.Split(cookiesVal, "\n") {
+				ln = strings.TrimSpace(ln)
+				if ln != "" && !strings.HasPrefix(ln, "#") {
+					cookiesLines++
+				}
+			}
+		}
 
 		activeCnt, cooldownCnt, deadCnt := getProxyHealthCounts()
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"stream_proxy_configured": len(proxyList) > 0,
-			"stream_proxy_count":      len(proxyList),
-			"stream_proxy_active":     activeCnt,
-			"stream_proxy_cooldown":   cooldownCnt,
-			"stream_proxy_dead":       deadCnt,
-			"stream_proxy_preview":    maskSecretPreview(proxyVal),
-			"gemini_configured":       gemVal != "",
-			"gemini_preview":          maskSecretPreview(gemVal),
-			"groq_configured":         groqVal != "",
-			"groq_preview":            maskSecretPreview(groqVal),
-			"openrouter_configured":   orVal != "",
-			"openrouter_preview":      maskSecretPreview(orVal),
+			"stream_proxy_configured":    len(proxyList) > 0,
+			"stream_proxy_count":         len(proxyList),
+			"stream_proxy_active":        activeCnt,
+			"stream_proxy_cooldown":      cooldownCnt,
+			"stream_proxy_dead":          deadCnt,
+			"stream_proxy_preview":       maskSecretPreview(proxyVal),
+			"youtube_cookies_configured": cookiesVal != "",
+			"youtube_cookies_lines":      cookiesLines,
+			"gemini_configured":          gemVal != "",
+			"gemini_preview":             maskSecretPreview(gemVal),
+			"groq_configured":            groqVal != "",
+			"groq_preview":               maskSecretPreview(groqVal),
+			"openrouter_configured":      orVal != "",
+			"openrouter_preview":         maskSecretPreview(orVal),
 		})
 
 	case http.MethodPost:
 		var req struct {
 			StreamProxyURL   *string `json:"stream_proxy_url"`
+			YouTubeCookies   *string `json:"youtube_cookies"`
 			GeminiAPIKey     *string `json:"gemini_api_key"`
 			GroqAPIKey       *string `json:"groq_api_key"`
 			OpenRouterAPIKey *string `json:"openrouter_api_key"`
 		}
-		if err := decodeJSONLimited(w, r, &req, 16*1024); err != nil {
+		if err := decodeJSONLimited(w, r, &req, 256*1024); err != nil {
 			sendJSONError(w, "Неверный JSON", http.StatusBadRequest)
 			return
 		}
@@ -183,6 +199,15 @@ func AdminConfigHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			applyStreamProxyTransport(val)
 			log.Printf("[Admin] %s обновил STREAM_PROXY_URL (configured=%v)", callerID, val != "")
+		}
+		if req.YouTubeCookies != nil {
+			val := strings.TrimSpace(*req.YouTubeCookies)
+			if err := db.SetAdminSetting("YOUTUBE_COOKIES", val); err != nil {
+				sendJSONError(w, "Ошибка сохранения YouTube cookies", http.StatusInternalServerError)
+				return
+			}
+			syncYouTubeCookiesFile(val)
+			log.Printf("[Admin] %s обновил YOUTUBE_COOKIES (configured=%v)", callerID, val != "")
 		}
 		if req.GeminiAPIKey != nil {
 			_ = db.SetAdminSetting("GEMINI_API_KEY", strings.TrimSpace(*req.GeminiAPIKey))

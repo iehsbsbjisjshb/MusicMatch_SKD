@@ -177,11 +177,19 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 			return "", c.err
 		}
 
+		cookiesFile := getYouTubeCookiesFile()
+		clientArgs := "youtube:player_client=tv,android_vr,web_safari"
+		if cookiesFile != "" {
+			clientArgs = "youtube:player_client=web_safari,tv,mweb"
+		}
 		ytArgs := []string{
 			"--no-playlist",
 			"--no-warnings",
 			"-f", "140/251/ba/b",
-			"--extractor-args", "youtube:player_client=tv,android_vr,web_safari",
+			"--extractor-args", clientArgs,
+		}
+		if cookiesFile != "" {
+			ytArgs = append(ytArgs, "--cookies", cookiesFile)
 		}
 		if usedProxy != "" {
 			ytArgs = append(ytArgs, "--proxy", usedProxy)
@@ -513,6 +521,11 @@ func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 		}
 		if proxyURL := getStreamProxyURL(); proxyURL != "" {
 			args = append(args, "--proxy", proxyURL)
+		}
+		if strings.HasPrefix(ytdlpTarget, "http") {
+			if cookiesFile := getYouTubeCookiesFile(); cookiesFile != "" {
+				args = append(args, "--cookies", cookiesFile)
+			}
 		}
 		if strings.HasPrefix(ytdlpTarget, "scsearch") {
 			args = append(args, "--match-filter", "duration > 35 & duration < 600")

@@ -1023,6 +1023,47 @@ func applyStreamProxyTransport(rawProxy string) {
 	refreshProxyTransportFromList(list)
 }
 
+var ytCookiesMu sync.Mutex
+
+func getYouTubeCookiesPath() string {
+	return filepath.Join(filepath.Dir(getAudioCacheDir()), "yt_cookies.txt")
+}
+
+func syncYouTubeCookiesFile(raw string) {
+	atomic.StoreInt64(&youtubeBotBlockedUntil, 0)
+	ytCookiesMu.Lock()
+	defer ytCookiesMu.Unlock()
+
+	p := getYouTubeCookiesPath()
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		_ = os.Remove(p)
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0755)
+	_ = os.WriteFile(p, []byte(trimmed+"\n"), 0600)
+}
+
+func getYouTubeCookiesFile() string {
+	raw := db.GetAdminSetting("YOUTUBE_COOKIES")
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("YOUTUBE_COOKIES"))
+	}
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	p := getYouTubeCookiesPath()
+	ytCookiesMu.Lock()
+	defer ytCookiesMu.Unlock()
+	if fi, err := os.Stat(p); err != nil || fi.Size() == 0 {
+		_ = os.MkdirAll(filepath.Dir(p), 0755)
+		if err := os.WriteFile(p, []byte(strings.TrimSpace(raw)+"\n"), 0600); err != nil {
+			return ""
+		}
+	}
+	return p
+}
+
 func refreshAllFeedsNow() {
 	homeFeedCacheMu.Lock()
 	for k, v := range homeFeedCache {

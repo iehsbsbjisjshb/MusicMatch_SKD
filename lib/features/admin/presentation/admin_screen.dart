@@ -59,6 +59,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
 
   // Runtime config & broadcast
   final TextEditingController _proxyCtrl = TextEditingController();
+  final TextEditingController _ytCookiesCtrl = TextEditingController();
   final TextEditingController _geminiKeyCtrl = TextEditingController();
   final TextEditingController _groqKeyCtrl = TextEditingController();
   final TextEditingController _openRouterKeyCtrl = TextEditingController();
@@ -92,6 +93,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
     _dbSearchCtrl.dispose();
     _logSearchCtrl.dispose();
     _proxyCtrl.dispose();
+    _ytCookiesCtrl.dispose();
     _geminiKeyCtrl.dispose();
     _groqKeyCtrl.dispose();
     _openRouterKeyCtrl.dispose();
@@ -489,7 +491,10 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
     try {
       final payload = <String, dynamic>{};
       if (_proxyCtrl.text.trim().isNotEmpty) {
-        payload['STREAM_PROXY_URL'] = _proxyCtrl.text.trim();
+        payload['stream_proxy_url'] = _proxyCtrl.text.trim();
+      }
+      if (_ytCookiesCtrl.text.trim().isNotEmpty) {
+        payload['youtube_cookies'] = _ytCookiesCtrl.text.trim();
       }
       if (_geminiKeyCtrl.text.trim().isNotEmpty) {
         payload['GEMINI_API_KEY'] = _geminiKeyCtrl.text.trim();
@@ -506,6 +511,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
       }
       await _buildDio().post('/admin/config', data: payload, options: _adminOptions());
       _proxyCtrl.clear();
+      _ytCookiesCtrl.clear();
       _geminiKeyCtrl.clear();
       _groqKeyCtrl.clear();
       _openRouterKeyCtrl.clear();
@@ -523,13 +529,27 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
     try {
       await _buildDio().post(
         '/admin/config',
-        data: {'STREAM_PROXY_URL': ''},
+        data: {'stream_proxy_url': ''},
         options: _adminOptions(),
       );
       await _loadConfig();
       if (mounted) AppToast.show(context, 'Прокси отключён', type: AppToastType.success);
     } catch (_) {
       if (mounted) AppToast.error(context, 'Ошибка сброса прокси');
+    }
+  }
+
+  Future<void> _clearYouTubeCookies() async {
+    try {
+      await _buildDio().post(
+        '/admin/config',
+        data: {'youtube_cookies': ''},
+        options: _adminOptions(),
+      );
+      await _loadConfig();
+      if (mounted) AppToast.show(context, 'YouTube Cookies очищены', type: AppToastType.success);
+    } catch (_) {
+      if (mounted) AppToast.error(context, 'Ошибка сброса cookies');
     }
   }
 
@@ -1215,6 +1235,22 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                 runSpacing: 6,
                 children: [
                   statusBadge('Proxy', 'stream_proxy'),
+                  Chip(
+                    backgroundColor: _configStatus['youtube_cookies_configured'] == true
+                        ? const Color(0xFF10B981).withValues(alpha: 0.18)
+                        : Colors.white.withValues(alpha: 0.06),
+                    label: Text(
+                      _configStatus['youtube_cookies_configured'] == true
+                          ? 'YT Cookies: ${_configStatus['youtube_cookies_lines'] ?? 0} строк'
+                          : 'YT Cookies: не заданы',
+                      style: TextStyle(
+                        color: _configStatus['youtube_cookies_configured'] == true
+                            ? const Color(0xFF10B981)
+                            : Colors.white54,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
                   statusBadge('Gemini', 'gemini'),
                   statusBadge('Groq', 'groq'),
                   statusBadge('OpenRouter', 'openrouter'),
@@ -1230,6 +1266,22 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                   labelText: 'STREAM_PROXY_URL (можно несколько — каждый с новой строки или через запятую)',
                   hintText: 'http://user:pass@ip1:port\nhttp://user:pass@ip2:port',
                   hintStyle: const TextStyle(color: Colors.white24, fontSize: 11.5),
+                  labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.05),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _ytCookiesCtrl,
+                minLines: 2,
+                maxLines: 5,
+                style: const TextStyle(color: Colors.white, fontSize: 12),
+                decoration: InputDecoration(
+                  labelText: 'YOUTUBE_COOKIES (вставьте содержимое cookies.txt от запасного аккаунта)',
+                  hintText: '# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t...',
+                  hintStyle: const TextStyle(color: Colors.white24, fontSize: 11),
                   labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
                   filled: true,
                   fillColor: Colors.white.withValues(alpha: 0.05),
@@ -1295,6 +1347,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
                     ),
                     onPressed: _clearProxy,
                     child: const Text('Сбросить прокси', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.redAccent,
+                      side: const BorderSide(color: Colors.redAccent),
+                    ),
+                    onPressed: _clearYouTubeCookies,
+                    child: const Text('Сбросить cookies', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),
