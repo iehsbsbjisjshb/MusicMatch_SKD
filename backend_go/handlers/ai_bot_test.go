@@ -68,6 +68,35 @@ func TestExtractPlainChatTextAndDirectives(t *testing.T) {
 	}
 }
 
+func TestParseExtendedAIDirectives(t *testing.T) {
+	raw := `Собрал 100 опенингов и обновил вкусы!
+[PLAYLIST_BULK: 100 Аниме Опенингов | Топ аниме | anime | 100]
+[ADD_TO_PLAYLIST: Ночной вайб | Kenshi Yonezu - KICK BACK ; YOASOBI - Idol]
+[PLAY_QUEUE: soundcloud | 30]
+[LIKE: TK - Unravel]
+[SET_PREFS: жанры=Anime,Phonk | артисты=YOASOBI,Kordhell]`
+
+	d := parseAIDirectives(raw)
+	if d.CleanText != "Собрал 100 опенингов и обновил вкусы!" {
+		t.Fatalf("unexpected clean text: %q", d.CleanText)
+	}
+	if d.BulkPlaylist == nil || d.BulkPlaylist.Count != 100 || d.BulkPlaylist.SourceOrQ != "anime" {
+		t.Fatalf("unexpected BulkPlaylist: %+v", d.BulkPlaylist)
+	}
+	if d.AddToPlaylist == nil || d.AddToPlaylist.PlaylistName != "Ночной вайб" || len(d.AddToPlaylist.TrackQueries) != 2 {
+		t.Fatalf("unexpected AddToPlaylist: %+v", d.AddToPlaylist)
+	}
+	if d.PlayQueue == nil || d.PlayQueue.SourceOrQ != "soundcloud" || d.PlayQueue.Count != 30 {
+		t.Fatalf("unexpected PlayQueue: %+v", d.PlayQueue)
+	}
+	if len(d.LikeQueries) != 1 || d.LikeQueries[0] != "TK - Unravel" {
+		t.Fatalf("unexpected LikeQueries: %+v", d.LikeQueries)
+	}
+	if d.SetPrefs == nil || len(d.SetPrefs.Genres) != 2 || len(d.SetPrefs.Artists) != 2 {
+		t.Fatalf("unexpected SetPrefs: %+v", d.SetPrefs)
+	}
+}
+
 func TestRequestAIReplyAgainstMockWorker(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Worker-Secret") != "test-secret-123" {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,14 +23,19 @@ import (
 const defaultAIProxyURL = "https://ai-proxy.iehsbsbjisjshbb.workers.dev/"
 
 var (
-	aiProxyClient = &http.Client{Timeout: 35 * time.Second}
-	trackMarkerRe = regexp.MustCompile(`(?i)\[TRACK:\s*([^\]]+)\]`)
-	playlistTagRe = regexp.MustCompile(`(?is)\[PLAYLIST:\s*([^\]]+)\]`)
-	playTagRe     = regexp.MustCompile(`(?is)\[PLAY:\s*([^\]]+)\]`)
-	controlTagRe  = regexp.MustCompile(`(?is)\[CONTROL:\s*([^\]]+)\]`)
-	discordTagRe  = regexp.MustCompile(`(?is)\[DISCORD:\s*([^\]]+)\]`)
-	telegramTagRe = regexp.MustCompile(`(?is)\[TELEGRAM:\s*([^\]]+)\]`)
-	navigateTagRe = regexp.MustCompile(`(?is)\[NAVIGATE:\s*([^\]]+)\]`)
+	aiProxyClient      = &http.Client{Timeout: 35 * time.Second}
+	trackMarkerRe      = regexp.MustCompile(`(?i)\[TRACK:\s*([^\]]+)\]`)
+	playlistTagRe      = regexp.MustCompile(`(?is)\[PLAYLIST:\s*([^\]]+)\]`)
+	playlistBulkTagRe  = regexp.MustCompile(`(?is)\[PLAYLIST_BULK:\s*([^\]]+)\]`)
+	addToPlaylistTagRe = regexp.MustCompile(`(?is)\[ADD_TO_PLAYLIST:\s*([^\]]+)\]`)
+	playTagRe          = regexp.MustCompile(`(?is)\[PLAY:\s*([^\]]+)\]`)
+	playQueueTagRe     = regexp.MustCompile(`(?is)\[PLAY_QUEUE:\s*([^\]]+)\]`)
+	likeTagRe          = regexp.MustCompile(`(?is)\[LIKE:\s*([^\]]+)\]`)
+	setPrefsTagRe      = regexp.MustCompile(`(?is)\[SET_PREFS:\s*([^\]]+)\]`)
+	controlTagRe       = regexp.MustCompile(`(?is)\[CONTROL:\s*([^\]]+)\]`)
+	discordTagRe       = regexp.MustCompile(`(?is)\[DISCORD:\s*([^\]]+)\]`)
+	telegramTagRe      = regexp.MustCompile(`(?is)\[TELEGRAM:\s*([^\]]+)\]`)
+	navigateTagRe      = regexp.MustCompile(`(?is)\[NAVIGATE:\s*([^\]]+)\]`)
 )
 
 type aiHistoryItem struct {
@@ -52,18 +58,45 @@ type aiProxyResponse struct {
 }
 
 type aiPlaylistSpec struct {
-	Name        string
-	Description string
+	Name         string
+	Description  string
 	TrackQueries []string
 }
 
-type aiParsedDirectives struct {
-	CleanText    string
+type aiBulkPlaylistSpec struct {
+	Name        string
+	Description string
+	SourceOrQ   string
+	Count       int
+}
+
+type aiAddToPlaylistSpec struct {
+	PlaylistName string
 	TrackQueries []string
-	Playlist     *aiPlaylistSpec
-	PlayQuery    string
-	ControlCmd   string
-	DiscordQuery string
+}
+
+type aiPlayQueueSpec struct {
+	SourceOrQ string
+	Count     int
+}
+
+type aiSetPrefsSpec struct {
+	Genres  []string
+	Artists []string
+}
+
+type aiParsedDirectives struct {
+	CleanText     string
+	TrackQueries  []string
+	Playlist      *aiPlaylistSpec
+	BulkPlaylist  *aiBulkPlaylistSpec
+	AddToPlaylist *aiAddToPlaylistSpec
+	PlayQuery     string
+	PlayQueue     *aiPlayQueueSpec
+	LikeQueries   []string
+	SetPrefs      *aiSetPrefsSpec
+	ControlCmd    string
+	DiscordQuery  string
 	TelegramQuery string
 	NavigateRoute string
 }
@@ -253,7 +286,7 @@ func loadUserMusicContext(userID string) string {
 func parseAIDirectives(raw string) aiParsedDirectives {
 	out := aiParsedDirectives{}
 
-	// [TRACK: ...]
+	// [TRACK: ...] (до 8 карточек)
 	seen := make(map[string]struct{})
 	for _, m := range trackMarkerRe.FindAllStringSubmatch(raw, -1) {
 		if len(m) < 2 {
@@ -269,12 +302,52 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 		}
 		seen[key] = struct{}{}
 		out.TrackQueries = append(out.TrackQueries, q)
-		if len(out.TrackQueries) >= 3 {
+		if len(out.TrackQueries) >= 8 {
 			break
 		}
 	}
 
-	// [PLAYLIST: Название | Описание | Трек1 ; Трек2 ; ...]
+	// [PLAYLIST_BULK: Название | Описание | категория_или_запрос | количество]
+	if m := playlistBulkTagRe.FindStringSubmatch(raw); len(m) >= 2 {
+		parts := strings.Split(m[1], "|")
+		spec := &aiBulkPlaylistSpec{
+			Description: "Собрано MusicMatch Bot из локальной базы",
+			SourceOrQ:   "all",
+			Count:       50,
+		}
+		if len(parts) >= 1 {
+			spec.Name = sanitizeServerPayload(parts[0])
+		}
+		if len(parts) >= 2 {
+			if desc := sanitizeServerPayload(parts[1]); desc != "" {
+				spec.Description = desc
+			}
+		}
+		if len(parts) >= 3 {
+			if src := strings.TrimSpace(parts[2]); src != "" {
+				spec.SourceOrQ = src
+			}
+		}
+		if len(parts) >= 4 {
+			if n, err := strconv.Atoi(strings.TrimSpace(parts[3])); err == nil && n > 0 {
+				if n > 200 {
+					n = 200
+				}
+				spec.Count = n
+			}
+		}
+		if spec.Name != "" {
+			if len(spec.Name) > 80 {
+				spec.Name = spec.Name[:80]
+			}
+			if len(spec.Description) > 220 {
+				spec.Description = spec.Description[:220]
+			}
+			out.BulkPlaylist = spec
+		}
+	}
+
+	// [PLAYLIST: Название | Описание | Трек1 ; Трек2 ; ...] (до 25 треков)
 	if m := playlistTagRe.FindStringSubmatch(raw); len(m) >= 2 {
 		parts := strings.SplitN(m[1], "|", 3)
 		spec := &aiPlaylistSpec{}
@@ -289,7 +362,7 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 				if cleanQ != "" {
 					spec.TrackQueries = append(spec.TrackQueries, cleanQ)
 				}
-				if len(spec.TrackQueries) >= 6 {
+				if len(spec.TrackQueries) >= 25 {
 					break
 				}
 			}
@@ -300,7 +373,7 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 				if cleanQ != "" {
 					spec.TrackQueries = append(spec.TrackQueries, cleanQ)
 				}
-				if len(spec.TrackQueries) >= 6 {
+				if len(spec.TrackQueries) >= 25 {
 					break
 				}
 			}
@@ -313,6 +386,85 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 				spec.Description = spec.Description[:220]
 			}
 			out.Playlist = spec
+		}
+	}
+
+	// [ADD_TO_PLAYLIST: Название_плейлиста | Трек 1 ; Трек 2]
+	if m := addToPlaylistTagRe.FindStringSubmatch(raw); len(m) >= 2 {
+		parts := strings.SplitN(m[1], "|", 2)
+		if len(parts) == 2 {
+			spec := &aiAddToPlaylistSpec{
+				PlaylistName: sanitizeServerPayload(parts[0]),
+			}
+			for _, q := range strings.Split(parts[1], ";") {
+				if cq := strings.TrimSpace(q); cq != "" {
+					spec.TrackQueries = append(spec.TrackQueries, cq)
+				}
+				if len(spec.TrackQueries) >= 20 {
+					break
+				}
+			}
+			if len(spec.TrackQueries) > 0 {
+				out.AddToPlaylist = spec
+			}
+		}
+	}
+
+	// [PLAY_QUEUE: категория_или_запрос | количество]
+	if m := playQueueTagRe.FindStringSubmatch(raw); len(m) >= 2 {
+		parts := strings.SplitN(m[1], "|", 2)
+		spec := &aiPlayQueueSpec{
+			SourceOrQ: strings.TrimSpace(parts[0]),
+			Count:     25,
+		}
+		if len(parts) == 2 {
+			if n, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil && n > 0 {
+				if n > 100 {
+					n = 100
+				}
+				spec.Count = n
+			}
+		}
+		if spec.SourceOrQ != "" {
+			out.PlayQueue = spec
+		}
+	}
+
+	// [LIKE: ...]
+	for _, m := range likeTagRe.FindAllStringSubmatch(raw, -1) {
+		if len(m) >= 2 {
+			if q := strings.TrimSpace(m[1]); q != "" {
+				out.LikeQueries = append(out.LikeQueries, q)
+			}
+		}
+		if len(out.LikeQueries) >= 5 {
+			break
+		}
+	}
+
+	// [SET_PREFS: жанры=Rock,Anime | артисты=Kenshi Yonezu,YOASOBI]
+	if m := setPrefsTagRe.FindStringSubmatch(raw); len(m) >= 2 {
+		spec := &aiSetPrefsSpec{}
+		for _, seg := range strings.Split(m[1], "|") {
+			kv := strings.SplitN(seg, "=", 2)
+			if len(kv) != 2 {
+				continue
+			}
+			k := strings.ToLower(strings.TrimSpace(kv[0]))
+			for _, v := range strings.Split(kv[1], ",") {
+				cv := sanitizeServerPayload(v)
+				if cv == "" {
+					continue
+				}
+				if strings.Contains(k, "жанр") || strings.Contains(k, "genre") {
+					spec.Genres = append(spec.Genres, cv)
+				} else if strings.Contains(k, "артист") || strings.Contains(k, "artist") {
+					spec.Artists = append(spec.Artists, cv)
+				}
+			}
+		}
+		if len(spec.Genres) > 0 || len(spec.Artists) > 0 {
+			out.SetPrefs = spec
 		}
 	}
 
@@ -342,7 +494,9 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 
 	clean := raw
 	for _, re := range []*regexp.Regexp{
-		trackMarkerRe, playlistTagRe, playTagRe, controlTagRe, discordTagRe, telegramTagRe, navigateTagRe,
+		trackMarkerRe, playlistBulkTagRe, playlistTagRe, addToPlaylistTagRe,
+		playQueueTagRe, playTagRe, likeTagRe, setPrefsTagRe,
+		controlTagRe, discordTagRe, telegramTagRe, navigateTagRe,
 	} {
 		clean = re.ReplaceAllString(clean, "")
 	}
@@ -522,25 +676,35 @@ func requestOpenAICompatibleReply(ctx context.Context, endpoint, apiKey, modelNa
 
 func requestAIReply(ctx context.Context, userText string, history []aiHistoryItem, userContext string) (string, error) {
 	proxyURL := getAIProxyURL()
-	sysPrompt := `Ты — MusicMatch Bot, умный AI-ассистент внутри приложения MusicMatch.
+	sysPrompt := `Ты — MusicMatch Bot, мощный AI-ассистент внутри приложения MusicMatch с полными правами управления библиотекой, плеером и интеграциями.
 Отвечай строго на текущий вопрос пользователя живо, точно и кратко на русском языке (1–4 предложения).
-Если пользователь задал обычный, бытовой или математический вопрос (например «2+3», «привет», «кто такой...») — просто ответь по существу (например «5») и НЕ создавай плейлисты и НЕ включай музыку.
+Если пользователь задал обычный, бытовой или математический вопрос (например «2+3», «привет», «кто такой...») — просто ответь по существу и НЕ вызывай никакие команды.
 
-Команды действий (пиши их ТОЛЬКО в самом конце ответа на отдельных строках и ТОЛЬКО когда пользователь в текущем сообщении прямо просит создать плейлист, включить/посоветовать трек, управлять плеером или открыть экран):
-1. Создать и сразу сохранить плейлист в библиотеке пользователя (3–6 треков через точку с запятой):
-[PLAYLIST: Название плейлиста | Короткое описание | Исполнитель 1 - Трек 1 ; Исполнитель 2 - Трек 2 ; Исполнитель 3 - Трек 3]
-2. Включить конкретный трек сразу в плеере приложения:
+Команды действий (пиши их ТОЛЬКО в самом конце ответа на отдельных строках и ТОЛЬКО когда пользователь прямо об этом просит):
+1. Собрать БОЛЬШОЙ плейлист (от 10 до 200 треков мгновенно из базы: anime, vk, spotify, soundcloud, youtube, all, liked или любой жанр/запрос, например если просят «100 аниме опенингов» или «50 треков фонка»):
+[PLAYLIST_BULK: Название плейлиста | Короткое описание | категория_или_запрос | количество]
+2. Собрать точечный плейлист с конкретными треками (до 25 треков через точку с запятой):
+[PLAYLIST: Название | Описание | Исполнитель 1 - Трек 1 ; Исполнитель 2 - Трек 2]
+3. Добавить треки в уже существующий плейлист пользователя:
+[ADD_TO_PLAYLIST: Название_или_последний | Исполнитель - Трек 1 ; Исполнитель - Трек 2]
+4. Включить конкретный трек сразу в плеере приложения:
 [PLAY: Исполнитель - Название]
-3. Посоветовать 1–3 трека карточками в чате (без автозапуска):
+5. Запустить целую очередь / радио из категории или по запросу (anime, vk, spotify, soundcloud, youtube, all или жанр):
+[PLAY_QUEUE: категория_или_запрос | количество]
+6. Посоветовать 1–8 треков карточками в чате (без автозапуска):
 [TRACK: Исполнитель - Название]
-4. Управлять текущим плеером (если просят паузу, продолжить, следующий, предыдущий, перемешать):
+7. Добавить трек в «Любимые» пользователя:
+[LIKE: Исполнитель - Название]
+8. Обновить музыкальные вкусы/предпочтения пользователя:
+[SET_PREFS: жанры=Anime,Phonk | артисты=Kenshi Yonezu,YOASOBI]
+9. Управлять текущим плеером:
 [CONTROL: pause] или [CONTROL: resume] или [CONTROL: next] или [CONTROL: prev] или [CONTROL: shuffle]
-5. Отправить трек пользователю в Telegram-бот (если просят скинуть в тг/телеграм):
+10. Отправить трек в Telegram-бот:
 [TELEGRAM: Исполнитель - Название]
-6. Включить трек в голосовом канале Discord (если просят поставить в дискорд):
+11. Включить трек в голосовом канале Discord:
 [DISCORD: Исполнитель - Название]
-7. Дать кнопку быстрого перехода на экран приложения (знакомства/плейлисты/поиск/главная/профиль):
-[NAVIGATE: /playlists] (доступно: /discover, /playlists, /search, /home, /profile)
+12. Дать кнопку перехода на экран приложения (/discover, /playlists, /search, /home, /profile):
+[NAVIGATE: /playlists]
 
 Не пиши сырой JSON или код, если об этом не просили.`
 
@@ -675,6 +839,156 @@ func buildActionCardPayload(action map[string]interface{}) string {
 	return "::mm_msg::" + string(b)
 }
 
+func resolveBatchTracksForBot(sourceOrQ string, count int) []models.Track {
+	if count <= 0 {
+		count = 25
+	}
+	if count > 200 {
+		count = 200
+	}
+	q := strings.TrimSpace(sourceOrQ)
+	low := strings.ToLower(q)
+
+	var out []models.Track
+	switch low {
+	case "anime", "аниме", "опенинги", "anime openings":
+		if cached, ok := getCachedHomeFeed("anime", count); ok && len(cached) > 0 {
+			out = append(out, cached...)
+		}
+		if len(out) < count {
+			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("anime", count)))
+		}
+	case "vk", "вк", "русские", "russian":
+		if cached, ok := getCachedHomeFeed("vk", count); ok && len(cached) > 0 {
+			out = append(out, cached...)
+		}
+		if len(out) < count {
+			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("vk", count)))
+		}
+	case "spotify", "спотифай":
+		if cached, ok := getCachedHomeFeed("spotify", count); ok && len(cached) > 0 {
+			out = append(out, cached...)
+		}
+		if len(out) < count {
+			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("spotify", count)))
+		}
+	case "soundcloud", "саундклауд", "phonk", "фонк":
+		if cached, ok := getCachedHomeFeed("soundcloud", count); ok && len(cached) > 0 {
+			out = append(out, cached...)
+		}
+		if len(out) < count {
+			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("soundcloud", count)))
+		}
+	case "youtube", "ютуб":
+		if cached, ok := getCachedHomeFeed("youtube", count); ok && len(cached) > 0 {
+			out = append(out, cached...)
+		}
+		if len(out) < count {
+			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("youtube", count)))
+		}
+	case "all", "mixed", "микс", "":
+		if cached, ok := getCachedHomeFeed("mixed", count); ok && len(cached) > 0 {
+			out = append(out, cached...)
+		}
+		if len(out) < count {
+			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("all", count)))
+		}
+	default:
+		if rows := db.SearchLocalTrackCatalog(q, "all", count); len(rows) > 0 {
+			out = append(out, catalogRowsToTracks(rows)...)
+		}
+		if len(out) < count {
+			if yt, err := searchYouTubeMusic(q, 25); err == nil {
+				out = mergeUniqueFeedTracks(count, out, yt)
+			}
+		}
+		if len(out) < count {
+			if sc, err := searchSoundCloud(q, 15); err == nil {
+				out = mergeUniqueFeedTracks(count, out, sc)
+			}
+		}
+		if len(out) < count {
+			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("all", count)))
+		}
+	}
+
+	if len(out) > count {
+		out = out[:count]
+	}
+	return out
+}
+
+func saveTracksAsPlaylistInDB(userID, name, description string, resolved []models.Track) (string, error) {
+	if db.DB == nil || len(resolved) == 0 {
+		return "", fmt.Errorf("не удалось собрать плейлист")
+	}
+
+	palette := []string{"#7C4DFF", "#00E5FF", "#FF4081", "#5865F2", "#10B981"}
+	color := palette[int(time.Now().UnixNano()%int64(len(palette)))]
+	if color == "" {
+		color = "#7C4DFF"
+	}
+
+	playlistID := uuid.New().String()
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	tx, err := db.DB.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(
+		`INSERT INTO playlists (id, user_id, name, description, cover_color, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		playlistID, userID, name, description, color, now, now,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	cardTracks := make([]map[string]interface{}, 0, len(resolved))
+	for idx, tr := range resolved {
+		if strings.TrimSpace(tr.VideoID) == "" {
+			tr.VideoID = tr.ID
+		}
+		rawTrack, _ := json.Marshal(tr)
+		_, _ = tx.Exec(
+			`INSERT INTO playlist_tracks (playlist_id, track_id, track_json, position, added_at)
+			 VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT(playlist_id, track_id) DO NOTHING`,
+			playlistID, tr.ID, string(rawTrack), idx+1, now,
+		)
+		cardTracks = append(cardTracks, trackToCardMap(tr))
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+
+	envelope := map[string]interface{}{
+		"kind": "playlist",
+		"playlist": map[string]interface{}{
+			"id":          playlistID,
+			"name":        name,
+			"description": description,
+			"cover_color": color,
+			"track_count": len(cardTracks),
+			"tracks":      cardTracks,
+		},
+	}
+	b, _ := json.Marshal(envelope)
+	return "::mm_msg::" + string(b), nil
+}
+
+func createBulkPlaylistInDB(userID string, spec *aiBulkPlaylistSpec) (string, error) {
+	if spec == nil {
+		return "", fmt.Errorf("empty bulk spec")
+	}
+	resolved := resolveBatchTracksForBot(spec.SourceOrQ, spec.Count)
+	return saveTracksAsPlaylistInDB(userID, spec.Name, spec.Description, resolved)
+}
+
 func createBotPlaylistInDB(userID string, spec *aiPlaylistSpec) (string, error) {
 	if db.DB == nil || spec == nil || len(spec.TrackQueries) == 0 {
 		return "", fmt.Errorf("не удалось собрать плейлист")
@@ -696,60 +1010,144 @@ func createBotPlaylistInDB(userID string, spec *aiPlaylistSpec) (string, error) 
 	if len(resolved) == 0 {
 		return "", fmt.Errorf("не удалось найти подходящие треки")
 	}
+	return saveTracksAsPlaylistInDB(userID, spec.Name, spec.Description, resolved)
+}
 
-	palette := []string{"#7C4DFF", "#00E5FF", "#FF4081", "#5865F2", "#10B981"}
-	color := palette[int(time.Now().UnixNano()%int64(len(palette)))]
-	if color == "" {
-		color = "#7C4DFF"
+func addTracksToExistingPlaylistInDB(userID string, spec *aiAddToPlaylistSpec) (string, int, error) {
+	if db.DB == nil || spec == nil || len(spec.TrackQueries) == 0 {
+		return "", 0, fmt.Errorf("нет треков для добавления")
+	}
+	var plID, plName string
+	nameQ := strings.ToLower(strings.TrimSpace(spec.PlaylistName))
+	if nameQ == "" || nameQ == "последний" || nameQ == "last" {
+		err := db.DB.QueryRow(
+			`SELECT id, name FROM playlists WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1`,
+			userID,
+		).Scan(&plID, &plName)
+		if err != nil {
+			return "", 0, fmt.Errorf("плейлист не найден")
+		}
+	} else {
+		rows, err := db.DB.Query(
+			`SELECT id, name FROM playlists WHERE user_id = ? ORDER BY updated_at DESC LIMIT 50`,
+			userID,
+		)
+		if err != nil {
+			return "", 0, err
+		}
+		for rows.Next() {
+			var id, nm string
+			if rows.Scan(&id, &nm) == nil {
+				if strings.Contains(strings.ToLower(nm), nameQ) {
+					plID, plName = id, nm
+					break
+				}
+			}
+		}
+		rows.Close()
+		if plID == "" {
+			return "", 0, fmt.Errorf("плейлист «%s» не найден", spec.PlaylistName)
+		}
 	}
 
-	playlistID := uuid.New().String()
+	var maxPos int
+	_ = db.DB.QueryRow(`SELECT COALESCE(MAX(position), 0) FROM playlist_tracks WHERE playlist_id = ?`, plID).Scan(&maxPos)
+
 	now := time.Now().UTC().Format(time.RFC3339)
-
-	tx, err := db.DB.Begin()
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-
-	_, err = tx.Exec(
-		`INSERT INTO playlists (id, user_id, name, description, cover_color, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		playlistID, userID, spec.Name, spec.Description, color, now, now,
-	)
-	if err != nil {
-		return "", err
-	}
-
-	cardTracks := make([]map[string]interface{}, 0, len(resolved))
-	for idx, tr := range resolved {
+	added := 0
+	for _, q := range spec.TrackQueries {
+		tr, ok := resolveTrackForBot(q)
+		if !ok {
+			continue
+		}
 		rawTrack, _ := json.Marshal(tr)
-		_, _ = tx.Exec(
+		maxPos++
+		res, err := db.DB.Exec(
 			`INSERT INTO playlist_tracks (playlist_id, track_id, track_json, position, added_at)
 			 VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT(playlist_id, track_id) DO NOTHING`,
-			playlistID, tr.ID, string(rawTrack), idx+1, now,
+			plID, tr.ID, string(rawTrack), maxPos, now,
 		)
-		cardTracks = append(cardTracks, trackToCardMap(tr))
+		if err == nil {
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				added++
+			}
+		}
+	}
+	if added > 0 {
+		_, _ = db.DB.Exec(`UPDATE playlists SET updated_at = ? WHERE id = ?`, now, plID)
+	}
+	return plName, added, nil
+}
+
+func likeTrackForBotInDB(userID, query string) (models.Track, bool) {
+	if db.DB == nil || userID == "" {
+		return models.Track{}, false
+	}
+	tr, ok := resolveTrackForBot(query)
+	if !ok {
+		return models.Track{}, false
+	}
+	rawBytes, _ := json.Marshal(tr)
+	_, err := db.DB.Exec(
+		`INSERT INTO liked_tracks (user_id, track_id, track_json, created_at)
+		 VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT(user_id, track_id) DO UPDATE SET track_json=excluded.track_json, created_at=CURRENT_TIMESTAMP`,
+		userID, tr.ID, string(rawBytes),
+	)
+	if err != nil {
+		return models.Track{}, false
+	}
+	return tr, true
+}
+
+func updateUserMusicPrefsForBotInDB(userID string, spec *aiSetPrefsSpec) error {
+	if db.DB == nil || userID == "" || spec == nil {
+		return fmt.Errorf("db unavailable")
+	}
+	var genresJSON, artistsJSON string
+	_ = db.DB.QueryRow(
+		`SELECT COALESCE(genres_json, '[]'), COALESCE(artists_json, '[]') FROM user_profiles WHERE user_id = ?`,
+		userID,
+	).Scan(&genresJSON, &artistsJSON)
+
+	var curGenres, curArtists []string
+	_ = json.Unmarshal([]byte(genresJSON), &curGenres)
+	_ = json.Unmarshal([]byte(artistsJSON), &curArtists)
+
+	mergeStr := func(base, extra []string) []string {
+		seen := make(map[string]struct{}, len(base)+len(extra))
+		var res []string
+		for _, v := range append(base, extra...) {
+			c := strings.TrimSpace(v)
+			if c == "" {
+				continue
+			}
+			k := strings.ToLower(c)
+			if _, ok := seen[k]; ok {
+				continue
+			}
+			seen[k] = struct{}{}
+			res = append(res, c)
+		}
+		return res
+	}
+	if len(spec.Genres) > 0 {
+		curGenres = mergeStr(curGenres, spec.Genres)
+	}
+	if len(spec.Artists) > 0 {
+		curArtists = mergeStr(curArtists, spec.Artists)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-
-	envelope := map[string]interface{}{
-		"kind": "playlist",
-		"playlist": map[string]interface{}{
-			"id":          playlistID,
-			"name":        spec.Name,
-			"description": spec.Description,
-			"cover_color": color,
-			"track_count": len(cardTracks),
-			"tracks":      cardTracks,
-		},
-	}
-	b, _ := json.Marshal(envelope)
-	return "::mm_msg::" + string(b), nil
+	gBytes, _ := json.Marshal(curGenres)
+	aBytes, _ := json.Marshal(curArtists)
+	_, err := db.DB.Exec(
+		`INSERT INTO user_profiles (user_id, genres_json, artists_json, updated_at)
+		 VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT(user_id) DO UPDATE SET genres_json = excluded.genres_json, artists_json = excluded.artists_json, updated_at = CURRENT_TIMESTAMP`,
+		userID, string(gBytes), string(aBytes),
+	)
+	return err
 }
 
 func sendBotChatPayload(toUserID, idPrefix, payload string) {
@@ -882,20 +1280,20 @@ func buildSmartLocalBotReply(userText string) string {
 		plDesc = "Топ-чарт русскоязычных треков"
 	}
 
-	rows := db.GetCatalogTracksBySource(src, 30)
-	if len(rows) >= 5 && (strings.Contains(low, "плейлист") || strings.Contains(low, "собери") || strings.Contains(low, "подборк")) {
-		offset := int(time.Now().Unix() % int64(len(rows)-4))
-		if offset < 0 {
-			offset = 0
+	if strings.Contains(low, "плейлист") || strings.Contains(low, "собери") || strings.Contains(low, "подборк") {
+		count := 15
+		if numRe := regexp.MustCompile(`\b(\d{1,3})\b`).FindStringSubmatch(low); len(numRe) >= 2 {
+			if n, err := strconv.Atoi(numRe[1]); err == nil && n > 0 {
+				if n > 200 {
+					n = 200
+				}
+				count = n
+			}
 		}
-		var items []string
-		for i := offset; i < len(rows) && len(items) < 5; i++ {
-			r := rows[i]
-			items = append(items, fmt.Sprintf("%s - %s", r.Artist, cleanTitleForAudioSearch(r.Title)))
-		}
-		return fmt.Sprintf("Собрал для тебя свежий плейлист «%s» из 5 треков и сохранил в библиотеку!\n[PLAYLIST: %s | %s | %s]",
-			plTitle, plTitle, plDesc, strings.Join(items, " ; "))
+		return fmt.Sprintf("Собрал для тебя плейлист «%s» (%d треков) из локальной базы и сохранил в Плейлисты!\n[PLAYLIST_BULK: %s | %s | %s | %d]",
+			plTitle, count, plTitle, plDesc, src, count)
 	}
+	rows := db.GetCatalogTracksBySource(src, 30)
 
 	if len(rows) >= 3 && (strings.Contains(low, "посоветуй") || strings.Contains(low, "трек") || strings.Contains(low, "музык") || strings.Contains(low, "песн")) {
 		offset := int(time.Now().Unix() % int64(len(rows)-2))
@@ -960,7 +1358,16 @@ func handleBotMessage(senderID, rawPayload string) {
 		sendBotChatPayload(senderID, "bot", directives.CleanText)
 	}
 
-	// 1. Создание реального плейлиста в профиле пользователя + карточка в чат
+	// 1. Массовая сборка плейлиста (10–200 треков мгновенно из локальной базы)
+	if directives.BulkPlaylist != nil {
+		if plPayload, plErr := createBulkPlaylistInDB(senderID, directives.BulkPlaylist); plErr == nil {
+			sendBotChatPayload(senderID, "bot_pl", plPayload)
+		} else {
+			log.Printf("[AI Bot] ошибка массового плейлиста для %s: %v", senderID, plErr)
+		}
+	}
+
+	// 2. Создание точечного плейлиста в профиле пользователя + карточка в чат
 	if directives.Playlist != nil {
 		if plPayload, plErr := createBotPlaylistInDB(senderID, directives.Playlist); plErr == nil {
 			sendBotChatPayload(senderID, "bot_pl", plPayload)
@@ -969,13 +1376,62 @@ func handleBotMessage(senderID, rawPayload string) {
 		}
 	}
 
-	// 2. Автозапуск конкретного трека в плеере приложения
+	// 3. Добавление треков в существующий плейлист
+	if directives.AddToPlaylist != nil {
+		if plName, added, addErr := addTracksToExistingPlaylistInDB(senderID, directives.AddToPlaylist); addErr == nil && added > 0 {
+			sendBotChatPayload(senderID, "bot_act", buildActionCardPayload(map[string]interface{}{
+				"type":  "open_tab",
+				"route": "/playlists",
+				"label": fmt.Sprintf("Добавлено %d трек(ов) в «%s»", added, plName),
+			}))
+		}
+	}
+
+	// 4. Автозапуск конкретного трека в плеере приложения
 	if directives.PlayQuery != "" {
 		if tr, ok := resolveTrackForBot(directives.PlayQuery); ok {
 			sendBotChatPayload(senderID, "bot_play", buildActionCardPayload(map[string]interface{}{
 				"type":  "play_track",
 				"label": fmt.Sprintf("Включаю: %s — %s", tr.Artist, tr.Title),
 				"track": trackToCardMap(tr),
+			}))
+		}
+	}
+
+	// 5. Запуск целой очереди / радио из категории или запроса
+	if directives.PlayQueue != nil {
+		qTracks := resolveBatchTracksForBot(directives.PlayQueue.SourceOrQ, directives.PlayQueue.Count)
+		if len(qTracks) > 0 {
+			cardMaps := make([]map[string]interface{}, 0, len(qTracks))
+			for _, qt := range qTracks {
+				cardMaps = append(cardMaps, trackToCardMap(qt))
+			}
+			sendBotChatPayload(senderID, "bot_queue", buildActionCardPayload(map[string]interface{}{
+				"type":   "play_queue",
+				"label":  fmt.Sprintf("Запустить поток: %s (%d треков)", directives.PlayQueue.SourceOrQ, len(cardMaps)),
+				"tracks": cardMaps,
+			}))
+		}
+	}
+
+	// 6. Добавление треков в «Любимые»
+	for _, lq := range directives.LikeQueries {
+		if tr, ok := likeTrackForBotInDB(senderID, lq); ok {
+			sendBotChatPayload(senderID, "bot_like", buildActionCardPayload(map[string]interface{}{
+				"type":  "play_track",
+				"label": fmt.Sprintf("❤️ В любимые: %s — %s", tr.Artist, tr.Title),
+				"track": trackToCardMap(tr),
+			}))
+		}
+	}
+
+	// 7. Обновление музыкальных вкусов/предпочтений
+	if directives.SetPrefs != nil {
+		if err := updateUserMusicPrefsForBotInDB(senderID, directives.SetPrefs); err == nil {
+			sendBotChatPayload(senderID, "bot_prefs", buildActionCardPayload(map[string]interface{}{
+				"type":  "open_tab",
+				"route": "/home",
+				"label": "Вкусы обновлены • Открыть «Для вас»",
 			}))
 		}
 	}

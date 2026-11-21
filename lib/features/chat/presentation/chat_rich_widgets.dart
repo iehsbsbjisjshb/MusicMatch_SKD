@@ -703,6 +703,7 @@ class ChatRichContentView extends ConsumerWidget {
     final trackMap = actionMap['track'] is Map
         ? Map<String, dynamic>.from(actionMap['track'] as Map)
         : null;
+    final rawTracks = actionMap['tracks'] is List ? actionMap['tracks'] as List : null;
 
     IconData icon = Icons.bolt_rounded;
     Color accent = const Color(0xFF00E5FF);
@@ -712,7 +713,7 @@ class ChatRichContentView extends ConsumerWidget {
     } else if (type == 'discord_queued') {
       icon = Icons.headset_mic_rounded;
       accent = const Color(0xFF5865F2);
-    } else if (type == 'play_track') {
+    } else if (type == 'play_track' || type == 'play_queue') {
       icon = Icons.play_circle_fill_rounded;
     } else if (type == 'open_tab') {
       icon = Icons.open_in_new_rounded;
@@ -727,6 +728,14 @@ class ChatRichContentView extends ConsumerWidget {
             ref.read(playlistsProvider.notifier).refresh();
           }
           context.go(route);
+        } else if (type == 'play_queue' && rawTracks != null && rawTracks.isNotEmpty) {
+          final queue = rawTracks
+              .whereType<Map>()
+              .map((m) => Track.fromBackendJson(Map<String, dynamic>.from(m)))
+              .toList();
+          if (queue.isNotEmpty) {
+            ref.read(playerProvider.notifier).play(queue.first, queue: queue);
+          }
         } else if (type == 'play_track' && trackMap != null) {
           final track = Track.fromBackendJson(trackMap);
           ref.read(playerProvider.notifier).play(track, queue: [track]);
