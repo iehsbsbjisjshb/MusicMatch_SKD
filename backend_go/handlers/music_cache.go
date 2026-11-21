@@ -1007,6 +1007,14 @@ func refreshProxyTransportFromList(list []string) {
 		if h == "127.0.0.1" || h == "localhost" {
 			return nil, nil
 		}
+		// Если YouTube googlevideo-ссылка привязана к конкретному IP (&ip=...), идём строго через этот же прокси
+		if urlIP := req.URL.Query().Get("ip"); urlIP != "" {
+			for _, pu := range parsed {
+				if pu.Hostname() == urlIP {
+					return pu, nil
+				}
+			}
+		}
 		idx := atomic.AddUint64(&streamProxyCursor, 1) - 1
 		return parsed[idx%uint64(len(parsed))], nil
 	}
