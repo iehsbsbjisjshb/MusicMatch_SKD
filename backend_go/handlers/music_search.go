@@ -418,15 +418,21 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 	return tracks, nil
 }
 
-// Главная функция поиска музыки (поддерживает source: all, youtube, soundcloud + RAM-кэш + таймаут SoundCloud)
+func normalizeSearchSource(source string) string {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case "youtube", "soundcloud", "spotify":
+		return strings.ToLower(strings.TrimSpace(source))
+	default:
+		return "all"
+	}
+}
+
+// Главная функция поиска музыки (поддерживает source: all, youtube, soundcloud, spotify + RAM-кэш + таймаут SoundCloud)
 func searchMusicWithSource(query, source string, limit int) ([]models.Track, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
-	source = strings.ToLower(strings.TrimSpace(source))
-	if source != "youtube" && source != "soundcloud" {
-		source = "all"
-	}
+	source = normalizeSearchSource(source)
 
 	cacheKey := source + ":" + strings.ToLower(strings.TrimSpace(query))
 	searchCacheMu.RLock()
@@ -443,7 +449,7 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 		scDone   = make(chan struct{})
 	)
 
-	if source == "all" || source == "youtube" {
+	if source == "all" || source == "youtube" || source == "spotify" {
 		go func() {
 			defer close(ytDone)
 			tracks, err := searchYouTubeMusic(query, limit)
@@ -451,7 +457,9 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 				tracks, _ = searchYouTubeFallback(query, limit)
 			}
 			for i := range tracks {
-				if tracks[i].Source == "" {
+				if source == "spotify" {
+					tracks[i].Source = "spotify"
+				} else if tracks[i].Source == "" {
 					tracks[i].Source = "youtube"
 				}
 			}
@@ -531,7 +539,7 @@ func searchMusicWithSource(query, source string, limit int) ([]models.Track, err
 	return combined, nil
 }
 
-// GET /music/search?q=...&source=all|youtube|soundcloud&min_dur=...&max_dur=...&sort=...&limit=20
+// GET /music/search?q=...&source=all|youtube|soundcloud|spotify&min_dur=...&max_dur=...&sort=...&limit=20
 func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
 	q := sanitizeServerPayload(r.URL.Query().Get("q"))
 	if q == "" {
@@ -551,7 +559,7 @@ func MusicSearchHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	source := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
+	source := normalizeSearchSource(r.URL.Query().Get("source"))
 	tracks, err := searchMusicWithSource(q, source, limit)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")

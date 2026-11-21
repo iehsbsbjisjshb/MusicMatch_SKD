@@ -17,6 +17,7 @@ import '../../../core/presentation/server_settings_dialog.dart';
 import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
 import 'track_actions_sheet.dart';
+import 'widgets/search_filter_sheet.dart';
 
 part 'widgets/home_source_selector.dart';
 part 'widgets/home_track_carousel.dart';
@@ -40,21 +41,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   List<Track>? _searchResults;
   bool _searchLoading = false;
   String? _searchError;
-  String _filterSource = 'all';
-  String _filterMood = '';
-  String _filterDuration = 'any';
-  String _filterSort = 'relevance';
-
-  static const _moodOptions = [
-    '',
-    'Рок',
-    'Поп',
-    'Хип-хоп',
-    'Электроника',
-    'Фонк',
-    'Джаз',
-    'Lo-Fi',
-  ];
+  SearchFilters _filters = const SearchFilters();
 
   @override
   void initState() {
@@ -75,49 +62,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     super.dispose();
   }
 
-  int get _activeFilterCount {
-    int count = 0;
-    if (_filterSource != 'all') count++;
-    if (_filterMood.isNotEmpty) count++;
-    if (_filterDuration != 'any') count++;
-    if (_filterSort != 'relevance') count++;
-    return count;
-  }
-
   bool get _isSearchMode =>
       _searchLoading || _searchResults != null || _searchError != null;
 
-  (int?, int?) get _durationBounds => switch (_filterDuration) {
-        'short' => (null, 180),
-        'medium' => (180, 300),
-        'long' => (300, null),
-        _ => (null, null),
-      };
-
-  List<Track> _applyLocalSearchFilters(List<Track> input) {
-    final (minDur, maxDur) = _durationBounds;
-    final filtered = input.where((t) {
-      if (_filterSource != 'all' && t.source != _filterSource) return false;
-      final sec = t.duration.inSeconds;
-      if (minDur != null && sec < minDur) return false;
-      if (maxDur != null && sec > maxDur) return false;
-      return true;
-    }).toList();
-
-    switch (_filterSort) {
-      case 'duration_asc':
-        filtered.sort((a, b) => a.duration.inSeconds.compareTo(b.duration.inSeconds));
-      case 'duration_desc':
-        filtered.sort((a, b) => b.duration.inSeconds.compareTo(a.duration.inSeconds));
-      case 'title':
-        filtered.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-    }
-    return filtered;
-  }
-
   Future<void> _runSearch(String query) async {
     final trimmed = query.trim();
-    final effectiveQuery = [trimmed, if (_filterMood.isNotEmpty) _filterMood]
+    final effectiveQuery = [trimmed, if (_filters.mood.isNotEmpty) _filters.mood]
         .where((s) => s.isNotEmpty)
         .join(' ');
     if (effectiveQuery.isEmpty) {
@@ -129,19 +79,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _searchLoading = true;
       _searchError = null;
     });
-    final (minDur, maxDur) = _durationBounds;
+    final (minDur, maxDur) = _filters.durationBounds;
     try {
       final list = await ref.read(musicServiceProvider).search(
             effectiveQuery,
-            source: _filterSource,
+            source: _filters.source,
             minDurationSeconds: minDur,
             maxDurationSeconds: maxDur,
-            sort: _filterSort,
+            sort: _filters.sort,
           );
       if (mounted) {
         setState(() {
           _rawSearchResults = list;
-          _searchResults = _applyLocalSearchFilters(list);
+          _searchResults = _filters.applyTo(list);
           _searchLoading = false;
         });
       }
@@ -162,179 +112,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _searchResults = null;
       _searchError = null;
       _searchLoading = false;
-      _filterSource = 'all';
-      _filterMood = '';
-      _filterDuration = 'any';
-      _filterSort = 'relevance';
+      _filters = const SearchFilters();
     });
   }
 
   void _openSearchFilterSheet() {
-    String tmpSource = _filterSource;
-    String tmpMood = _filterMood;
-    String tmpDuration = _filterDuration;
-    String tmpSort = _filterSort;
-
-    showModalBottomSheet(
+    showSearchFilterSheet(
       context: context,
-      backgroundColor: const Color(0xFF141322),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Фильтр поиска',
-                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        setModalState(() {
-                          tmpSource = 'all';
-                          tmpMood = '';
-                          tmpDuration = 'any';
-                          tmpSort = 'relevance';
-                        });
-                      },
-                      child: const Text('Сбросить', style: TextStyle(color: Color(0xFF00E5FF))),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                const Text('Источник', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final item in const [('all', 'Все'), ('youtube', 'YouTube Music'), ('soundcloud', 'SoundCloud')])
-                      ChoiceChip(
-                        label: Text(item.$2, style: const TextStyle(fontSize: 12)),
-                        selected: tmpSource == item.$1,
-                        selectedColor: const Color(0xFF7C4DFF),
-                        backgroundColor: Colors.white.withValues(alpha: 0.06),
-                        labelStyle: TextStyle(color: tmpSource == item.$1 ? Colors.white : Colors.white70),
-                        onSelected: (_) => setModalState(() => tmpSource = item.$1),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text('Жанр / Настроение', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final m in _moodOptions)
-                      ChoiceChip(
-                        label: Text(m.isEmpty ? 'Любой' : m, style: const TextStyle(fontSize: 12)),
-                        selected: tmpMood == m,
-                        selectedColor: const Color(0xFF7C4DFF),
-                        backgroundColor: Colors.white.withValues(alpha: 0.06),
-                        labelStyle: TextStyle(color: tmpMood == m ? Colors.white : Colors.white70),
-                        onSelected: (_) => setModalState(() => tmpMood = m),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text('Длительность', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final item in const [
-                      ('any', 'Любая'),
-                      ('short', '< 3 мин'),
-                      ('medium', '3–5 мин'),
-                      ('long', '> 5 мин'),
-                    ])
-                      ChoiceChip(
-                        label: Text(item.$2, style: const TextStyle(fontSize: 12)),
-                        selected: tmpDuration == item.$1,
-                        selectedColor: const Color(0xFF00E5FF).withValues(alpha: 0.3),
-                        backgroundColor: Colors.white.withValues(alpha: 0.06),
-                        labelStyle: TextStyle(color: tmpDuration == item.$1 ? Colors.white : Colors.white70),
-                        onSelected: (_) => setModalState(() => tmpDuration = item.$1),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text('Сортировка', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final item in const [
-                      ('relevance', 'По релевантности'),
-                      ('duration_asc', 'Короче сначала'),
-                      ('duration_desc', 'Длиннее сначала'),
-                      ('title', 'По названию (А–Я)'),
-                    ])
-                      ChoiceChip(
-                        label: Text(item.$2, style: const TextStyle(fontSize: 12)),
-                        selected: tmpSort == item.$1,
-                        selectedColor: const Color(0xFF7C4DFF),
-                        backgroundColor: Colors.white.withValues(alpha: 0.06),
-                        labelStyle: TextStyle(color: tmpSort == item.$1 ? Colors.white : Colors.white70),
-                        onSelected: (_) => setModalState(() => tmpSort = item.$1),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF7C4DFF),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onPressed: () {
-                      final sourceOrMoodChanged = tmpSource != _filterSource || tmpMood != _filterMood;
-                      setState(() {
-                        _filterSource = tmpSource;
-                        _filterMood = tmpMood;
-                        _filterDuration = tmpDuration;
-                        _filterSort = tmpSort;
-                        if (_rawSearchResults != null && !sourceOrMoodChanged) {
-                          _searchResults = _applyLocalSearchFilters(_rawSearchResults!);
-                        }
-                      });
-                      Navigator.pop(ctx);
-                      if (sourceOrMoodChanged || (_rawSearchResults == null && tmpMood.isNotEmpty)) {
-                        _runSearch(_searchCtrl.text);
-                      }
-                    },
-                    child: const Text('Применить фильтр', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      initial: _filters,
+      title: 'Фильтр поиска',
+      onApply: (next) {
+        final sourceOrMoodChanged =
+            next.source != _filters.source || next.mood != _filters.mood;
+        setState(() {
+          _filters = next;
+          if (_rawSearchResults != null && !sourceOrMoodChanged) {
+            _searchResults = _filters.applyTo(_rawSearchResults!);
+          }
+        });
+        if (sourceOrMoodChanged ||
+            (_rawSearchResults == null && next.mood.isNotEmpty)) {
+          _runSearch(_searchCtrl.text);
+        }
+      },
     );
   }
 
@@ -521,12 +321,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               height: 42,
                               width: 42,
                               decoration: BoxDecoration(
-                                color: _activeFilterCount > 0
+                                color: _filters.activeCount > 0
                                     ? const Color(0xFF7C4DFF).withValues(alpha: 0.3)
                                     : Colors.white.withValues(alpha: 0.08),
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: _activeFilterCount > 0
+                                  color: _filters.activeCount > 0
                                       ? const Color(0xFF00E5FF)
                                       : Colors.white.withValues(alpha: 0.14),
                                 ),
@@ -535,7 +335,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 icon: Icon(
                                   Icons.tune,
                                   size: 19,
-                                  color: _activeFilterCount > 0
+                                  color: _filters.activeCount > 0
                                       ? const Color(0xFF00E5FF)
                                       : Colors.white70,
                                 ),
@@ -543,7 +343,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 onPressed: _openSearchFilterSheet,
                               ),
                             ),
-                            if (_activeFilterCount > 0)
+                            if (_filters.activeCount > 0)
                               Positioned(
                                 right: -3,
                                 top: -3,
@@ -554,7 +354,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     shape: BoxShape.circle,
                                   ),
                                   child: Text(
-                                    '$_activeFilterCount',
+                                    '${_filters.activeCount}',
                                     style: const TextStyle(
                                       fontSize: 9,
                                       color: Colors.white,
