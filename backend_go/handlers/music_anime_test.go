@@ -24,9 +24,16 @@ func TestAnimeOpeningsCatalogAndIntent(t *testing.T) {
 		t.Fatalf("matchAnimeCatalogEntries(магическая битва) returned %d entries, want >= 2", len(matched))
 	}
 
-	fallback := getFallbackFeedTracks("anime", 6)
-	if len(fallback) != 6 {
-		t.Fatalf("getFallbackFeedTracks(anime, 6) len = %d, want 6", len(fallback))
+	if len(animeOpeningCatalog) < 75 {
+		t.Fatalf("len(animeOpeningCatalog) = %d, want >= 75", len(animeOpeningCatalog))
+	}
+	if len(animeFeedQueries) < 30 {
+		t.Fatalf("len(animeFeedQueries) = %d, want >= 30", len(animeFeedQueries))
+	}
+
+	fallback := getFallbackFeedTracks("anime", 60)
+	if len(fallback) != 60 {
+		t.Fatalf("getFallbackFeedTracks(anime, 60) len = %d, want 60", len(fallback))
 	}
 	for _, tr := range fallback {
 		if tr.Source != "anime" {

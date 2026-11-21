@@ -200,18 +200,72 @@ func getStaleHomeFeed(key string, limit int) ([]models.Track, bool) {
 	return nil, false
 }
 
+func mergeUniqueFeedTracks(maxPool int, batches ...[]models.Track) []models.Track {
+	if maxPool <= 0 {
+		maxPool = 450
+	}
+	seenID := make(map[string]struct{}, maxPool)
+	seenSig := make(map[string]struct{}, maxPool)
+	out := make([]models.Track, 0, maxPool)
+
+	for _, batch := range batches {
+		for _, t := range batch {
+			id := strings.TrimSpace(t.ID)
+			if id == "" {
+				id = strings.TrimSpace(t.VideoID)
+			}
+			if id == "" {
+				continue
+			}
+			if _, ok := seenID[id]; ok {
+				continue
+			}
+			sig := strings.ToLower(strings.TrimSpace(t.Artist) + "|" + strings.TrimSpace(t.Title))
+			if sig != "|" {
+				if _, ok := seenSig[sig]; ok {
+					continue
+				}
+				seenSig[sig] = struct{}{}
+			}
+			seenID[id] = struct{}{}
+			if t.ID == "" {
+				t.ID = id
+			}
+			if t.VideoID == "" {
+				t.VideoID = id
+			}
+			out = append(out, t)
+			if len(out) >= maxPool {
+				return out
+			}
+		}
+	}
+	return out
+}
+
 func setCachedHomeFeed(key string, tracks []models.Track) {
 	if len(tracks) == 0 {
 		return
 	}
+	homeFeedCacheMu.RLock()
+	prev := homeFeedCache[key].tracks
+	homeFeedCacheMu.RUnlock()
+
+	var catalogTracks []models.Track
+	if key != "" && key != "mixed" {
+		catalogTracks = catalogRowsToTracks(db.GetCatalogTracksBySource(key, 400))
+	}
+
+	merged := mergeUniqueFeedTracks(450, tracks, prev, catalogTracks)
+
 	homeFeedCacheMu.Lock()
 	homeFeedCache[key] = homeFeedCacheItem{
-		tracks:    tracks,
+		tracks:    merged,
 		expiresAt: time.Now().Add(30 * time.Minute),
 	}
 	homeFeedCacheMu.Unlock()
 
-	if raw, err := json.Marshal(tracks); err == nil {
+	if raw, err := json.Marshal(merged); err == nil {
 		go db.SetFeedCache(key, raw, 4*3600)
 	}
 	persistTrackCatalogAsync(tracks)
@@ -351,10 +405,15 @@ func InitStreamCache() {
 		if raw, ok := db.GetFeedCache(feedKey, true); ok {
 			var tracks []models.Track
 			if json.Unmarshal(raw, &tracks) == nil && len(tracks) > 0 {
+				exp := time.Now().Add(20 * time.Minute)
+				// Если в старом кэше меньше 80 треков, помечаем как просроченный, чтобы сразу догрузить базу 300+
+				if len(tracks) < 80 {
+					exp = time.Now().Add(-1 * time.Second)
+				}
 				homeFeedCacheMu.Lock()
 				homeFeedCache[feedKey] = homeFeedCacheItem{
 					tracks:    tracks,
-					expiresAt: time.Now().Add(20 * time.Minute),
+					expiresAt: exp,
 				}
 				homeFeedCacheMu.Unlock()
 				hydratedFeeds++
@@ -505,18 +564,23 @@ func precacheAudioLibrary(tracks []models.Track, maxDownloads int) {
 func WarmupTrending() {
 	time.Sleep(2 * time.Second)
 	refreshAll := func() {
-		log.Println("[Music Warmup] Начало обновления лент и локальной базы музыки...")
-		tracks, _ := getMixedRecommendations(20)
-		animeTracks, _ := getAnimeOpeningsFeed(18)
+		log.Println("[Music Warmup] Начало обновления лент (300+ треков в каждой категории) и локальной базы музыки...")
+		animeTracks, _ := getAnimeOpeningsFeed(350)
+		vkTracks, _ := getVKTopHits(350)
+		spTracks, _ := getSpotifyTopHits(350)
+		scTracks, _ := getSoundCloudViral(350)
+		ytTracks, _ := getYouTubeTopCharts(350)
+		tracks, _ := getMixedRecommendations(400)
 
-		combinedSeed := make([]models.Track, 0, len(tracks)+len(animeTracks))
-		combinedSeed = append(combinedSeed, tracks...)
-		// Подмешиваем топовые аниме-опенинги в фоновую докачку на диск
-		for i, at := range animeTracks {
-			if i >= 6 {
-				break
-			}
-			combinedSeed = append(combinedSeed, at)
+		log.Printf("[Music Warmup] Ленты готовы: anime=%d, vk=%d, spotify=%d, soundcloud=%d, youtube=%d, mixed=%d",
+			len(animeTracks), len(vkTracks), len(spTracks), len(scTracks), len(ytTracks), len(tracks))
+
+		combinedSeed := make([]models.Track, 0, 30)
+		for i := 0; i < 8 && i < len(tracks); i++ {
+			combinedSeed = append(combinedSeed, tracks[i])
+		}
+		for i := 0; i < 8 && i < len(animeTracks); i++ {
+			combinedSeed = append(combinedSeed, animeTracks[i])
 		}
 
 		if len(combinedSeed) > 0 {

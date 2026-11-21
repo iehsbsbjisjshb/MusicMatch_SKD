@@ -91,8 +91,8 @@ func SearchLocalTrackCatalog(query, source string, limit int) []CatalogTrackRow 
 	if DB == nil || strings.TrimSpace(query) == "" {
 		return nil
 	}
-	if limit <= 0 || limit > 50 {
-		limit = 20
+	if limit <= 0 || limit > 300 {
+		limit = 50
 	}
 
 	words := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
@@ -145,6 +145,64 @@ func GetCatalogStats() (totalTracks int, localTracks int) {
 	}
 	_ = DB.QueryRow("SELECT COUNT(*), COALESCE(SUM(CASE WHEN has_local > 0 THEN 1 ELSE 0 END), 0) FROM track_catalog").Scan(&totalTracks, &localTracks)
 	return totalTracks, localTracks
+}
+
+func GetCatalogCountsBySource() map[string]int {
+	counts := make(map[string]int)
+	if DB == nil {
+		return counts
+	}
+	rows, err := DB.Query("SELECT source, COUNT(*) FROM track_catalog GROUP BY source")
+	if err != nil {
+		return counts
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var src string
+		var cnt int
+		if err := rows.Scan(&src, &cnt); err == nil && src != "" {
+			counts[src] = cnt
+		}
+	}
+	return counts
+}
+
+func GetCatalogTracksBySource(source string, limit int) []CatalogTrackRow {
+	if DB == nil {
+		return nil
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 350
+	}
+	src := strings.ToLower(strings.TrimSpace(source))
+	var (
+		q    string
+		args []interface{}
+	)
+	if src == "" || src == "all" || src == "mixed" {
+		q = "SELECT video_id, title, artist, thumbnail_url, duration_seconds, source, has_local FROM track_catalog ORDER BY has_local DESC, updated_at DESC LIMIT ?"
+		args = []interface{}{limit}
+	} else {
+		q = "SELECT video_id, title, artist, thumbnail_url, duration_seconds, source, has_local FROM track_catalog WHERE source = ? ORDER BY has_local DESC, updated_at DESC LIMIT ?"
+		args = []interface{}{src, limit}
+	}
+
+	rows, err := DB.Query(q, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	var out []CatalogTrackRow
+	for rows.Next() {
+		var r CatalogTrackRow
+		var localInt int
+		if err := rows.Scan(&r.VideoID, &r.Title, &r.Artist, &r.ThumbnailURL, &r.DurationSeconds, &r.Source, &localInt); err == nil {
+			r.HasLocal = localInt > 0
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func GetFeedCache(key string, allowStale bool) ([]byte, bool) {

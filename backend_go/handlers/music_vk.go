@@ -379,26 +379,69 @@ func resolveVKPublicURL(rawURL string, limit int) (string, []models.Track, error
 	return title, tracks, nil
 }
 
-// Топ-чарт VK Музыки (публичный плейлист + умный фолбэк)
+var vkFeedQueries = []string{
+	"VK Музыка топ чарт хиты",
+	"русские хиты чарт 2025",
+	"русский рэп и хип хоп хиты",
+	"русская поп музыка хиты",
+	"русский рок лучшие песни",
+	"кальян рэп хиты",
+	"Miyagi Эндшпиль лучшие песни",
+	"Баста лучшие песни хиты",
+	"Macan популярные треки",
+	"Anna Asti лучшие песни",
+	"Три дня дождя популярные треки",
+	"Кино Виктор Цой лучшие песни",
+	"Король и Шут лучшие песни",
+	"Скриптонит популярные треки",
+	"Zivert лучшие песни",
+	"Руки Вверх главные хиты",
+	"Мот лучшие песни",
+	"JONY популярные хиты",
+	"Big Baby Tape kizaru треки",
+	"PHARAOH популярные песни",
+	"Би-2 Сплин рок хиты",
+	"Земфира лучшие песни",
+	"Егор Крид популярные хиты",
+	"HammAli Navai лучшие песни",
+	"OG Buda MAYOT треки",
+	"Saluki Markul хиты",
+	"Серёга Пират треки",
+	"Клава Кока Мари Краймбрери хиты",
+	"Xolidayboy Niletto хиты",
+	"Наутилус Помпилиус Агата Кристи",
+	"русские хиты 2000-х",
+	"русские хиты 90-х",
+	"Макс Корж лучшие песни",
+	"ЛСП популярные треки",
+}
+
+// Топ-чарт VK Музыки (публичный плейлист + большая база 300+ русских хитов)
 func getVKTopHits(limit int) ([]models.Track, error) {
 	return fetchHomeFeedSingleflight("vk", limit, func() ([]models.Track, error) {
-		_, tracks, err := resolveVKPublicURL(defaultVKChartURL, 15)
-		if err == nil && len(tracks) > 0 {
-			return tracks, nil
-		}
-		if err != nil {
-			log.Printf("[VK] Чарт %s недоступен (%v), переключаемся на YouTube-фолбэк", defaultVKChartURL, err)
-		}
+		var (
+			chartTracks []models.Track
+			multiTracks []models.Track
+			wg          sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, t, err := resolveVKPublicURL(defaultVKChartURL, 25); err == nil && len(t) > 0 {
+				chartTracks = t
+			} else if err != nil {
+				log.Printf("[VK] Чарт %s недоступен (%v), используем мульти-базу VK", defaultVKChartURL, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			multiTracks = harvestMultiQueryTracks(vkFeedQueries, "vk", 380)
+		}()
+		wg.Wait()
 
-		tracks, ytErr := searchYouTubeMusic("VK Музыка топ чарт хиты", 20)
-		if ytErr != nil || len(tracks) == 0 {
-			tracks, ytErr = searchYouTubeFallback("русские хиты чарт", 20)
-		}
-		if ytErr != nil || len(tracks) == 0 {
+		tracks := mergeUniqueFeedTracks(380, chartTracks, multiTracks)
+		if len(tracks) == 0 {
 			return nil, fmt.Errorf("vk feed unavailable")
-		}
-		for i := range tracks {
-			tracks[i].Source = "vk"
 		}
 		return tracks, nil
 	})
@@ -422,11 +465,11 @@ func searchVKMusic(query string, limit int) ([]models.Track, error) {
 	return tracks, nil
 }
 
-// GET /music/vk-hits?limit=15
+// GET /music/vk-hits?limit=80
 func MusicVKHitsHandler(w http.ResponseWriter, r *http.Request) {
-	limit := 15
+	limit := 80
 	if l := r.URL.Query().Get("limit"); l != "" {
-		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 350 {
 			limit = val
 		}
 	}

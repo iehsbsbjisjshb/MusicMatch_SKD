@@ -15,101 +15,253 @@ import (
 	"musicmatch-backend/models"
 )
 
-// Топ-хиты Spotify (мировые вирусные треки с тегом spotify)
+var spotifyFeedQueries = []string{
+	"Spotify Top Hits Global",
+	"Today's Top Hits Spotify",
+	"Spotify Viral 50 Global",
+	"The Weeknd top songs",
+	"Billie Eilish best songs",
+	"Drake top tracks hits",
+	"Travis Scott popular songs",
+	"Kendrick Lamar greatest hits",
+	"Eminem best songs hits",
+	"Lady Gaga Bruno Mars hits",
+	"Dua Lipa Sabrina Carpenter hits",
+	"Taylor Swift top songs",
+	"Ariana Grande popular songs",
+	"Post Malone best hits",
+	"Imagine Dragons top songs",
+	"Coldplay greatest hits",
+	"Linkin Park popular songs",
+	"Arctic Monkeys best tracks",
+	"Lana Del Rey popular songs",
+	"Rihanna Calvin Harris hits",
+	"David Guetta Avicii EDM hits",
+	"Daft Punk Justice electronic",
+	"Ed Sheeran Shawn Mendes hits",
+	"Justin Bieber SZA top songs",
+	"Bad Bunny Latin hits",
+	"Stray Kids BTS BLACKPINK K-Pop",
+	"Metro Boomin Future 21 Savage",
+	"Playboi Carti Yeat rage hits",
+	"Nirvana Queen rock classics",
+	"Red Hot Chili Peppers Muse hits",
+	"Tame Impala Gorillaz indie",
+	"Fred again Peggy Gou house hits",
+	"OneRepublic Maroon 5 pop hits",
+	"Twenty One Pilots Panic At The Disco",
+}
+
+var soundcloudFeedQueries = []string{
+	"Kordhell drift phonk",
+	"DVRST Close Eyes phonk",
+	"INTERWORLD Metamorphosis phonk",
+	"Hensonn Sahara phonk",
+	"KSLV Noh Override phonk",
+	"brazilian phonk funk viral",
+	"wave phonk lxst cxntury",
+	"Oneheart Reidenshi snowfall ambient",
+	"Mareux Crystal Castles synthwave",
+	"Pastel Ghost darkwave electronic",
+	"hyperpop 100 gecs glaive",
+	"breakcore drum and bass atmospheric",
+	"hardstyle gym remix zyzz",
+	"nightcore anime sped up remix",
+	"slowed and reverb viral hits",
+	"lofi hip hop chill beats",
+	"underground trap suicideboys",
+	"Bones TeamSESH Ghostemane",
+	"Lil Peep Juice WRLD XXXTENTACION",
+	"Yeat Ken Carson Destroy Lonely",
+	"Jersey club remix viral",
+	"TikTok viral remix electronic",
+	"neurofunk liquid drum and bass",
+	"techno rave acid club",
+	"synthwave retrowave outrun",
+	"vaporwave chillwave electronic",
+	"indie bedroom pop viral",
+	"pluggnb underground rap beats",
+	"dark techno cyberpunk Midtempo",
+	"future garage burial ambient",
+	"phonk house cowbell drift",
+	"soundcloud viral underground hits",
+}
+
+var youtubeFeedQueries = []string{
+	"топ чарт хиты",
+	"мировые хиты чарт",
+	"Billboard Hot 100 hits",
+	"most viewed music hits",
+	"pop megahits 2024 2025",
+	"hip hop rap anthems",
+	"rock classics anthems",
+	"electronic dance festival hits",
+	"eurodance 90s 2000s hits",
+	"2010s nostalgic pop hits",
+	"80s synthpop classics",
+	"R&B soul modern hits",
+	"alternative indie rock hits",
+	"metalcore hard rock anthems",
+	"latin reggaeton global hits",
+	"k-pop global chart hits",
+	"j-pop city pop hits",
+	"synthwave cyberpunk music",
+	"workout gym motivation music",
+	"chill lounge electronic music",
+	"acoustic covers popular songs",
+	"sad emotional hits songs",
+	"summer beach party hits",
+	"car bass music hits",
+	"gaming montage electronic music",
+	"phonk workout bass hits",
+	"популярные русские и мировые хиты",
+	"Molchat Doma Ploho post punk",
+	"dark pop hits songs",
+	"disco funk groove hits",
+	"epic soundtrack music hits",
+	"dance pop club chart",
+	"indie pop viral songs",
+	"classic hip hop 2000s",
+}
+
+func harvestMultiQueryTracks(queries []string, sourceTag string, targetCount int) []models.Track {
+	if targetCount <= 0 {
+		targetCount = 350
+	}
+	results := make([][]models.Track, len(queries))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+
+	for i, q := range queries {
+		wg.Add(1)
+		go func(idx int, query string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			list, err := searchYouTubeMusic(query, 20)
+			if err == nil && len(list) > 0 {
+				for j := range list {
+					list[j].Source = sourceTag
+				}
+				results[idx] = list
+			}
+		}(i, q)
+	}
+	wg.Wait()
+
+	merged := mergeUniqueFeedTracks(targetCount, results...)
+	if len(merged) == 0 && len(queries) > 0 {
+		if fb, err := searchYouTubeFallback(queries[0], 20); err == nil {
+			for i := range fb {
+				fb[i].Source = sourceTag
+			}
+			merged = fb
+		}
+	}
+	return merged
+}
+
+// Топ-хиты Spotify (300+ мировых вирусных треков с тегом spotify)
 func getSpotifyTopHits(limit int) ([]models.Track, error) {
 	return fetchHomeFeedSingleflight("spotify", limit, func() ([]models.Track, error) {
-		tracks, err := searchYouTubeMusic("Spotify Top Hits", 20)
-		if err != nil || len(tracks) == 0 {
-			tracks, err = searchYouTubeFallback("Spotify Top Hits", 20)
-		}
-		if err != nil || len(tracks) == 0 {
+		tracks := harvestMultiQueryTracks(spotifyFeedQueries, "spotify", 380)
+		if len(tracks) == 0 {
 			return nil, fmt.Errorf("spotify feed unavailable")
-		}
-		for i := range tracks {
-			tracks[i].Source = "spotify"
 		}
 		return tracks, nil
 	})
 }
 
-// Вирусные треки SoundCloud (фонк, ремиксы, эксклюзивы)
+// Вирусные треки SoundCloud (300+ треков: фонк, ремиксы, эксклюзивы)
 func getSoundCloudViral(limit int) ([]models.Track, error) {
 	return fetchHomeFeedSingleflight("soundcloud", limit, func() ([]models.Track, error) {
-		tracks, err := searchSoundCloud("phonk viral remix", 12)
-		if err != nil || len(tracks) == 0 {
-			tracks, err = searchSoundCloud("top hits", 12)
-		}
-		if err != nil || len(tracks) == 0 {
+		var (
+			scNative []models.Track
+			multi    []models.Track
+			wg       sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if t, err := searchSoundCloud("phonk viral remix", 25); err == nil {
+				scNative = t
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			multi = harvestMultiQueryTracks(soundcloudFeedQueries, "soundcloud", 360)
+		}()
+		wg.Wait()
+
+		tracks := mergeUniqueFeedTracks(380, scNative, multi)
+		if len(tracks) == 0 {
 			return nil, fmt.Errorf("soundcloud feed unavailable")
 		}
 		return tracks, nil
 	})
 }
 
-// Чарты YouTube Music
+// Чарты YouTube Music (300+ треков)
 func getYouTubeTopCharts(limit int) ([]models.Track, error) {
 	return fetchHomeFeedSingleflight("youtube", limit, func() ([]models.Track, error) {
-		tracks, err := searchYouTubeMusic("топ чарт хиты", 20)
-		if err != nil || len(tracks) == 0 {
-			tracks, err = searchYouTubeFallback("мировые хиты чарт", 20)
-		}
-		if err != nil || len(tracks) == 0 {
+		tracks := harvestMultiQueryTracks(youtubeFeedQueries, "youtube", 380)
+		if len(tracks) == 0 {
 			return nil, fmt.Errorf("youtube feed unavailable")
-		}
-		for i := range tracks {
-			tracks[i].Source = "youtube"
 		}
 		return tracks, nil
 	})
 }
 
-// Смешанные рекомендации из разных стримингов (VK + Spotify + SoundCloud + YouTube Music)
+// Смешанные рекомендации из разных стримингов (VK + Spotify + SoundCloud + YouTube Music + Anime, 350+ треков)
 func getMixedRecommendations(limit int) ([]models.Track, error) {
 	return fetchHomeFeedSingleflight("mixed", limit, func() ([]models.Track, error) {
 		var (
-			vkTracks []models.Track
-			spTracks []models.Track
-			scTracks []models.Track
-			ytTracks []models.Track
-			wg       sync.WaitGroup
+			vkTracks    []models.Track
+			spTracks    []models.Track
+			scTracks    []models.Track
+			ytTracks    []models.Track
+			animeTracks []models.Track
+			wg          sync.WaitGroup
 		)
 
-		wg.Add(4)
+		wg.Add(5)
 		go func() {
 			defer wg.Done()
-			if t, err := getVKTopHits(10); err == nil {
+			if t, err := getVKTopHits(100); err == nil {
 				vkTracks = t
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			if t, err := getSpotifyTopHits(10); err == nil {
+			if t, err := getSpotifyTopHits(100); err == nil {
 				spTracks = t
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			if t, err := getSoundCloudViral(10); err == nil {
+			if t, err := getSoundCloudViral(100); err == nil {
 				scTracks = t
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			if t, err := getYouTubeTopCharts(10); err == nil {
+			if t, err := getYouTubeTopCharts(100); err == nil {
 				ytTracks = t
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if t, err := getAnimeOpeningsFeed(100); err == nil {
+				animeTracks = t
 			}
 		}()
 		wg.Wait()
 
 		maxLen := len(vkTracks)
-		if len(spTracks) > maxLen {
-			maxLen = len(spTracks)
-		}
-		if len(scTracks) > maxLen {
-			maxLen = len(scTracks)
-		}
-		if len(ytTracks) > maxLen {
-			maxLen = len(ytTracks)
+		for _, n := range []int{len(spTracks), len(scTracks), len(ytTracks), len(animeTracks)} {
+			if n > maxLen {
+				maxLen = n
+			}
 		}
 
 		var combined []models.Track
@@ -126,8 +278,12 @@ func getMixedRecommendations(limit int) ([]models.Track, error) {
 			if i < len(ytTracks) {
 				combined = append(combined, ytTracks[i])
 			}
+			if i < len(animeTracks) {
+				combined = append(combined, animeTracks[i])
+			}
 		}
 
+		combined = mergeUniqueFeedTracks(450, combined)
 		if len(combined) == 0 {
 			return nil, fmt.Errorf("не удалось загрузить смешанные рекомендации")
 		}
@@ -152,12 +308,12 @@ func loadFeedBySource(src string, limit int) ([]models.Track, error) {
 	}
 }
 
-// GET /music/recommendations?source=all|spotify|soundcloud|youtube&limit=24
+// GET /music/recommendations?source=all|anime|vk|spotify|soundcloud|youtube&limit=300
 func MusicRecommendationsHandler(w http.ResponseWriter, r *http.Request) {
 	src := r.URL.Query().Get("source")
-	limit := 24
+	limit := 300
 	if l := r.URL.Query().Get("limit"); l != "" {
-		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 500 {
 			limit = val
 		}
 	}
@@ -176,12 +332,12 @@ func MusicRecommendationsHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GET /music/trending?source=all|spotify|soundcloud|youtube&limit=15
+// GET /music/trending?source=all|anime|vk|spotify|soundcloud|youtube&limit=40
 func MusicTrendingHandler(w http.ResponseWriter, r *http.Request) {
 	src := r.URL.Query().Get("source")
-	limit := 15
+	limit := 40
 	if l := r.URL.Query().Get("limit"); l != "" {
-		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 50 {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 350 {
 			limit = val
 		}
 	}
@@ -202,7 +358,13 @@ func MusicTrendingHandler(w http.ResponseWriter, r *http.Request) {
 
 // GET /music/soundcloud-viral
 func MusicSoundCloudViralHandler(w http.ResponseWriter, r *http.Request) {
-	tracks, err := getSoundCloudViral(15)
+	limit := 80
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 350 {
+			limit = val
+		}
+	}
+	tracks, err := getSoundCloudViral(limit)
 	if err != nil {
 		tracks = []models.Track{}
 	}
@@ -216,6 +378,14 @@ func MusicSoundCloudViralHandler(w http.ResponseWriter, r *http.Request) {
 // GET /music/cache-stats
 func MusicCacheStatsHandler(w http.ResponseWriter, r *http.Request) {
 	catalogTotal, catalogLocal := db.GetCatalogStats()
+	bySource := db.GetCatalogCountsBySource()
+	feedSizes := make(map[string]int)
+	homeFeedCacheMu.RLock()
+	for k, v := range homeFeedCache {
+		feedSizes[k] = len(v.tracks)
+	}
+	homeFeedCacheMu.RUnlock()
+
 	cacheDir := getAudioCacheDir()
 	var fileCount int
 	var totalBytes int64
@@ -234,6 +404,8 @@ func MusicCacheStatsHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"catalog_tracks":    catalogTotal,
 		"catalog_cached":    catalogLocal,
+		"catalog_by_source": bySource,
+		"feed_sizes":        feedSizes,
 		"audio_cache_files": fileCount,
 		"audio_cache_mb":    float64(totalBytes) / (1024 * 1024),
 		"audio_cache_dir":   cacheDir,
@@ -242,7 +414,13 @@ func MusicCacheStatsHandler(w http.ResponseWriter, r *http.Request) {
 
 // GET /music/spotify-hits
 func MusicSpotifyHitsHandler(w http.ResponseWriter, r *http.Request) {
-	tracks, err := getSpotifyTopHits(15)
+	limit := 80
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if val, err := strconv.Atoi(l); err == nil && val > 0 && val <= 350 {
+			limit = val
+		}
+	}
+	tracks, err := getSpotifyTopHits(limit)
 	if err != nil {
 		tracks = []models.Track{}
 	}

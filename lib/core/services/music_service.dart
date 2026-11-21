@@ -240,7 +240,10 @@ class MusicService {
     try {
       final response = await _getWithRetry(
         '/music/recommendations',
-        queryParameters: src != 'all' ? {'source': src} : null,
+        queryParameters: {
+          if (src != 'all') 'source': src,
+          'limit': 300,
+        },
       );
       final data = _parseMap(response.data);
       final results = (data['tracks'] as List?) ?? [];
@@ -334,7 +337,10 @@ class MusicService {
     try {
       final response = await _getWithRetry(
         '/music/trending',
-        queryParameters: src != 'all' ? {'source': src} : null,
+        queryParameters: {
+          if (src != 'all') 'source': src,
+          'limit': 40,
+        },
       );
       final data = _parseMap(response.data);
       final results = (data['tracks'] as List?) ?? [];
