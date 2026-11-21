@@ -388,10 +388,10 @@ func requestDirectGeminiReply(ctx context.Context, apiKey, sysPrompt, userText s
 	})
 
 	modelsToTry := []string{
-		"gemini-3.6-flash",
-		"gemini-3.8-flash",
-		"gemini-3.5-flash-lite",
-		"gemini-3.5-flash",
+		"gemini-3.1-flash-lite-preview",
+		"gemini-flash-lite-latest",
+		"gemini-3-flash-preview",
+		"gemini-3.1-flash-lite",
 	}
 
 	var lastErr error
@@ -404,13 +404,10 @@ func requestDirectGeminiReply(ctx context.Context, apiKey, sysPrompt, userText s
 			"generationConfig": map[string]interface{}{
 				"temperature":     0.75,
 				"maxOutputTokens": 900,
-				"thinkingConfig": map[string]interface{}{
-					"thinkingBudget": 0,
-				},
 			},
 		}
 		rawJSON, _ := json.Marshal(payload)
-		mCtx, cancel := context.WithTimeout(ctx, 14*time.Second)
+		mCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKey)
 		req, err := http.NewRequestWithContext(mCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
 		if err != nil {
@@ -862,6 +859,51 @@ func executeBotDiscordAction(ctx context.Context, userID, query string) {
 	}))
 }
 
+func buildSmartLocalBotReply(userText string) string {
+	low := strings.ToLower(strings.TrimSpace(userText))
+	src := "all"
+	plTitle := "Подборка для тебя"
+	plDesc := "Персональный микс из лучших треков каталога MusicMatch"
+	if strings.Contains(low, "аниме") || strings.Contains(low, "опенинг") || strings.Contains(low, "anime") {
+		src = "anime"
+		plTitle = "Топ Аниме Опенингов"
+		plDesc = "Культовые опенинги из каталога MusicMatch"
+	} else if strings.Contains(low, "фонк") || strings.Contains(low, "phonk") || strings.Contains(low, "soundcloud") {
+		src = "soundcloud"
+		plTitle = "SoundCloud & Phonk Mix"
+		plDesc = "Драйвовый фонк и электроника"
+	} else if strings.Contains(low, "русск") || strings.Contains(low, "вк") || strings.Contains(low, "vk") {
+		src = "vk"
+		plTitle = "Русские Хиты"
+		plDesc = "Топ-чарт русскоязычных треков"
+	}
+
+	rows := db.GetCatalogTracksBySource(src, 30)
+	if len(rows) >= 5 && (strings.Contains(low, "плейлист") || strings.Contains(low, "собери") || strings.Contains(low, "подборк")) {
+		offset := int(time.Now().Unix() % int64(len(rows)-4))
+		if offset < 0 {
+			offset = 0
+		}
+		var items []string
+		for i := offset; i < len(rows) && len(items) < 5; i++ {
+			r := rows[i]
+			items = append(items, fmt.Sprintf("%s - %s", r.Artist, cleanTitleForAudioSearch(r.Title)))
+		}
+		return fmt.Sprintf("Собрал для тебя свежий плейлист «%s» из 5 треков и сохранил в библиотеку!\n[PLAYLIST: %s | %s | %s]",
+			plTitle, plTitle, plDesc, strings.Join(items, " ; "))
+	}
+
+	if len(rows) >= 3 && (strings.Contains(low, "посоветуй") || strings.Contains(low, "трек") || strings.Contains(low, "музык") || strings.Contains(low, "песн")) {
+		offset := int(time.Now().Unix() % int64(len(rows)-2))
+		return fmt.Sprintf("Вот отличные треки под твоё настроение:\n[TRACK: %s - %s]\n[TRACK: %s - %s]\n[TRACK: %s - %s]",
+			rows[offset].Artist, cleanTitleForAudioSearch(rows[offset].Title),
+			rows[offset+1].Artist, cleanTitleForAudioSearch(rows[offset+1].Title),
+			rows[offset+2].Artist, cleanTitleForAudioSearch(rows[offset+2].Title))
+	}
+
+	return getBotReply(userText)
+}
+
 func handleBotMessage(senderID, rawPayload string) {
 	userText := extractPlainChatText(rawPayload)
 	if userText == "" {
@@ -906,7 +948,7 @@ func handleBotMessage(senderID, rawPayload string) {
 	reply, err := requestAIReply(ctx, userText, history, userCtx)
 	if err != nil {
 		log.Printf("[AI Bot] fallback для %s: %v", senderID, err)
-		reply = getBotReply(userText)
+		reply = buildSmartLocalBotReply(userText)
 	}
 
 	directives := parseAIDirectives(reply)
