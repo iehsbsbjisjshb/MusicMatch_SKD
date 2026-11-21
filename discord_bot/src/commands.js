@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
 import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   EmbedBuilder,
   MessageFlags,
   SlashCommandBuilder,
@@ -164,13 +167,37 @@ export function buildSlashCommands() {
 
     new SlashCommandBuilder()
       .setName('link')
-      .setDescription('Привязать аккаунт MusicMatch по одноразовому коду из Профиля')
+      .setDescription('Привязать аккаунт MusicMatch (по коду или получить ссылку на профиль)')
       .addStringOption((opt) =>
         opt
           .setName('code')
-          .setDescription('Код привязки, например MM-4K9X2P')
-          .setRequired(true)
+          .setDescription('Одноразовый код из Профиля, например MM-4K9X2P')
+          .setRequired(false)
       ),
+
+    new SlashCommandBuilder()
+      .setName('connect')
+      .setDescription('Подключить аккаунт MusicMatch к Discord (код или ссылка)')
+      .addStringOption((opt) =>
+        opt
+          .setName('code')
+          .setDescription('Одноразовый код из Профиля, например MM-4K9X2P')
+          .setRequired(false)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('bind')
+      .setDescription('Быстрая привязка профиля MusicMatch к Discord')
+      .addStringOption((opt) =>
+        opt
+          .setName('code')
+          .setDescription('Одноразовый код из Профиля, например MM-4K9X2P')
+          .setRequired(false)
+      ),
+
+    new SlashCommandBuilder()
+      .setName('site')
+      .setDescription('Ссылки на сайт MusicMatch, профиль и приглашение бота'),
 
     new SlashCommandBuilder()
       .setName('unlink')
@@ -347,12 +374,77 @@ export class InteractionRouter {
       return;
     }
 
-    if (name === 'link') {
+    if (name === 'site') {
+      const base = String(this.appUrl || config.appPublicUrl).replace(/\/+$/, '');
+      const profileUrl = `${base}/#/profile`;
+      const inviteUrl = this.client?.user?.id
+        ? `https://discord.com/oauth2/authorize?client_id=${this.client.user.id}&permissions=36785152&scope=bot%20applications.commands`
+        : null;
+      const buttons = [
+        new ButtonBuilder()
+          .setLabel('Открыть MusicMatch')
+          .setStyle(ButtonStyle.Link)
+          .setURL(base),
+        new ButtonBuilder()
+          .setLabel('Профиль (Код привязки)')
+          .setStyle(ButtonStyle.Link)
+          .setURL(profileUrl),
+      ];
+      if (inviteUrl) {
+        buttons.push(
+          new ButtonBuilder()
+            .setLabel('Пригласить бота')
+            .setStyle(ButtonStyle.Link)
+            .setURL(inviteUrl)
+        );
+      }
+      const embed = new EmbedBuilder()
+        .setColor(COLOR_CYAN)
+        .setTitle('🔗 Ссылки MusicMatch')
+        .setDescription(
+          `Откройте сайт или перейдите в Профиль, чтобы получить код для \`/link\`, \`/connect\` или \`/bind\`.`
+        );
+      await interaction.reply({
+        embeds: [embed],
+        components: [new ActionRowBuilder().addComponents(...buttons)],
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    if (name === 'link' || name === 'connect' || name === 'bind') {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const code = interaction.options.getString('code', true).trim();
+      const rawCode = (interaction.options.getString('code') || '').trim();
+      if (!rawCode) {
+        const base = String(this.appUrl || config.appPublicUrl).replace(/\/+$/, '');
+        const profileUrl = `${base}/#/profile`;
+        const embed = new EmbedBuilder()
+          .setColor(COLOR_CYAN)
+          .setTitle('🔗 Привязка аккаунта MusicMatch')
+          .setDescription(
+            [
+              '1. Нажмите кнопку **«Открыть Профиль»** ниже и выберите **Привязать Discord**.',
+              '2. Скопируйте одноразовый код (`MM-XXXXXX`).',
+              `3. Введите здесь \`/${name} code:MM-XXXXXX\`.`,
+            ].join('\n')
+          );
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setLabel('Открыть Профиль')
+            .setStyle(ButtonStyle.Link)
+            .setURL(profileUrl),
+          new ButtonBuilder()
+            .setLabel('Открыть сайт MusicMatch')
+            .setStyle(ButtonStyle.Link)
+            .setURL(base)
+        );
+        await interaction.editReply({ embeds: [embed], components: [row] });
+        return;
+      }
+
       try {
         const res = await this.bridge.consumeLink({
-          code,
+          code: rawCode,
           discordUserId: interaction.user.id,
           discordUsername: interaction.user.tag || interaction.user.username,
           guildId: interaction.guildId || '',
