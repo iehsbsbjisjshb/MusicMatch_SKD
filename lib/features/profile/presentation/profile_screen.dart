@@ -50,6 +50,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _pinging = false;
   String? _pingResult;
   String _myPublicKey = '';
+  DateTime? _lastStatusRefreshAt;
+
+  bool _canRefreshStatus() {
+    final now = DateTime.now();
+    if (_lastStatusRefreshAt != null &&
+        now.difference(_lastStatusRefreshAt!) < const Duration(milliseconds: 1200)) {
+      return false;
+    }
+    _lastStatusRefreshAt = now;
+    return true;
+  }
 
   @override
   void initState() {
@@ -800,7 +811,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 IconButton(
                                   icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
                                   tooltip: 'Обновить статус',
-                                  onPressed: () => tRef.invalidate(telegramStatusProvider),
+                                  onPressed: () {
+                                    if (_canRefreshStatus()) {
+                                      tRef.invalidate(telegramStatusProvider);
+                                    }
+                                  },
                                 ),
                               ],
                             ),
@@ -944,7 +959,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           IconButton(
                             icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
                             tooltip: 'Обновить статус',
-                            onPressed: () => dRef.invalidate(discordStatusProvider),
+                            onPressed: () {
+                              if (_canRefreshStatus()) {
+                                dRef.invalidate(discordStatusProvider);
+                              }
+                            },
                           ),
                         ],
                       ),
@@ -988,7 +1007,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               IconButton(
                                 icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
                                 tooltip: 'Обновить статус',
-                                onPressed: () => dRef.invalidate(discordStatusProvider),
+                                onPressed: () {
+                                  if (_canRefreshStatus()) {
+                                    dRef.invalidate(discordStatusProvider);
+                                  }
+                                },
                               ),
                             ],
                           );
@@ -1084,7 +1107,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 IconButton(
                                   icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
                                   tooltip: 'Обновить статус',
-                                  onPressed: () => dRef.invalidate(discordStatusProvider),
+                                  onPressed: () {
+                                    if (_canRefreshStatus()) {
+                                      dRef.invalidate(discordStatusProvider);
+                                    }
+                                  },
                                 ),
                               ],
                             ),

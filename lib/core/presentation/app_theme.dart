@@ -113,7 +113,7 @@ class AppTheme {
         side: const BorderSide(color: glassBorderColor, width: 1),
       ),
       elevation: 10,
-      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 76),
+      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 148),
     ),
   );
 }

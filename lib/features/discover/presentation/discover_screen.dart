@@ -33,6 +33,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   final Set<String> _swipedIdsSession = {};
   DateTime? _lastSwipeButtonAt;
   bool _isLoading = true;
+  bool _isOpeningProfileEditor = false;
   bool _hasMyProfile = false;
   int _pendingLikesCount = 0;
   String? _errorMessage;
@@ -307,32 +308,38 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     final user = ref.read(authUserProvider) ?? ref.read(authServiceProvider).getSaved();
     final token = user?.token ?? '';
 
-    // Загружаем текущий профиль пользователя
-    Map<String, dynamic> existingData = {};
+    if (_isOpeningProfileEditor) return;
+    _isOpeningProfileEditor = true;
     try {
-      final resp = await Dio(BaseOptions(connectTimeout: const Duration(seconds: 4))).get(
-        '$baseUrl/matching/profile',
-        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      // Загружаем текущий профиль пользователя
+      Map<String, dynamic> existingData = {};
+      try {
+        final resp = await Dio(BaseOptions(connectTimeout: const Duration(seconds: 4))).get(
+          '$baseUrl/matching/profile',
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        );
+        if (resp.statusCode == 200 && resp.data is Map) {
+          existingData = Map<String, dynamic>.from(resp.data as Map);
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+
+      final updated = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => _TinderProfileEditorSheet(
+          initialData: existingData,
+          user: user,
+        ),
       );
-      if (resp.statusCode == 200 && resp.data is Map) {
-        existingData = Map<String, dynamic>.from(resp.data as Map);
+
+      if (updated == true && mounted) {
+        _loadCandidatesFromServer();
       }
-    } catch (_) {}
-
-    if (!mounted) return;
-
-    final updated = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _TinderProfileEditorSheet(
-        initialData: existingData,
-        user: user,
-      ),
-    );
-
-    if (updated == true && mounted) {
-      _loadCandidatesFromServer();
+    } finally {
+      _isOpeningProfileEditor = false;
     }
   }
 
@@ -457,10 +464,12 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
           IconButton(
             icon: const Icon(Icons.refresh, size: 20),
             tooltip: 'Обновить анкеты',
-            onPressed: () {
-              _loadCandidatesFromServer();
-              _loadPendingLikesCount();
-            },
+            onPressed: _isLoading
+                ? null
+                : () {
+                    _loadCandidatesFromServer();
+                    _loadPendingLikesCount();
+                  },
           ),
         ],
       ),

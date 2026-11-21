@@ -67,6 +67,12 @@ class Track {
     final lastThumb = (thumbs != null && thumbs.isNotEmpty && thumbs.last is Map)
         ? (thumbs.last['url'] as String?)
         : null;
+    final rawThumb = lastThumb ?? json['thumbnailUrl'] as String?;
+    final cleanThumb = (rawThumb != null &&
+            rawThumb.trim().isNotEmpty &&
+            !rawThumb.contains('default_avatar'))
+        ? rawThumb
+        : null;
     final albumRaw = json['album'];
     final albumName = albumRaw is Map
         ? albumRaw['name'] as String?
@@ -81,7 +87,7 @@ class Track {
           json['artist'] as String? ??
           'Unknown Artist',
       album: albumName,
-      thumbnailUrl: lastThumb ?? json['thumbnailUrl'] as String?,
+      thumbnailUrl: cleanThumb,
       duration: Duration(
         seconds: int.tryParse((json['duration_seconds'] ?? json['duration'])?.toString() ?? '0') ?? 0,
       ),

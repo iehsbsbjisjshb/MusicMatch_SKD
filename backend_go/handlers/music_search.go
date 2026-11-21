@@ -384,20 +384,20 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 		thumbURL := ""
 		var thumbs []models.TrackThumbnail
 		for _, t := range item.Thumbnails {
+			if t.URL == "" || strings.Contains(t.URL, "default_avatar") {
+				continue
+			}
 			thumbs = append(thumbs, models.TrackThumbnail{
 				URL:    t.URL,
 				Width:  t.Width,
 				Height: t.Height,
 			})
-			if t.URL != "" && (thumbURL == "" || strings.Contains(t.URL, "t500x500") || strings.Contains(t.URL, "t300x300") || strings.Contains(t.URL, "large")) {
+			if thumbURL == "" || strings.Contains(t.URL, "t500x500") || strings.Contains(t.URL, "t300x300") || strings.Contains(t.URL, "large") {
 				thumbURL = t.URL
 			}
 		}
 		if thumbURL == "" && len(thumbs) > 0 {
 			thumbURL = thumbs[len(thumbs)-1].URL
-		}
-		if strings.Contains(thumbURL, "default_avatar") {
-			thumbURL = ""
 		}
 
 		tracks = append(tracks, models.Track{

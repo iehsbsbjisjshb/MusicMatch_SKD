@@ -45,12 +45,14 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                   )
                 : const Icon(Icons.refresh, size: 20),
             tooltip: 'Обновить',
-            onPressed: () {
-              ref.read(chatProvider.notifier).fetchUsers(myUserId);
-              if (_searchController.text.isNotEmpty) {
-                ref.read(chatProvider.notifier).searchUsers(_searchController.text, myUserId);
-              }
-            },
+            onPressed: chatState.isLoadingUsers
+                ? null
+                : () {
+                    ref.read(chatProvider.notifier).fetchUsers(myUserId);
+                    if (_searchController.text.isNotEmpty) {
+                      ref.read(chatProvider.notifier).searchUsers(_searchController.text, myUserId);
+                    }
+                  },
           ),
         ],
       ),
