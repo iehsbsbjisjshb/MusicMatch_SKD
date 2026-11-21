@@ -162,16 +162,20 @@ func sliceLimitTracks(tracks []models.Track, limit int) []models.Track {
 }
 
 func getCachedHomeFeed(key string, limit int) ([]models.Track, bool) {
+	minExpected := 1
+	if limit >= 80 {
+		minExpected = 80
+	}
 	homeFeedCacheMu.RLock()
 	item, ok := homeFeedCache[key]
 	homeFeedCacheMu.RUnlock()
-	if ok && len(item.tracks) > 0 && time.Now().Before(item.expiresAt) {
+	if ok && len(item.tracks) >= minExpected && time.Now().Before(item.expiresAt) {
 		return sliceLimitTracks(item.tracks, limit), true
 	}
 
 	if raw, dbOK := db.GetFeedCache(key, false); dbOK {
 		var tracks []models.Track
-		if json.Unmarshal(raw, &tracks) == nil && len(tracks) > 0 {
+		if json.Unmarshal(raw, &tracks) == nil && len(tracks) >= minExpected {
 			homeFeedCacheMu.Lock()
 			homeFeedCache[key] = homeFeedCacheItem{
 				tracks:    tracks,
