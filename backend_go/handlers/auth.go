@@ -182,14 +182,39 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 
 	userID := uuid.New().String()
 	now := time.Now()
+	requiresVerification := IsEmailVerificationEnabled()
+	emailVerifiedFlag := 1
+	if requiresVerification {
+		emailVerifiedFlag = 0
+	}
 
-	// 6. Сохранение пользователя с сохранением normalized_email
+	// 6. Сохранение пользователя с сохранением normalized_email и email_verified
 	_, err = db.DB.Exec(
-		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at, normalized_email) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		userID, req.Email, req.Username, string(hash), req.PublicKey, now, normEmail,
+		"INSERT INTO users (id, email, username, hashed_password, public_key, created_at, normalized_email, email_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		userID, req.Email, req.Username, string(hash), req.PublicKey, now, normEmail, emailVerifiedFlag,
 	)
 	if err != nil {
 		sendJSONError(w, "Ошибка сохранения пользователя", http.StatusInternalServerError)
+		return
+	}
+
+	if requiresVerification {
+		if err := createAndSendEmailCode(req.Email, emailPurposeVerify, req.Username); err != nil {
+			_, _ = db.DB.Exec("DELETE FROM users WHERE id = ?", userID)
+			sendJSONError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(models.AuthResponse{
+			AccessToken:          "",
+			TokenType:            "bearer",
+			UserID:               userID,
+			Username:             req.Username,
+			Email:                req.Email,
+			PublicKey:            req.PublicKey,
+			RequiresVerification: true,
+		})
 		return
 	}
 
@@ -205,6 +230,7 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		UserID:      userID,
 		Username:    req.Username,
 		Email:       req.Email,
+		PublicKey:   req.PublicKey,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -228,10 +254,11 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	identifier := strings.TrimPrefix(strings.TrimSpace(req.Email), "@")
 
 	var user models.User
+	var emailVerified int
 	err := db.DB.QueryRow(
-		"SELECT id, email, username, hashed_password, COALESCE(public_key, '') FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
+		"SELECT id, email, username, hashed_password, COALESCE(public_key, ''), COALESCE(email_verified, 1) FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
 		identifier, identifier,
-	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.PublicKey)
+	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.PublicKey, &emailVerified)
 
 	if err == sql.ErrNoRows {
 		// Выполняем фиктивное сравнение bcrypt, чтобы время ответа не выдавало наличие аккаунта
@@ -255,6 +282,19 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 			msg += ": " + reason
 		}
 		sendJSONError(w, msg, http.StatusForbidden)
+		return
+	}
+
+	if emailVerified == 0 && IsEmailVerificationEnabled() {
+		// Если старый код истёк или не был отправлен — попробуем отправить новый (ошибку кулдауна игнорируем)
+		_ = createAndSendEmailCode(user.Email, emailPurposeVerify, user.Username)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"detail":                "Подтвердите email адрес перед входом",
+			"requires_verification": true,
+			"email":                 user.Email,
+		})
 		return
 	}
 

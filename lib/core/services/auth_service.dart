@@ -16,6 +16,19 @@ final authServiceProvider = Provider<AuthService>((ref) {
   return AuthService(baseUrl: baseUrl);
 });
 
+class EmailVerificationRequiredException implements Exception {
+  final String email;
+  final String message;
+
+  const EmailVerificationRequiredException({
+    required this.email,
+    required this.message,
+  });
+
+  @override
+  String toString() => message;
+}
+
 class AuthUser {
   final String userId;
   final String username;
@@ -24,6 +37,7 @@ class AuthUser {
   final String displayName;
   final String avatarUrl;
   final String bio;
+  final bool requiresVerification;
 
   const AuthUser({
     required this.userId,
@@ -33,6 +47,7 @@ class AuthUser {
     this.displayName = '',
     this.avatarUrl = '',
     this.bio = '',
+    this.requiresVerification = false,
   });
 
   String get effectiveName =>
@@ -67,46 +82,146 @@ class AuthService {
     _dio = Dio(BaseOptions(baseUrl: this.baseUrl, connectTimeout: const Duration(seconds: 10)));
   }
 
+  String _extractDioError(DioException e, {String fallback = 'Ошибка сети'}) {
+    final data = e.response?.data;
+    if (data is Map && data['detail'] != null) {
+      return data['detail'].toString();
+    }
+    if (data is String && data.isNotEmpty) {
+      try {
+        final decoded = json.decode(data);
+        if (decoded is Map && decoded['detail'] != null) {
+          return decoded['detail'].toString();
+        }
+      } catch (_) {}
+    }
+    return fallback;
+  }
+
   Future<AuthUser> register({
     required String email,
     required String username,
     required String password,
   }) async {
-    final publicKey = await E2EService().getOrCreatePublicKey();
-    final resp = await _dio.post('/auth/register', data: {
-      'email': email,
-      'username': username,
-      'password': password,
-      'public_key': publicKey,
-    });
-    return _save(resp.data);
+    try {
+      final publicKey = await E2EService().getOrCreatePublicKey();
+      final resp = await _dio.post('/auth/register', data: {
+        'email': email,
+        'username': username,
+        'password': password,
+        'public_key': publicKey,
+      });
+      final map = resp.data is Map
+          ? Map<String, dynamic>.from(resp.data as Map)
+          : <String, dynamic>{};
+      if (map['requires_verification'] == true) {
+        return AuthUser(
+          userId: map['user_id']?.toString() ?? '',
+          username: map['username']?.toString() ?? username,
+          email: map['email']?.toString() ?? email,
+          token: '',
+          requiresVerification: true,
+        );
+      }
+      return _save(resp.data);
+    } on DioException catch (e) {
+      throw Exception(_extractDioError(e, fallback: 'Не удалось зарегистрироваться'));
+    }
+  }
+
+  Future<AuthUser> verifyEmail({
+    required String email,
+    required String code,
+  }) async {
+    try {
+      final resp = await _dio.post('/auth/verify-email', data: {
+        'email': email,
+        'code': code,
+      });
+      return _save(resp.data);
+    } on DioException catch (e) {
+      throw Exception(_extractDioError(e, fallback: 'Неверный код подтверждения'));
+    }
+  }
+
+  Future<void> resendCode({
+    required String email,
+    String purpose = 'verify_email',
+  }) async {
+    try {
+      await _dio.post('/auth/resend-code', data: {
+        'email': email,
+        'purpose': purpose,
+      });
+    } on DioException catch (e) {
+      throw Exception(_extractDioError(e, fallback: 'Не удалось отправить код повторно'));
+    }
+  }
+
+  Future<void> forgotPassword({required String email}) async {
+    try {
+      await _dio.post('/auth/forgot-password', data: {
+        'email': email,
+      });
+    } on DioException catch (e) {
+      throw Exception(_extractDioError(e, fallback: 'Не удалось отправить код восстановления'));
+    }
+  }
+
+  Future<void> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    try {
+      await _dio.post('/auth/reset-password', data: {
+        'email': email,
+        'code': code,
+        'new_password': newPassword,
+      });
+    } on DioException catch (e) {
+      throw Exception(_extractDioError(e, fallback: 'Не удалось сбросить пароль'));
+    }
   }
 
   Future<AuthUser> login({required String email, required String password}) async {
-    final resp = await _dio.post('/auth/login', data: {
-      'email': email,
-      'password': password,
-    });
-    final user = _save(resp.data);
     try {
-      final rawMap = resp.data is Map
-          ? Map<String, dynamic>.from(resp.data as Map)
-          : <String, dynamic>{};
-      final serverPubKey = rawMap['public_key']?.toString().trim() ?? '';
-      // Загружаем локальный публичный ключ на сервер только если у аккаунта ещё нет ключа,
-      // чтобы вход с другого устройства не перезаписал ключ владельца аккаунта
-      if (serverPubKey.isEmpty) {
-        final publicKey = await E2EService().getOrCreatePublicKey();
-        if (user.token.isNotEmpty && publicKey.isNotEmpty) {
-          await _dio.post(
-            '/auth/public-key',
-            data: {'public_key': publicKey},
-            options: Options(headers: {'Authorization': 'Bearer ${user.token}'}),
-          );
+      final resp = await _dio.post('/auth/login', data: {
+        'email': email,
+        'password': password,
+      });
+      final user = _save(resp.data);
+      try {
+        final rawMap = resp.data is Map
+            ? Map<String, dynamic>.from(resp.data as Map)
+            : <String, dynamic>{};
+        final serverPubKey = rawMap['public_key']?.toString().trim() ?? '';
+        // Загружаем локальный публичный ключ на сервер только если у аккаунта ещё нет ключа,
+        // чтобы вход с другого устройства не перезаписал ключ владельца аккаунта
+        if (serverPubKey.isEmpty) {
+          final publicKey = await E2EService().getOrCreatePublicKey();
+          if (user.token.isNotEmpty && publicKey.isNotEmpty) {
+            await _dio.post(
+              '/auth/public-key',
+              data: {'public_key': publicKey},
+              options: Options(headers: {'Authorization': 'Bearer ${user.token}'}),
+            );
+          }
         }
+      } catch (_) {}
+      return user;
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      if (e.response?.statusCode == 403 &&
+          data is Map &&
+          data['requires_verification'] == true) {
+        throw EmailVerificationRequiredException(
+          email: data['email']?.toString() ?? email,
+          message: data['detail']?.toString() ?? 'Подтвердите email адрес перед входом',
+        );
       }
-    } catch (_) {}
-    return user;
+      throw Exception(_extractDioError(e, fallback: 'Неверный логин или пароль'));
+    }
   }
 
   void logout() {

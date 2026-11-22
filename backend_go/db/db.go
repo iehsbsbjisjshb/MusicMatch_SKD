@@ -161,6 +161,18 @@ func InitDB(dataSourceName string) error {
 		expires_at INTEGER NOT NULL
 	);
 
+	CREATE TABLE IF NOT EXISTS email_verification_codes (
+		id TEXT PRIMARY KEY,
+		email TEXT NOT NULL,
+		purpose TEXT NOT NULL,
+		code_hash TEXT NOT NULL,
+		expires_at INTEGER NOT NULL,
+		attempts INTEGER NOT NULL DEFAULT 0,
+		used INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_email_codes_lookup ON email_verification_codes(LOWER(email), purpose, used, created_at DESC);
+
 	CREATE TABLE IF NOT EXISTS track_catalog (
 		video_id TEXT PRIMARY KEY,
 		title TEXT NOT NULL,
@@ -235,6 +247,13 @@ func InitDB(dataSourceName string) error {
 	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='session_invalidated_at'").Scan(&hasSessionInvalidated)
 	if hasSessionInvalidated == 0 {
 		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN session_invalidated_at INTEGER DEFAULT 0")
+	}
+
+	// Миграция: флаг подтверждения email (существующие аккаунты считаются подтверждёнными)
+	var hasEmailVerified int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='email_verified'").Scan(&hasEmailVerified)
+	if hasEmailVerified == 0 {
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 1")
 	}
 
 	// Очистка возможных мок-данных из swipes

@@ -1,10 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musicmatch/core/services/auth_service.dart';
 import 'package:musicmatch/features/auth/screens/login_screen.dart';
+
+class _FakeAuthService extends AuthService {
+  _FakeAuthService() : super(baseUrl: 'http://localhost');
+
+  @override
+  Future<void> forgotPassword({required String email}) async {}
+}
 
 Widget _buildTestApp({int initialTab = 0}) {
   return ProviderScope(
+    overrides: [
+      authServiceProvider.overrideWithValue(_FakeAuthService()),
+    ],
     child: MaterialApp(
       home: LoginScreen(initialTab: initialTab),
     ),

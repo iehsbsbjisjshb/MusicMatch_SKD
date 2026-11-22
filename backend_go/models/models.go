@@ -28,12 +28,33 @@ type LoginRequest struct {
 }
 
 type AuthResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	UserID      string `json:"user_id"`
-	Username    string `json:"username"`
+	AccessToken          string `json:"access_token"`
+	TokenType            string `json:"token_type"`
+	UserID               string `json:"user_id"`
+	Username             string `json:"username"`
+	Email                string `json:"email"`
+	PublicKey            string `json:"public_key,omitempty"`
+	RequiresVerification bool   `json:"requires_verification,omitempty"`
+}
+
+type VerifyEmailRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
+type ResendCodeRequest struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"` // "verify_email" | "reset_password"
+}
+
+type ForgotPasswordRequest struct {
+	Email string `json:"email"`
+}
+
+type ResetPasswordRequest struct {
 	Email       string `json:"email"`
-	PublicKey   string `json:"public_key,omitempty"`
+	Code        string `json:"code"`
+	NewPassword string `json:"new_password"`
 }
 
 // Сообщения чата

@@ -113,6 +113,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       if (mounted) {
         context.go('/home');
       }
+    } on EmailVerificationRequiredException catch (e) {
+      if (!mounted) return;
+      final verified = await _showEmailVerificationDialog(initialEmail: e.email);
+      if (verified != null && mounted) {
+        final needsOnboarding = await ref
+            .read(musicPreferencesServiceProvider)
+            .needsOnboarding(userId: verified.userId, token: verified.token);
+        ref.read(needsTasteOnboardingProvider.notifier).state = needsOnboarding;
+        ref.read(forcedLogoutReasonProvider.notifier).state = null;
+        ref.read(authUserProvider.notifier).state = verified;
+        if (mounted) context.go('/home');
+      }
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -145,9 +157,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             username: name,
             password: _regPass.text,
           );
+      if (!mounted) return;
+
+      AuthUser? activeUser = user;
+      if (user.requiresVerification) {
+        activeUser = await _showEmailVerificationDialog(initialEmail: user.email);
+        if (activeUser == null) {
+          setState(() => _error = 'Подтвердите email адрес кодом из письма для завершения регистрации');
+          return;
+        }
+      }
+
       ref.read(needsTasteOnboardingProvider.notifier).state = true;
       ref.read(forcedLogoutReasonProvider.notifier).state = null;
-      ref.read(authUserProvider.notifier).state = user;
+      ref.read(authUserProvider.notifier).state = activeUser;
       if (mounted) {
         context.go('/home');
       }
@@ -183,8 +206,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     );
   }
 
-  Future<void> _showEmailVerificationDialog({String initialEmail = ''}) async {
-    await showGeneralDialog<void>(
+  Future<AuthUser?> _showEmailVerificationDialog({String initialEmail = ''}) async {
+    return showGeneralDialog<AuthUser?>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Подтверждение почты',
@@ -991,17 +1014,18 @@ class _PrimaryAuthButton extends StatelessWidget {
   }
 }
 
-/// 2-step animated Forgot Password modal ("окошечко") ready for backend SMTP wiring.
-class _ForgotPasswordDialog extends StatefulWidget {
+/// 2-step animated Forgot Password modal wired to /auth/forgot-password and /auth/reset-password.
+class _ForgotPasswordDialog extends ConsumerStatefulWidget {
   final String initialEmail;
 
   const _ForgotPasswordDialog({required this.initialEmail});
 
   @override
-  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+  ConsumerState<_ForgotPasswordDialog> createState() =>
+      _ForgotPasswordDialogState();
 }
 
-class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
   late final TextEditingController _emailCtrl;
   final TextEditingController _newPassCtrl = TextEditingController();
   final TextEditingController _confirmPassCtrl = TextEditingController();
@@ -1010,6 +1034,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   String _code = '';
   String? _statusMessage;
   bool _isError = false;
+  bool _busy = false;
   int _resendSeconds = 0;
   Timer? _timer;
 
@@ -1045,7 +1070,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
     });
   }
 
-  void _goToCodeStep() {
+  Future<void> _goToCodeStep() async {
     final email = _emailCtrl.text.trim();
     if (email.isEmpty || !email.contains('@')) {
       setState(() {
@@ -1055,15 +1080,55 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
       return;
     }
     setState(() {
-      _isError = false;
-      _statusMessage =
-          'Окно готово к отправке кода на $email (после подключения SMTP на сервере).';
-      _step = 1;
+      _busy = true;
+      _statusMessage = null;
     });
-    _startTimer();
+    try {
+      await ref.read(authServiceProvider).forgotPassword(email: email);
+      if (!mounted) return;
+      setState(() {
+        _isError = false;
+        _statusMessage = 'Если аккаунт с такой почтой существует, код отправлен на $email.';
+        _step = 1;
+      });
+      _startTimer();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isError = true;
+        _statusMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  void _submitReset() {
+  Future<void> _resendResetCode() async {
+    final email = _emailCtrl.text.trim();
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    try {
+      await ref.read(authServiceProvider).forgotPassword(email: email);
+      if (!mounted) return;
+      setState(() {
+        _isError = false;
+        _statusMessage = 'Новый код отправлен на $email';
+      });
+      _startTimer();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isError = true;
+        _statusMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _submitReset() async {
     if (_code.length < 6) {
       setState(() {
         _isError = true;
@@ -1086,10 +1151,31 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
       return;
     }
     setState(() {
-      _isError = false;
-      _statusMessage =
-          'Форма сброса пароля проверена! Подключите endpoint /auth/reset-password на сервере.';
+      _busy = true;
+      _statusMessage = null;
     });
+    try {
+      await ref.read(authServiceProvider).resetPassword(
+            email: _emailCtrl.text.trim(),
+            code: _code,
+            newPassword: _newPassCtrl.text,
+          );
+      if (!mounted) return;
+      setState(() {
+        _isError = false;
+        _statusMessage = 'Пароль обновлён! Теперь можно войти с новым паролем.';
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isError = true;
+        _statusMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -1182,7 +1268,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
                             const SizedBox(height: 16),
                             _PrimaryAuthButton(
                               label: 'Отправить код',
-                              loading: false,
+                              loading: _busy,
                               onPressed: _goToCodeStep,
                             ),
                           ],
@@ -1221,8 +1307,8 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
                             Align(
                               alignment: Alignment.centerLeft,
                               child: TextButton(
-                                onPressed: _resendSeconds == 0
-                                    ? _startTimer
+                                onPressed: _resendSeconds == 0 && !_busy
+                                    ? _resendResetCode
                                     : null,
                                 child: Text(
                                   _resendSeconds == 0
@@ -1240,7 +1326,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
                             const SizedBox(height: 8),
                             _PrimaryAuthButton(
                               label: 'Сбросить пароль',
-                              loading: false,
+                              loading: _busy,
                               onPressed: _submitReset,
                             ),
                           ],
@@ -1284,21 +1370,23 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   }
 }
 
-/// 6-digit Email Verification modal ("окошечко") ready for registration confirmation.
-class _EmailVerificationDialog extends StatefulWidget {
+/// 6-digit Email Verification modal wired to /auth/verify-email and /auth/resend-code.
+class _EmailVerificationDialog extends ConsumerStatefulWidget {
   final String email;
 
   const _EmailVerificationDialog({required this.email});
 
   @override
-  State<_EmailVerificationDialog> createState() =>
+  ConsumerState<_EmailVerificationDialog> createState() =>
       _EmailVerificationDialogState();
 }
 
-class _EmailVerificationDialogState extends State<_EmailVerificationDialog> {
+class _EmailVerificationDialogState
+    extends ConsumerState<_EmailVerificationDialog> {
   String _code = '';
   String? _statusMessage;
   bool _isError = false;
+  bool _busy = false;
   int _resendSeconds = 45;
   Timer? _timer;
 
@@ -1331,7 +1419,34 @@ class _EmailVerificationDialogState extends State<_EmailVerificationDialog> {
     });
   }
 
-  void _verify() {
+  Future<void> _resendCode() async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    try {
+      await ref.read(authServiceProvider).resendCode(
+            email: widget.email,
+            purpose: 'verify_email',
+          );
+      if (!mounted) return;
+      setState(() {
+        _isError = false;
+        _statusMessage = 'Новый код отправлен на ${widget.email}';
+      });
+      _startTimer();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isError = true;
+        _statusMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _verify() async {
     if (_code.length < 6) {
       setState(() {
         _isError = true;
@@ -1340,10 +1455,25 @@ class _EmailVerificationDialogState extends State<_EmailVerificationDialog> {
       return;
     }
     setState(() {
-      _isError = false;
-      _statusMessage =
-          'Код $_code принят формой. Подтверждение почты активируется после подключения SMTP на сервере.';
+      _busy = true;
+      _statusMessage = null;
     });
+    try {
+      final verifiedUser = await ref.read(authServiceProvider).verifyEmail(
+            email: widget.email,
+            code: _code,
+          );
+      if (!mounted) return;
+      Navigator.of(context).pop(verifiedUser);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isError = true;
+        _statusMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -1434,7 +1564,7 @@ class _EmailVerificationDialogState extends State<_EmailVerificationDialog> {
                 const SizedBox(height: 12),
                 Center(
                   child: TextButton(
-                    onPressed: _resendSeconds == 0 ? _startTimer : null,
+                    onPressed: _resendSeconds == 0 && !_busy ? _resendCode : null,
                     child: Text(
                       _resendSeconds == 0
                           ? 'Отправить код повторно'
@@ -1451,7 +1581,7 @@ class _EmailVerificationDialogState extends State<_EmailVerificationDialog> {
                 const SizedBox(height: 8),
                 _PrimaryAuthButton(
                   label: 'Подтвердить',
-                  loading: false,
+                  loading: _busy,
                   onPressed: _verify,
                 ),
                 if (_statusMessage != null) ...[

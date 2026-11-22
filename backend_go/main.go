@@ -142,6 +142,10 @@ func main() {
 		handlers.RegisterHandler,
 	))
 	mux.HandleFunc("/auth/login", authLimiter.Limit(handlers.LoginHandler))
+	mux.HandleFunc("/auth/verify-email", authLimiter.Limit(handlers.VerifyEmailHandler))
+	mux.HandleFunc("/auth/resend-code", authLimiter.Limit(handlers.ResendCodeHandler))
+	mux.HandleFunc("/auth/forgot-password", authLimiter.Limit(handlers.ForgotPasswordHandler))
+	mux.HandleFunc("/auth/reset-password", authLimiter.Limit(handlers.ResetPasswordHandler))
 	mux.HandleFunc("/auth/me", apiLimiter.Limit(handlers.MeHandler))
 	mux.HandleFunc("/auth/public-key", apiLimiter.Limit(handlers.PublicKeyHandler))
 
