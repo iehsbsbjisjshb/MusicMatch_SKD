@@ -24,9 +24,11 @@ import '../domain/chat_rich_payload.dart';
 String sanitizeMessageContent(String input) {
   // Удаляем непечатные управляющие символы кроме переноса строки и табуляции
   var text = input.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]'), '');
-  // Ограничиваем максимальную длину полезной нагрузки (с запасом для E2E-карточек треков и анкет)
-  if (text.length > 10000) {
-    text = text.substring(0, 10000);
+  // Для структурированных ::mm_msg:: карточек (например, плейлисты на 50+ треков)
+  // нужен больший лимит, иначе JSON обрежется посередине и сломает рендер карточки.
+  final maxLen = text.trimLeft().startsWith(ChatRichPayload.prefix) ? 200000 : 10000;
+  if (text.length > maxLen) {
+    text = text.substring(0, maxLen);
   }
   return text.trim();
 }
