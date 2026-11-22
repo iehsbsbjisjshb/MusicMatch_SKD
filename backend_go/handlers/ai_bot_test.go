@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"musicmatch-backend/db"
 	"musicmatch-backend/models"
@@ -181,5 +182,24 @@ func TestCreateBulkPlaylistFromLikedTracksAndEmptyQuery(t *testing.T) {
 		Count:     10,
 	}); err == nil {
 		t.Fatalf("expected error when user has 0 liked tracks")
+	}
+}
+
+func TestParseAIDirectives_UTF8SafeTruncation(t *testing.T) {
+	longCyrillicName := strings.Repeat("Плейлист🎵", 20)
+	longCyrillicDesc := strings.Repeat("Описание🔥", 40)
+	raw := "[PLAYLIST_BULK: " + longCyrillicName + " | " + longCyrillicDesc + " | anime | 20]"
+
+	d := parseAIDirectives(raw)
+	if d.BulkPlaylist == nil {
+		t.Fatalf("expected BulkPlaylist to be parsed")
+	}
+	if !utf8.ValidString(d.BulkPlaylist.Name) || utf8.RuneCountInString(d.BulkPlaylist.Name) != 80 {
+		t.Fatalf("expected valid UTF-8 name of 80 runes, got valid=%v runes=%d",
+			utf8.ValidString(d.BulkPlaylist.Name), utf8.RuneCountInString(d.BulkPlaylist.Name))
+	}
+	if !utf8.ValidString(d.BulkPlaylist.Description) || utf8.RuneCountInString(d.BulkPlaylist.Description) != 220 {
+		t.Fatalf("expected valid UTF-8 description of 220 runes, got valid=%v runes=%d",
+			utf8.ValidString(d.BulkPlaylist.Description), utf8.RuneCountInString(d.BulkPlaylist.Description))
 	}
 }

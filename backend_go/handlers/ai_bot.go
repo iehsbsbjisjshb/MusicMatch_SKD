@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"musicmatch-backend/db"
@@ -24,6 +25,8 @@ const defaultAIProxyURL = "https://ai-proxy.iehsbsbjisjshbb.workers.dev/"
 
 var (
 	aiProxyClient      = &http.Client{Timeout: 35 * time.Second}
+	botInFlightMu      sync.Mutex
+	botInFlight        = make(map[string]bool)
 	trackMarkerRe      = regexp.MustCompile(`(?i)\[TRACK:\s*([^\]]+)\]`)
 	playlistTagRe      = regexp.MustCompile(`(?is)\[PLAYLIST:\s*([^\]]+)\]`)
 	playlistBulkTagRe  = regexp.MustCompile(`(?is)\[PLAYLIST_BULK:\s*([^\]]+)\]`)
@@ -283,6 +286,17 @@ func loadUserMusicContext(userID string) string {
 	return strings.Join(parts, "\n")
 }
 
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes])
+}
+
 func parseAIDirectives(raw string) aiParsedDirectives {
 	out := aiParsedDirectives{}
 
@@ -337,12 +351,8 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 			}
 		}
 		if spec.Name != "" {
-			if len(spec.Name) > 80 {
-				spec.Name = spec.Name[:80]
-			}
-			if len(spec.Description) > 220 {
-				spec.Description = spec.Description[:220]
-			}
+			spec.Name = truncateRunes(spec.Name, 80)
+			spec.Description = truncateRunes(spec.Description, 220)
 			out.BulkPlaylist = spec
 		}
 	}
@@ -379,12 +389,8 @@ func parseAIDirectives(raw string) aiParsedDirectives {
 			}
 		}
 		if spec.Name != "" && len(spec.TrackQueries) > 0 {
-			if len(spec.Name) > 80 {
-				spec.Name = spec.Name[:80]
-			}
-			if len(spec.Description) > 220 {
-				spec.Description = spec.Description[:220]
-			}
+			spec.Name = truncateRunes(spec.Name, 80)
+			spec.Description = truncateRunes(spec.Description, 220)
 			out.Playlist = spec
 		}
 	}
@@ -1380,10 +1386,30 @@ func buildSmartLocalBotReply(userText string) string {
 }
 
 func handleBotMessage(senderID, rawPayload string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[AI Bot] recovered panic for %s: %v", senderID, r)
+		}
+	}()
+
 	userText := extractPlainChatText(rawPayload)
 	if userText == "" {
 		return
 	}
+
+	// Защита от одновременного флуда: не запускаем несколько параллельных генераций для одного пользователя
+	botInFlightMu.Lock()
+	if botInFlight[senderID] {
+		botInFlightMu.Unlock()
+		return
+	}
+	botInFlight[senderID] = true
+	botInFlightMu.Unlock()
+	defer func() {
+		botInFlightMu.Lock()
+		delete(botInFlight, senderID)
+		botInFlightMu.Unlock()
+	}()
 
 	sendTyping := func(active bool) {
 		ChatHub.SendToUser(models.WSMessage{
@@ -1398,6 +1424,11 @@ func handleBotMessage(senderID, rawPayload string) {
 	sendTyping(true)
 	stopTyping := make(chan struct{})
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[AI Bot] typing ticker panic for %s: %v", senderID, r)
+			}
+		}()
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		for {
