@@ -32,12 +32,13 @@ void main() {
     await tester.tap(find.text('Политика конфиденциальности'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('1. Какие данные мы собираем'), findsOneWidget);
+    expect(find.text('1. Общие положения'), findsOneWidget);
+    expect(find.text('8. Возрастные ограничения и связь'), findsOneWidget);
 
     await tester.tap(find.text('Понятно'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('1. Какие данные мы собираем'), findsNothing);
+    expect(find.text('1. Общие положения'), findsNothing);
   });
 
   testWidgets('WelcomeScreen renders mobile layout cleanly without overflow', (tester) async {
@@ -64,6 +65,6 @@ void main() {
     await tester.tap(find.text('Условия использования'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('1. Назначение сервиса'), findsOneWidget);
+    expect(find.text('1. Назначение и статус сервиса'), findsOneWidget);
   });
 }

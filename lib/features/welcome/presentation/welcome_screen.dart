@@ -733,7 +733,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     );
   }
 
-  /// Выскакивающие слева окошечки при скролле страницы вниз.
+  /// Карточки возможностей с разными плавными анимациями при прокрутке.
   Widget _buildSlideCardsList(bool isDesktop) {
     final cards = [
       (
@@ -744,6 +744,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         desc:
             'YouTube Music, SoundCloud, VK, Spotify и аниме-подборки объединены в одном интерфейсе. Собирайте свои плейлисты, ставьте лайки и слушайте с локального серверного кэша без рекламы.',
         delayMs: 0,
+        style: RevealStyle.slideLeft,
       ),
       (
         icon: Icons.people_alt_rounded,
@@ -752,7 +753,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         title: 'Знакомства по настоящему вкусу в музыке',
         desc:
             'Никаких сухих анкет ради галочки: система рассчитывает процент совпадения по вашим любимым жанрам, артистам и трекам, показывая людей с общим вайбом.',
-        delayMs: 90,
+        delayMs: 80,
+        style: RevealStyle.zoomLift,
       ),
       (
         icon: Icons.verified_user_rounded,
@@ -761,7 +763,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         title: 'Сквозное шифрование сообщений и медиа',
         desc:
             'Ключи X25519 + AES-GCM создаются на вашем устройстве. Отправляйте сообщения, треки, плейлисты и файлы напрямую собеседнику — сервер передаёт только зашифрованный поток.',
-        delayMs: 140,
+        delayMs: 110,
+        style: RevealStyle.flip3D,
       ),
       (
         icon: Icons.send_rounded,
@@ -770,7 +773,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         title: 'Треки и целые плейлисты одним ZIP в Telegram',
         desc:
             'Привяжите аккаунт к @Tich23123_bot: отправляйте любимые треки и плейлисты в Telegram поштучно или одним ZIP-архивом прямо со статусом скачивания каждого файла.',
-        delayMs: 180,
+        delayMs: 130,
+        style: RevealStyle.floatUp,
       ),
     ];
 
@@ -781,14 +785,11 @@ class _WelcomeScreenState extends State<WelcomeScreen>
           child: _ScrollRevealLeftCard(
             scrollController: _scrollCtrl,
             delay: Duration(milliseconds: c.delayMs),
-            child: Container(
-              width: double.infinity,
+            style: c.style,
+            child: _HoverGlowCard(
+              accent: c.accent,
+              borderRadius: 22,
               padding: EdgeInsets.all(isDesktop ? 26 : 20),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0E0E14),
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
               child: isDesktop
                   ? Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
@@ -900,34 +901,33 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   Widget _buildMusicShowcaseGrid(bool isDesktop) {
     const collections = [
-      ('Чарты и новинки', '350+ треков из YouTube, Spotify и VK', Icons.trending_up_rounded, Color(0xFF1ED760)),
-      ('Anime & OST', 'Опенинги и культовые саундтреки', Icons.movie_filter_rounded, Color(0xFFFF4D9D)),
-      ('Мои плейлисты', 'Личные коллекции и избранное с синхронизацией', Icons.playlist_play_rounded, Color(0xFF7C4DFF)),
-      ('SoundCloud Underground', 'Редкие ремиксы, фонк и лоу-фай', Icons.waves_rounded, Color(0xFFFF9800)),
+      ('Чарты и новинки', '350+ треков из YouTube, Spotify и VK', Icons.trending_up_rounded, Color(0xFF1ED760), RevealStyle.zoomLift),
+      ('Anime & OST', 'Опенинги и культовые саундтреки', Icons.movie_filter_rounded, Color(0xFFFF4D9D), RevealStyle.floatUp),
+      ('Мои плейлисты', 'Личные коллекции и избранное с синхронизацией', Icons.playlist_play_rounded, Color(0xFF7C4DFF), RevealStyle.flip3D),
+      ('SoundCloud Underground', 'Редкие ремиксы, фонк и лоу-фай', Icons.waves_rounded, Color(0xFFFF9800), RevealStyle.slideLeft),
     ];
 
-    return _ScrollRevealLeftCard(
-      scrollController: _scrollCtrl,
-      delay: const Duration(milliseconds: 80),
-      child: GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: isDesktop ? 4 : 2,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          mainAxisExtent: isDesktop ? 162 : 182,
-        ),
-        itemCount: collections.length,
-        itemBuilder: (_, idx) {
-          final item = collections[idx];
-          return Container(
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: isDesktop ? 4 : 2,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        mainAxisExtent: isDesktop ? 162 : 182,
+      ),
+      itemCount: collections.length,
+      itemBuilder: (_, idx) {
+        final item = collections[idx];
+        return _ScrollRevealLeftCard(
+          scrollController: _scrollCtrl,
+          delay: Duration(milliseconds: idx * 80),
+          style: item.$5,
+          child: _HoverGlowCard(
+            accent: item.$4,
+            borderRadius: 18,
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF101016),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
+            backgroundColor: const Color(0xFF101016),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -968,9 +968,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 ),
               ],
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -980,6 +980,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         title: 'Android (.apk)',
         subtitle: 'Нативное приложение с фоновым плеером и уведомлениями.',
         icon: Icons.android_rounded,
+        accent: const Color(0xFF1ED760),
+        style: RevealStyle.zoomLift,
         btnLabel: 'Скачать APK',
         onTap: () => _openExternalUrl(_releasesUrl),
       ),
@@ -987,6 +989,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         title: 'iPhone / iOS (.ipa)',
         subtitle: 'IPA для AltStore / SideStore или веб-приложение в Safari.',
         icon: Icons.phone_iphone_rounded,
+        accent: const Color(0xFF00E5FF),
+        style: RevealStyle.floatUp,
         btnLabel: 'Скачать IPA',
         onTap: () => _openExternalUrl(_releasesUrl),
       ),
@@ -994,33 +998,33 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         title: 'Telegram-бот',
         subtitle: 'Поиск треков и выгрузка ваших плейлистов в MP3/M4A или ZIP.',
         icon: Icons.telegram_rounded,
+        accent: const Color(0xFF7C4DFF),
+        style: RevealStyle.flip3D,
         btnLabel: 'Открыть @Tich23123_bot',
         onTap: () => _openExternalUrl(_tgBotUrl),
       ),
     ];
 
-    return _ScrollRevealLeftCard(
-      scrollController: _scrollCtrl,
-      delay: const Duration(milliseconds: 90),
-      child: GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: isDesktop ? 3 : 1,
-          mainAxisSpacing: 14,
-          crossAxisSpacing: 14,
-          mainAxisExtent: 192,
-        ),
-        itemCount: platforms.length,
-        itemBuilder: (_, idx) {
-          final p = platforms[idx];
-          return Container(
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: isDesktop ? 3 : 1,
+        mainAxisSpacing: 14,
+        crossAxisSpacing: 14,
+        mainAxisExtent: 192,
+      ),
+      itemCount: platforms.length,
+      itemBuilder: (_, idx) {
+        final p = platforms[idx];
+        return _ScrollRevealLeftCard(
+          scrollController: _scrollCtrl,
+          delay: Duration(milliseconds: idx * 90),
+          style: p.style,
+          child: _HoverGlowCard(
+            accent: p.accent,
+            borderRadius: 20,
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0E0E14),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1030,7 +1034,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   children: [
                     Row(
                       children: [
-                        Icon(p.icon, color: Colors.white, size: 22),
+                        Icon(p.icon, color: p.accent, size: 22),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
@@ -1071,9 +1075,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 ),
               ],
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -1081,6 +1085,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     return _ScrollRevealLeftCard(
       scrollController: _scrollCtrl,
       delay: const Duration(milliseconds: 60),
+      style: RevealStyle.zoomLift,
       child: Container(
         width: double.infinity,
         padding: EdgeInsets.symmetric(
@@ -1161,6 +1166,13 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   }
 
   Widget _buildFooterAndPolicy(BuildContext context, bool isDesktop) {
+    const guarantees = [
+      (Icons.shield_outlined, 'E2E-ключи только на вашем устройстве'),
+      (Icons.visibility_off_outlined, 'Нет рекламных трекеров и продажи данных'),
+      (Icons.location_off_outlined, 'Не запрашиваем геолокацию и контакты'),
+      (Icons.delete_sweep_outlined, 'Полное удаление аккаунта и истории'),
+    ];
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.only(top: 28, bottom: 20),
@@ -1172,6 +1184,34 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: guarantees.map((g) {
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(g.$1, color: const Color(0xFF1ED760), size: 15),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        g.$2,
+                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 20),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -1203,12 +1243,12 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   OutlinedButton.icon(
                     onPressed: () => _showLegalDialog(
                       context,
-                      title: 'Политика конфиденциальности',
+                      title: 'Политика конфиденциальности MusicMatch',
                       sections: _privacySections,
                     ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white70,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
                       shape: const StadiumBorder(),
                     ),
                     icon: const Icon(Icons.privacy_tip_outlined, size: 16),
@@ -1217,12 +1257,12 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   OutlinedButton.icon(
                     onPressed: () => _showLegalDialog(
                       context,
-                      title: 'Условия использования и DMCA',
+                      title: 'Пользовательское соглашение и DMCA',
                       sections: _termsSections,
                     ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white70,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
                       shape: const StadiumBorder(),
                     ),
                     icon: const Icon(Icons.description_outlined, size: 16),
@@ -1233,19 +1273,18 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ],
           ),
           const SizedBox(height: 20),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 6,
             children: [
-              Expanded(
-                child: Text(
-                  '© 2026 MusicMatch. Все права соблюдены.',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.38), fontSize: 12),
-                ),
-              ),
-              const SizedBox(width: 12),
               Text(
-                'v1.0.0',
+                '© 2026 MusicMatch. Все права соблюдены.',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.38), fontSize: 12),
+              ),
+              Text(
+                'v1.0.0 • Редакция от 22.11.2026',
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.35), fontSize: 12),
               ),
             ],
@@ -1354,43 +1393,67 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   static const List<(String, String)> _privacySections = [
     (
-      '1. Какие данные мы собираем',
-      'Для работы аккаунта сохраняются указанный при регистрации email, логин (username), отображаемое имя, музыкальные предпочтения и созданные вами плейлисты. Мы не запрашиваем паспортные данные, геолокацию и контакты телефона.',
+      '1. Общие положения',
+      'Настоящая Политика конфиденциальности регулирует порядок обработки и защиты данных пользователей веб-платформы MusicMatch, мобильных приложений для Android и iOS, а также официального Telegram-бота @Tich23123_bot. Регистрируясь в сервисе, вы подтверждаете согласие с данными условиями.',
     ),
     (
-      '2. Сквозное шифрование чатов (E2E)',
-      'Личные сообщения шифруются на стороне клиента по схеме X25519 + AES-GCM. На сервере передаётся только зашифрованный payload и публичный ключ профиля для обмена.',
+      '2. Какие данные мы собираем',
+      'Мы обрабатываем только минимально необходимый объём сведений: email для авторизации и восстановления доступа, уникальный логин (username), отображаемое имя, аватар, описание профиля, музыкальные предпочтения (жанры/артисты), лайки, свайпы мэтча и созданные вами плейлисты. Мы не запрашиваем паспортные данные, платёжные реквизиты, точную GPS-геолокацию или доступ к вашей телефонной книге.',
     ),
     (
-      '3. Локальное хранилище и сессии',
-      'Приложение сохраняет токен авторизации (JWT), историю поиска и локальные ключи в хранилище браузера/устройства. При выходе из аккаунта или принудительном завершении сессии локальные данные сессии очищаются.',
+      '3. Сквозное шифрование чатов (E2E)',
+      'Личная переписка в MusicMatch защищена сквозным шифрованием на стороне клиента (X25519 + AES-GCM). Приватные ключи генерируются и хранятся исключительно на вашем устройстве. Сервер хранит только публичный ключ профиля для обмена и передаёт зашифрованный payload без возможности чтения содержимого сообщений.',
     ),
     (
-      '4. Интеграция с Telegram',
-      'При привязке Telegram-бота сохраняется идентификатор чата Telegram исключительно для доставки выбранных вами треков, плейлистов и системных уведомлений. Вы можете отвязать бота в любой момент в настройках профиля.',
+      '4. Разрешения приложений (Android / iOS / Web)',
+      'Мобильные приложения запрашивают только базовые разрешения: доступ в интернет для стриминга, фоновый режим воспроизведения и медиауведомления на экране блокировки, а также доступ к конкретным выбранным вами файлам при добровольной отправке фото/аудио в чат или смене аватара. Приложение не собирает фоновую телеметрию и не считывает другие приложения.',
     ),
     (
-      '5. Передача данных третьим лицам',
-      'Мы не продаём персональные данные рекламодателям и не передаём их сторонним трекерам. Удаление аккаунта полностью стирает профиль, лайки, плейлисты и связанные данные.',
+      '5. Локальное хранилище, сессии и безопасность',
+      'Токен авторизации (JWT), локальные ключи шифрования, история поиска и кэш чатов сохраняются в защищённом локальном хранилище устройства (Hive / LocalStorage). При выходе из аккаунта, смене пароля, блокировке или принудительном завершении сессии администратором токен отзывается на сервере мгновенно, а локальные данные сессии очищаются.',
+    ),
+    (
+      '6. Интеграция с Telegram и внешними сервисами',
+      'При добровольной привязке Telegram-бота сохраняется идентификатор вашего Telegram-чата исключительно для отправки заказанных вами треков, плейлистов (включая ZIP-архивы) и сервисных уведомлений. Вы можете отвязать бота в любой момент в настройках профиля. Мы не передаём данные рекламным сетям и брокерам данных.',
+    ),
+    (
+      '7. Сроки хранения и полное удаление данных',
+      'Данные профиля хранятся до тех пор, пока активен ваш аккаунт. Вы можете в любой момент запросить полное удаление аккаунта — при этом профиль, лайки, плейлисты, привязки ботов и связанные записи полностью стираются из базы данных сервера.',
+    ),
+    (
+      '8. Возрастные ограничения и связь',
+      'Сервис предназначен для пользователей старше 16 лет. По вопросам конфиденциальности, удаления данных или безопасности вы можете обратиться к администрации проекта через официальный канал поддержки.',
     ),
   ];
 
   static const List<(String, String)> _termsSections = [
     (
-      '1. Назначение сервиса',
-      'MusicMatch является персональной медиа- и социальной платформой для поиска общедоступных музыкальных материалов, формирования плейлистов и общения пользователей с похожими вкусами.',
+      '1. Назначение и статус сервиса',
+      'MusicMatch является медиа- и социальной платформой для поиска общедоступных музыкальных композиций, формирования персональных плейлистов, подбора пользователей со схожими музыкальными вкусами и приватного общения.',
     ),
     (
-      '2. Сторонние аудиопотоки и авторские права (DMCA)',
-      'Все треки в поиске и лентах индексируются из открытых сторонних платформ (YouTube Music, SoundCloud, VK, Spotify). Сервер может использовать кратковременное техническое кэширование потоков для снижения нагрузки и ускорения воспроизведения. Правообладатели могут направить запрос на удаление конкретной ссылки из кэша.',
+      '2. Сторонние аудиоисточники и политика DMCA',
+      'MusicMatch не является музыкальным лейблом и не продаёт аудиозаписи. Метаданные и потоки индексируются из открытых сторонних платформ (YouTube Music, SoundCloud, VK, Spotify). Для ускорения загрузки и снижения нагрузки сервер может временно кэшировать фрагменты/файлы аудиопотоков в ограниченном кольцевом кэше с автоматическим вытеснением. Если вы являетесь правообладателем и считаете, что конкретный материал нарушает ваши права, направьте обращение с указанием идентификатора трека — он будет исключён из кэша и выдачи.',
     ),
     (
-      '3. Правила поведения и модерация',
-      'Запрещены спам, рассылка вредоносных файлов, обход ограничений сервиса, попытки взлома и оскорбительное поведение в чатах или профилях. Администрация оставляет за собой право временно ограничить доступ, заблокировать или удалить аккаунт при нарушении правил.',
+      '3. Правила поведения пользователей',
+      'Внутри сервиса строго запрещены: массовый спам, флуд и автоматизированная накрутка; распространение вредоносных файлов, фишинговых ссылок и шок-контента; оскорбления, травля и выдача себя за администрацию; попытки обхода ограничений, парсинга закрытых API или нарушения работы серверов.',
     ),
     (
-      '4. Ограничение ответственности',
-      'Сервис предоставляется по принципу «как есть» (AS IS). Доступность отдельных внешних аудиоисточников зависит от политик и технических ограничений третьих сторон.',
+      '4. Модерация, блокировки и отзыв доступа',
+      'Администрация оставляет за собой право принудительно завершить активную сессию (kick), временно ограничить доступ, заблокировать или полностью удалить аккаунт пользователя при нарушении настоящих Условий или угрозе безопасности платформы.',
+    ),
+    (
+      '5. Использование приложений для Android и iOS',
+      'Официальные сборки распространяются через веб-сайт и раздел GitHub Releases. Версия для iOS (.ipa) без подписи App Store предназначена для установки через персональные менеджеры пакетов (AltStore, SideStore, Sideloadly) или использования в виде веб-приложения (PWA) в Safari.',
+    ),
+    (
+      '6. Ограничение ответственности',
+      'Сервис предоставляется по принципу «как есть» (AS IS). Стабильность и доступность отдельных внешних аудиоисточников зависит от политик, сетевых ограничений и технических работ на стороне третьих сервисов.',
+    ),
+    (
+      '7. Обновление условий',
+      'Актуальная редакция Политики и Условий всегда доступна на вступительной странице сайта. Продолжение использования сервиса после обновления условий означает согласие с новой редакцией.',
     ),
   ];
 }
@@ -1437,16 +1500,20 @@ class _AmbientOrb extends StatelessWidget {
   }
 }
 
-/// Карточка, которая плавно выезжает слева при попадании в область видимости при скролле.
+enum RevealStyle { slideLeft, zoomLift, flip3D, floatUp }
+
+/// Карточка с разными стилями плавного появления при попадании в область видимости.
 class _ScrollRevealLeftCard extends StatefulWidget {
   final ScrollController scrollController;
   final Widget child;
   final Duration delay;
+  final RevealStyle style;
 
   const _ScrollRevealLeftCard({
     required this.scrollController,
     required this.child,
     this.delay = Duration.zero,
+    this.style = RevealStyle.slideLeft,
   });
 
   @override
@@ -1456,8 +1523,7 @@ class _ScrollRevealLeftCard extends StatefulWidget {
 class _ScrollRevealLeftCardState extends State<_ScrollRevealLeftCard>
     with SingleTickerProviderStateMixin {
   late final AnimationController _anim;
-  late final Animation<double> _opacity;
-  late final Animation<Offset> _slide;
+  late final Animation<double> _curved;
   bool _revealed = false;
   Timer? _delayTimer;
 
@@ -1466,14 +1532,9 @@ class _ScrollRevealLeftCardState extends State<_ScrollRevealLeftCard>
     super.initState();
     _anim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 620),
+      duration: const Duration(milliseconds: 680),
     );
-    final curved = CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic);
-    _opacity = Tween<double>(begin: 0.0, end: 1.0).animate(curved);
-    _slide = Tween<Offset>(
-      begin: const Offset(-0.18, 0.0),
-      end: Offset.zero,
-    ).animate(curved);
+    _curved = CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic);
 
     widget.scrollController.addListener(_checkVisibility);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkVisibility());
@@ -1509,10 +1570,110 @@ class _ScrollRevealLeftCardState extends State<_ScrollRevealLeftCard>
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacity,
-      child: SlideTransition(
-        position: _slide,
+    return AnimatedBuilder(
+      animation: _curved,
+      builder: (context, child) {
+        final t = _curved.value;
+        final opacity = t.clamp(0.0, 1.0);
+        Widget transformed = child!;
+
+        switch (widget.style) {
+          case RevealStyle.slideLeft:
+            final dx = (1.0 - t) * -36.0;
+            final scale = 0.97 + (0.03 * t);
+            transformed = Transform.translate(
+              offset: Offset(dx, 0),
+              child: Transform.scale(scale: scale, child: transformed),
+            );
+          case RevealStyle.zoomLift:
+            final dy = (1.0 - t) * 26.0;
+            final scale = 0.90 + (0.10 * t);
+            transformed = Transform.translate(
+              offset: Offset(0, dy),
+              child: Transform.scale(scale: scale, child: transformed),
+            );
+          case RevealStyle.flip3D:
+            final dy = (1.0 - t) * 20.0;
+            final angle = (1.0 - t) * 0.16;
+            final matrix = Matrix4.identity()
+              ..setEntry(3, 2, 0.001)
+              ..rotateX(angle);
+            transformed = Transform.translate(
+              offset: Offset(0, dy),
+              child: Transform(
+                alignment: Alignment.center,
+                transform: matrix,
+                child: transformed,
+              ),
+            );
+          case RevealStyle.floatUp:
+            final dy = (1.0 - t) * 34.0;
+            final scale = 0.95 + (0.05 * t);
+            transformed = Transform.translate(
+              offset: Offset(0, dy),
+              child: Transform.scale(scale: scale, child: transformed),
+            );
+        }
+
+        return Opacity(opacity: opacity, child: transformed);
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Карточка с мягким свечением границы и лёгким подъёмом при наведении курсора.
+class _HoverGlowCard extends StatefulWidget {
+  final Color accent;
+  final double borderRadius;
+  final EdgeInsetsGeometry padding;
+  final Color backgroundColor;
+  final Widget child;
+
+  const _HoverGlowCard({
+    required this.accent,
+    required this.borderRadius,
+    required this.padding,
+    this.backgroundColor = const Color(0xFF0E0E14),
+    required this.child,
+  });
+
+  @override
+  State<_HoverGlowCard> createState() => _HoverGlowCardState();
+}
+
+class _HoverGlowCardState extends State<_HoverGlowCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        width: double.infinity,
+        padding: widget.padding,
+        transform: Matrix4.translationValues(0, _hovered ? -3.0 : 0.0, 0),
+        decoration: BoxDecoration(
+          color: widget.backgroundColor,
+          borderRadius: BorderRadius.circular(widget.borderRadius),
+          border: Border.all(
+            color: _hovered
+                ? widget.accent.withValues(alpha: 0.42)
+                : Colors.white.withValues(alpha: 0.08),
+          ),
+          boxShadow: _hovered
+              ? [
+                  BoxShadow(
+                    color: widget.accent.withValues(alpha: 0.14),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ]
+              : const [],
+        ),
         child: widget.child,
       ),
     );
