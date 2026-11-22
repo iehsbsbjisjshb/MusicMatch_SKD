@@ -19,16 +19,10 @@ import '../services/music_preferences_service.dart';
 import '../presentation/main_scaffold.dart';
 import '../utils/web_actions.dart';
 
-CustomTransitionPage<void> _smoothTabPage(GoRouterState state, Widget child) {
-  return CustomTransitionPage<void>(
+Page<void> _smoothTabPage(GoRouterState state, Widget child) {
+  return NoTransitionPage<void>(
     key: state.pageKey,
     child: child,
-    transitionDuration: const Duration(milliseconds: 190),
-    reverseTransitionDuration: const Duration(milliseconds: 150),
-    transitionsBuilder: (context, animation, _, page) {
-      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-      return FadeTransition(opacity: curved, child: page);
-    },
   );
 }
 
