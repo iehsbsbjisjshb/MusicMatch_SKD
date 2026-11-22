@@ -154,7 +154,7 @@ class MainScaffold extends ConsumerWidget {
           ),
           if (launchState.gateActive && !launchState.dismissed)
             HomeLaunchOverlay(
-              launchState: launchState,
+              revealStarted: launchState.revealStarted,
               onExitComplete: () {
                 ref.read(homeLaunchGateProvider.notifier).markDismissed();
               },

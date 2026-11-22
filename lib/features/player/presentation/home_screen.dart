@@ -206,25 +206,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final gate = ref.read(homeLaunchGateProvider);
     if (!gate.gateActive || gate.menuReportedReady || gate.dismissed) return;
 
-    final total = sectionFutures.length;
-    var completed = 0;
-    for (final f in sectionFutures) {
-      f.whenComplete(() {
+    Future.wait(
+      sectionFutures.map((f) => f.then<void>((_) {}, onError: (_, __) {})),
+    ).then((_) {
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        completed++;
-        Future.microtask(() {
-          if (!mounted) return;
-          final notifier = ref.read(homeLaunchGateProvider.notifier);
-          notifier.reportSectionProgress(completed, total);
-          if (completed >= total) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              ref.read(homeLaunchGateProvider.notifier).markMenuReady();
-            });
-          }
-        });
+        ref.read(homeLaunchGateProvider.notifier).markMenuReady();
       });
-    }
+    });
   }
 
   void _onSourceChanged(String source) {
