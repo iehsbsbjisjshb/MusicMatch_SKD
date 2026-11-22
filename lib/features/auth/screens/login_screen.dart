@@ -15,7 +15,9 @@ import '../../../core/services/music_preferences_service.dart';
 import '../../../core/presentation/liquid_glass.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
+  final int initialTab;
+
+  const LoginScreen({super.key, this.initialTab = 0});
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -37,8 +39,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: widget.initialTab.clamp(0, 1),
+    );
     _tabs.addListener(() => setState(() => _error = null));
+  }
+
+  @override
+  void didUpdateWidget(covariant LoginScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      _tabs.animateTo(widget.initialTab.clamp(0, 1));
+    }
   }
 
   @override
@@ -153,6 +167,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
+        leadingWidth: 140,
+        leading: TextButton.icon(
+          onPressed: () => context.go('/welcome'),
+          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white70, size: 18),
+          label: const Text('О сайте', style: TextStyle(color: Colors.white70, fontSize: 13.5)),
+        ),
       ),
       body: LiquidBackground(
         child: SafeArea(

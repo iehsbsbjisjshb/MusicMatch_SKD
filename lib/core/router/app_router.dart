@@ -13,6 +13,7 @@ import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/admin/presentation/admin_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
 import '../../features/auth/screens/music_preferences_screen.dart';
+import '../../features/welcome/presentation/welcome_screen.dart';
 import '../services/auth_service.dart';
 import '../services/music_preferences_service.dart';
 import '../presentation/main_scaffold.dart';
@@ -22,33 +23,47 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   // ValueNotifier — простой способ уведомить GoRouter об изменении авторизации
   final authListenable = ValueNotifier<int>(0);
   ref.listen(authUserProvider, (_, __) => authListenable.value++);
+  ref.listen(forcedLogoutReasonProvider, (_, __) => authListenable.value++);
   ref.listen(needsTasteOnboardingProvider, (_, __) => authListenable.value++);
   ref.onDispose(authListenable.dispose);
 
   late final GoRouter router;
   router = GoRouter(
-    initialLocation: '/home',
+    initialLocation: '/welcome',
     redirect: (context, state) {
       final isLoggedIn = ref.read(authUserProvider) != null;
+      final forcedReason = ref.read(forcedLogoutReasonProvider);
+      final isWelcomePage = state.matchedLocation == '/welcome';
       final isLoginPage = state.matchedLocation == '/login';
       final isOnboardingPage = state.matchedLocation == '/taste-onboarding';
       final needsOnboarding = ref.read(needsTasteOnboardingProvider);
-      if (!isLoggedIn && !isLoginPage) return '/login';
+      if (!isLoggedIn) {
+        if (forcedReason != null && !isLoginPage) return '/login';
+        if (!isWelcomePage && !isLoginPage) return '/welcome';
+        return null;
+      }
       if (isLoggedIn && needsOnboarding && !isOnboardingPage) {
         return '/taste-onboarding';
       }
-      if (isLoggedIn && isLoginPage) return '/home';
+      if (isLoggedIn && (isLoginPage || isWelcomePage)) return '/home';
       return null;
     },
     refreshListenable: authListenable,
     routes: [
       GoRoute(
         path: '/',
-        redirect: (_, __) => '/home',
+        redirect: (_, __) => '/welcome',
+      ),
+      GoRoute(
+        path: '/welcome',
+        builder: (context, state) => const WelcomeScreen(),
       ),
       GoRoute(
         path: '/login',
-        builder: (context, state) => const LoginScreen(),
+        builder: (context, state) {
+          final isReg = state.uri.queryParameters['mode'] == 'register';
+          return LoginScreen(initialTab: isReg ? 1 : 0);
+        },
       ),
       GoRoute(
         path: '/taste-onboarding',
