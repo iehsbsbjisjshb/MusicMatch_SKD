@@ -904,17 +904,19 @@ func resolveBatchTracksForBot(sourceOrQ string, count int) []models.Track {
 			out = append(out, catalogRowsToTracks(rows)...)
 		}
 		if len(out) < count {
-			if yt, err := searchYouTubeMusic(q, 25); err == nil {
+			if vk, err := searchVKMusic(q, count); err == nil {
+				out = mergeUniqueFeedTracks(count, out, vk)
+			}
+		}
+		if len(out) < count {
+			if yt, err := searchYouTubeMusic(q, count); err == nil {
 				out = mergeUniqueFeedTracks(count, out, yt)
 			}
 		}
 		if len(out) < count {
-			if sc, err := searchSoundCloud(q, 15); err == nil {
+			if sc, err := searchSoundCloud(q, count); err == nil {
 				out = mergeUniqueFeedTracks(count, out, sc)
 			}
-		}
-		if len(out) < count {
-			out = mergeUniqueFeedTracks(count, out, catalogRowsToTracks(db.GetCatalogTracksBySource("all", count)))
 		}
 	}
 
