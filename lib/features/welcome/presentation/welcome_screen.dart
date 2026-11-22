@@ -1,7 +1,10 @@
 // ============================================================
 // ВСТУПИТЕЛЬНЫЙ ЭКРАН (WELCOME / LANDING PAGE ДЛЯ ГОСТЕЙ)
-// Минималистичный тёмный Apple/Spotify-стиль с появлением
-// карточек слева при скролле и блоком политики сайта внизу.
+// Объединение лучших паттернов Spotify, Apple Music, Tidal и Discord:
+// - Живой дышащий Aurora Mesh фон + тонкая звуковая сетка
+// - Плавающий Hero-коллаж интерфейса
+// - Асимметричная Bento Grid вместо однотипных карточек
+// - Витрина коллекций с обложками + расширенная политика сайта
 // ============================================================
 
 import 'dart:async';
@@ -30,6 +33,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   final GlobalKey _policyKey = GlobalKey();
 
   late final AnimationController _heroCtrl;
+  late final AnimationController _auroraCtrl;
   late final AnimationController _waveCtrl;
   double? _wheelTargetOffset;
 
@@ -45,9 +49,14 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       duration: const Duration(milliseconds: 950),
     )..forward();
 
+    _auroraCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 12),
+    )..repeat(reverse: true);
+
     _waveCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
+      duration: const Duration(milliseconds: 1900),
     )..repeat();
   }
 
@@ -55,6 +64,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   void dispose() {
     _scrollCtrl.dispose();
     _heroCtrl.dispose();
+    _auroraCtrl.dispose();
     _waveCtrl.dispose();
     super.dispose();
   }
@@ -94,31 +104,26 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final isDesktop = width >= 920;
-    final horizontalPad = isDesktop ? 40.0 : 20.0;
+    final isDesktop = width >= 940;
+    final horizontalPad = isDesktop ? 40.0 : 18.0;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF060609),
+      backgroundColor: const Color(0xFF070810),
       body: Stack(
         children: [
-          // Мягкое фоновое свечение в стиле Apple / Spotify
-          Positioned(
-            top: -180,
-            left: isDesktop ? -120 : -180,
-            child: _AmbientOrb(
-              size: 460,
-              color: const Color(0xFF7C4DFF).withValues(alpha: 0.14),
-            ),
-          ),
-          Positioned(
-            top: 120,
-            right: -160,
-            child: _AmbientOrb(
-              size: 420,
-              color: const Color(0xFF1ED760).withValues(alpha: 0.09),
+          // 1. Живой многоцветный Aurora Mesh фон + тонкая архитектурная сетка (изолирован в RepaintBoundary)
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _auroraCtrl,
+                builder: (_, __) => CustomPaint(
+                  painter: _AuroraMeshPainter(progress: _auroraCtrl.value),
+                ),
+              ),
             ),
           ),
 
+          // 2. Основной контент
           SafeArea(
             child: Column(
               children: [
@@ -147,73 +152,77 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                           }
                         },
                         child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 1120),
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: horizontalPad,
-                            vertical: isDesktop ? 42 : 24,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildHeroSection(context, isDesktop),
-                              SizedBox(height: isDesktop ? 96 : 64),
-
-                              // Окошечки слева: возможности сайта
-                              Container(key: _featuresKey),
-                              _buildSectionHeader(
-                                eyebrow: 'ЧТО ЕСТЬ НА САЙТЕ',
-                                title: 'Музыка, знакомства и приватный чат — в одном ритме',
-                                subtitle:
-                                    'Пролистайте ниже — каждая карточка показывает ключевую часть экосистемы MusicMatch.',
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1140),
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: horizontalPad,
+                                vertical: isDesktop ? 42 : 22,
                               ),
-                              const SizedBox(height: 28),
-                              _buildSlideCardsList(isDesktop),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildHeroSection(context, isDesktop),
+                                  SizedBox(height: isDesktop ? 44 : 30),
 
-                              SizedBox(height: isDesktop ? 88 : 56),
+                                  // Полоса источников (Tidal / Spotify стиль разделителя)
+                                  _buildSourcesTicker(),
+                                  SizedBox(height: isDesktop ? 76 : 50),
 
-                              // Блок «Своя музыка» (витрина подборок и источников)
-                              Container(key: _musicKey),
-                              _buildSectionHeader(
-                                eyebrow: 'СВОЯ МУЗЫКА И КОЛЛЕКЦИИ',
-                                title: 'Слушай то, что любишь. Собирай свою библиотеку.',
-                                subtitle:
-                                    'Единый поиск по YouTube Music, SoundCloud, VK и Spotify, персональные миксы и личные плейлисты без границ.',
+                                  // Асимметричная Bento Grid возможностей
+                                  Container(key: _featuresKey),
+                                  _buildSectionHeader(
+                                    eyebrow: 'ЭКОСИСТЕМА MUSICMATCH',
+                                    title: 'Всё, что нужно для музыки и общения — в одной сетке',
+                                    subtitle:
+                                        'Объединили стриминг, подбор близких по вкусу людей, сквозное шифрование и экспорт в Telegram.',
+                                  ),
+                                  const SizedBox(height: 26),
+                                  _buildBentoFeatures(isDesktop),
+
+                                  SizedBox(height: isDesktop ? 86 : 54),
+
+                                  // Блок «Своя музыка и коллекции» с обложками
+                                  Container(key: _musicKey),
+                                  _buildSectionHeader(
+                                    eyebrow: 'СВОЯ МУЗЫКА И КОЛЛЕКЦИИ',
+                                    title: 'Твоя библиотека. Пять музыкальных миров.',
+                                    subtitle:
+                                        'Поиск по YouTube Music, SoundCloud, VK и Spotify, аниме-опенинги и личные плейлисты без границ.',
+                                  ),
+                                  const SizedBox(height: 24),
+                                  _buildMusicShowcaseGrid(isDesktop),
+
+                                  SizedBox(height: isDesktop ? 86 : 54),
+
+                                  // Приложения (Android / iOS / Telegram)
+                                  Container(key: _downloadKey),
+                                  _buildSectionHeader(
+                                    eyebrow: 'НА ВСЕХ ПЛАТФОРМАХ',
+                                    title: 'Сайт, Android, iPhone и Telegram-бот',
+                                    subtitle:
+                                        'Один аккаунт синхронизирует плейлисты, лайки, мэтчи и чаты в реальном времени.',
+                                  ),
+                                  const SizedBox(height: 24),
+                                  _buildPlatformsGrid(isDesktop),
+
+                                  SizedBox(height: isDesktop ? 84 : 52),
+
+                                  // Нижний CTA
+                                  _buildBottomCta(context, isDesktop),
+
+                                  SizedBox(height: isDesktop ? 60 : 40),
+
+                                  // Расширенная политика сайта
+                                  Container(key: _policyKey),
+                                  _buildFooterAndPolicy(context, isDesktop),
+                                ],
                               ),
-                              const SizedBox(height: 24),
-                              _buildMusicShowcaseGrid(isDesktop),
-
-                              SizedBox(height: isDesktop ? 88 : 56),
-
-                              // Приложения (Android / iOS / Web / Telegram)
-                              Container(key: _downloadKey),
-                              _buildSectionHeader(
-                                eyebrow: 'НА ВСЕХ УСТРОЙСТВАХ',
-                                title: 'Сайт, Android, iPhone и Telegram-бот',
-                                subtitle:
-                                    'Один аккаунт синхронизирует плейлисты, лайки, совпадения и чаты на любом устройстве.',
-                              ),
-                              const SizedBox(height: 24),
-                              _buildPlatformsGrid(isDesktop),
-
-                              SizedBox(height: isDesktop ? 88 : 56),
-
-                              // Нижний призыв к действию
-                              _buildBottomCta(context, isDesktop),
-
-                              SizedBox(height: isDesktop ? 64 : 44),
-
-                              // Политика сайта в самом конце
-                              Container(key: _policyKey),
-                              _buildFooterAndPolicy(context, isDesktop),
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
                   ),
                 ),
               ],
@@ -228,40 +237,39 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: isDesktop ? 40 : 16,
-        vertical: 14,
+        vertical: 13,
       ),
       decoration: BoxDecoration(
-        color: const Color(0xFF060609).withValues(alpha: 0.85),
+        color: const Color(0xFF070810).withValues(alpha: 0.78),
         border: Border(
-          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.07)),
+          bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
         ),
       ),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1120),
+          constraints: const BoxConstraints(maxWidth: 1140),
           child: Row(
             children: [
-              // Логотип
               Container(
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: const LinearGradient(
-                    colors: [Color(0xFF1ED760), Color(0xFF00E5FF)],
+                    colors: [Color(0xFF1ED760), Color(0xFF00E5FF), Color(0xFF7C4DFF)],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF1ED760).withValues(alpha: 0.28),
-                      blurRadius: 12,
+                      color: const Color(0xFF00E5FF).withValues(alpha: 0.25),
+                      blurRadius: 14,
                     ),
                   ],
                 ),
-                child: const Icon(Icons.graphic_eq_rounded, color: Colors.black, size: 20),
+                child: const Icon(Icons.graphic_eq_rounded, color: Colors.black, size: 19),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               const Expanded(
                 child: Text(
                   'MusicMatch',
@@ -269,8 +277,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: Colors.white,
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
                     letterSpacing: -0.3,
                   ),
                 ),
@@ -280,7 +288,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 _NavTextButton(label: 'Своя музыка', onTap: () => _scrollToSection(_musicKey)),
                 _NavTextButton(label: 'Приложения', onTap: () => _scrollToSection(_downloadKey)),
                 _NavTextButton(label: 'Политика', onTap: () => _scrollToSection(_policyKey)),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
               ],
               TextButton(
                 onPressed: () => context.go('/login'),
@@ -322,7 +330,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   Widget _buildHeroSection(BuildContext context, bool isDesktop) {
     final fadeHero = CurvedAnimation(
       parent: _heroCtrl,
-      curve: const Interval(0.0, 0.75, curve: Curves.easeOutCubic),
+      curve: const Interval(0.0, 0.78, curve: Curves.easeOutQuart),
     );
     final slideHero = Tween<Offset>(
       begin: const Offset(0, 0.08),
@@ -331,10 +339,10 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
     final fadeMockup = CurvedAnimation(
       parent: _heroCtrl,
-      curve: const Interval(0.22, 1.0, curve: Curves.easeOutCubic),
+      curve: const Interval(0.20, 1.0, curve: Curves.easeOutQuart),
     );
     final slideMockup = Tween<Offset>(
-      begin: const Offset(0.06, 0.05),
+      begin: const Offset(0.05, 0.06),
       end: Offset.zero,
     ).animate(fadeMockup);
 
@@ -349,24 +357,23 @@ class _WelcomeScreenState extends State<WelcomeScreen>
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
               ),
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.auto_awesome_rounded, color: Color(0xFF1ED760), size: 14),
-                  SizedBox(width: 6),
+                  _PulsingStatusDot(),
+                  SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      'Web • Android • iOS • Telegram Bot',
+                      'Live • Web • Android • iPhone • Telegram',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: Colors.white70,
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
-                        letterSpacing: 0.2,
                       ),
                     ),
                   ),
@@ -378,18 +385,18 @@ class _WelcomeScreenState extends State<WelcomeScreen>
               'Твоя музыка.\nТвои люди.',
               style: TextStyle(
                 color: Colors.white,
-                fontSize: isDesktop ? 56 : 38,
+                fontSize: isDesktop ? 58 : 38,
                 fontWeight: FontWeight.w800,
-                height: 1.06,
-                letterSpacing: -1.4,
+                height: 1.04,
+                letterSpacing: -1.6,
               ),
             ),
             const SizedBox(height: 18),
             Text(
-              'Минималистичный музыкальный стриминг, подбор близких по вкусу людей, сквозное шифрование чата и выгрузка треков прямо в Telegram.',
+              'Атмосфера ночного концерта у тебя в браузере и смартфоне: стриминг из 5 источников, умный подбор людей по вкусу, E2E-шифрованный чат и выгрузка треков в Telegram.',
               style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.68),
-                fontSize: isDesktop ? 17 : 15,
+                color: Colors.white.withValues(alpha: 0.72),
+                fontSize: isDesktop ? 16.5 : 14.5,
                 height: 1.55,
               ),
             ),
@@ -407,7 +414,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                     shape: const StadiumBorder(),
                   ),
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 20),
                   label: const Text(
                     'Начать бесплатно',
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
@@ -417,13 +424,13 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   onPressed: () => _scrollToSection(_featuresKey),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
                     padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
                     shape: const StadiumBorder(),
                   ),
                   icon: const Icon(Icons.arrow_downward_rounded, size: 17),
                   label: const Text(
-                    'Узнать больше',
+                    'Смотреть обзор',
                     style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
                   ),
                 ),
@@ -439,15 +446,15 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.download_for_offline_outlined,
-                        color: Colors.white.withValues(alpha: 0.65), size: 17),
+                        color: Colors.white.withValues(alpha: 0.7), size: 17),
                     const SizedBox(width: 7),
                     Flexible(
                       child: Text(
-                        'Скачать приложение для Android и iPhone →',
+                        'Скачать приложение для Android (.apk) и iPhone (.ipa) →',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.72),
+                          color: Colors.white.withValues(alpha: 0.75),
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                         ),
@@ -466,7 +473,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       opacity: fadeMockup,
       child: SlideTransition(
         position: slideMockup,
-        child: _buildInterfaceShowcaseMockup(),
+        child: RepaintBoundary(child: _buildFloatingStageMockup()),
       ),
     );
 
@@ -475,7 +482,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(flex: 6, child: leftContent),
-          const SizedBox(width: 48),
+          const SizedBox(width: 44),
           Expanded(flex: 5, child: rightShowcase),
         ],
       );
@@ -485,96 +492,106 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         leftContent,
-        const SizedBox(height: 34),
+        const SizedBox(height: 32),
         rightShowcase,
       ],
     );
   }
 
-  /// Неинтерактивный демонстрационный макет интерфейса для показа того, что есть внутри.
-  Widget _buildInterfaceShowcaseMockup() {
+  /// Плавающий слоёный коллаж интерфейса (Apple Music / Spotify / Discord стиль).
+  Widget _buildFloatingStageMockup() {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: const Color(0xFF101016),
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+        borderRadius: BorderRadius.circular(28),
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF161828).withValues(alpha: 0.92),
+            const Color(0xFF0C0D16).withValues(alpha: 0.95),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.5),
-            blurRadius: 40,
-            offset: const Offset(0, 18),
+            color: const Color(0xFF7C4DFF).withValues(alpha: 0.18),
+            blurRadius: 44,
+            offset: const Offset(-10, 14),
+          ),
+          BoxShadow(
+            color: const Color(0xFF00E5FF).withValues(alpha: 0.12),
+            blurRadius: 36,
+            offset: const Offset(12, -8),
           ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Верхняя плашка витрины
           Row(
             children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF1ED760),
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 8),
+              const Icon(Icons.auto_awesome_rounded, color: Color(0xFF00E5FF), size: 14),
+              const SizedBox(width: 6),
               const Expanded(
                 child: Text(
-                  'ПРЕВЬЮ ИНТЕРФЕЙСА',
+                  'ВИТРИНА ИНТЕРФЕЙСА',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: Colors.white54,
+                    color: Colors.white60,
                     fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: 1.1,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(8),
+                  color: Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Text(
                   'Только обзор',
-                  style: TextStyle(color: Colors.white54, fontSize: 10.5),
+                  style: TextStyle(color: Colors.white70, fontSize: 10.5),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
 
-          // Карточка демо-плеера (не кликабельна, просто витрина)
+          // Обложка + Плеер
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFF171720),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+              borderRadius: BorderRadius.circular(20),
+              gradient: LinearGradient(
+                colors: [
+                  const Color(0xFF7C4DFF).withValues(alpha: 0.22),
+                  const Color(0xFF151828),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
             ),
             child: Column(
               children: [
                 Row(
                   children: [
                     Container(
-                      width: 48,
-                      height: 48,
+                      width: 52,
+                      height: 52,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(14),
                         gradient: const LinearGradient(
-                          colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
+                          colors: [Color(0xFFFF4D9D), Color(0xFF7C4DFF), Color(0xFF00E5FF)],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         ),
                       ),
-                      child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 24),
+                      child: const Icon(Icons.album_rounded, color: Colors.white, size: 28),
                     ),
                     const SizedBox(width: 12),
                     const Expanded(
@@ -582,39 +599,40 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Midnight Resonance',
+                            'Midnight City Lights',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w700,
-                              fontSize: 14,
+                              fontSize: 14.5,
                             ),
                           ),
                           SizedBox(height: 3),
                           Text(
-                            'Ваша лента • Потоковый кэш M4A',
-                            style: TextStyle(color: Colors.white54, fontSize: 11.5),
+                            'Аудио-кэш M4A • Без рекламы',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: Colors.white60, fontSize: 11.5),
                           ),
                         ],
                       ),
                     ),
-                    // Живая мини-волна эквалайзера
                     AnimatedBuilder(
                       animation: _waveCtrl,
                       builder: (_, __) {
                         return Row(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.end,
-                          children: List.generate(4, (i) {
-                            final t = (_waveCtrl.value * 2 * math.pi) + (i * 1.1);
-                            final h = 7.0 + (math.sin(t).abs() * 14.0);
+                          children: List.generate(5, (i) {
+                            final t = (_waveCtrl.value * 2 * math.pi) + (i * 0.95);
+                            final h = 6.0 + (math.sin(t).abs() * 16.0);
                             return Container(
                               width: 3,
                               height: h,
                               margin: const EdgeInsets.symmetric(horizontal: 1.5),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF1ED760),
+                                color: i.isEven ? const Color(0xFF1ED760) : const Color(0xFF00E5FF),
                                 borderRadius: BorderRadius.circular(2),
                               ),
                             );
@@ -628,9 +646,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(
-                    value: 0.62,
-                    minHeight: 3,
-                    backgroundColor: Colors.white.withValues(alpha: 0.1),
+                    value: 0.68,
+                    minHeight: 3.5,
+                    backgroundColor: Colors.white.withValues(alpha: 0.12),
                     valueColor: const AlwaysStoppedAnimation(Color(0xFF1ED760)),
                   ),
                 ),
@@ -639,16 +657,16 @@ class _WelcomeScreenState extends State<WelcomeScreen>
           ),
           const SizedBox(height: 12),
 
-          // Карточка мэтча + чата (витрина)
+          // Нижний коллаж: Мэтч + E2E Чат
           Row(
             children: [
               Expanded(
                 child: Container(
                   padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF171720),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                    color: const Color(0xFF141623),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFFFF4D9D).withValues(alpha: 0.25)),
                   ),
                   child: const Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -676,7 +694,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                         'Indie • Anime OST • Phonk',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                        style: TextStyle(color: Colors.white60, fontSize: 11),
                       ),
                     ],
                   ),
@@ -687,9 +705,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 child: Container(
                   padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF171720),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                    color: const Color(0xFF141623),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFF00E5FF).withValues(alpha: 0.25)),
                   ),
                   child: const Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -714,10 +732,10 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                       ),
                       SizedBox(height: 6),
                       Text(
-                        'Обмен треками без слежки',
+                        'Ключи только у вас',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                        style: TextStyle(color: Colors.white60, fontSize: 11),
                       ),
                     ],
                   ),
@@ -726,6 +744,55 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSourcesTicker() {
+    const badges = [
+      ('YouTube Music', Color(0xFFFF4D4D)),
+      ('SoundCloud', Color(0xFFFF9800)),
+      ('VK Music', Color(0xFF4C9AFF)),
+      ('Spotify Charts', Color(0xFF1ED760)),
+      ('Anime OST', Color(0xFFFF4D9D)),
+      ('X25519 E2E', Color(0xFF00E5FF)),
+      ('Telegram ZIP', Color(0xFF7C4DFF)),
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.03),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 14,
+        runSpacing: 10,
+        children: badges.map((b) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: b.$2, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 7),
+              Text(
+                b.$1,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          );
+        }).toList(),
       ),
     );
   }
@@ -741,7 +808,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         Text(
           eyebrow,
           style: const TextStyle(
-            color: Color(0xFF1ED760),
+            color: Color(0xFF00E5FF),
             fontSize: 11.5,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.5,
@@ -760,11 +827,11 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         ),
         const SizedBox(height: 8),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 660),
+          constraints: const BoxConstraints(maxWidth: 680),
           child: Text(
             subtitle,
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.62),
+              color: Colors.white.withValues(alpha: 0.65),
               fontSize: 14.5,
               height: 1.5,
             ),
@@ -774,178 +841,372 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     );
   }
 
-  /// Карточки возможностей с разными плавными анимациями при прокрутке.
-  Widget _buildSlideCardsList(bool isDesktop) {
-    final cards = [
-      (
-        icon: Icons.queue_music_rounded,
+  /// Асимметричная Bento Grid вместо однотипных одинаковых полос.
+  Widget _buildBentoFeatures(bool isDesktop) {
+    final tileStream = _ScrollRevealLeftCard(
+      scrollController: _scrollCtrl,
+      style: RevealStyle.slideLeft,
+      child: _HoverGlowCard(
         accent: const Color(0xFF1ED760),
-        tag: '01 • СТРИМИНГ И СВОЯ МУЗЫКА',
-        title: 'Единый музыкальный плеер из 5 источников',
-        desc:
-            'YouTube Music, SoundCloud, VK, Spotify и аниме-подборки объединены в одном интерфейсе. Собирайте свои плейлисты, ставьте лайки и слушайте с локального серверного кэша без рекламы.',
-        delayMs: 0,
-        style: RevealStyle.slideLeft,
+        borderRadius: 24,
+        padding: const EdgeInsets.all(24),
+        backgroundColor: const Color(0xFF10131F),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1ED760).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.queue_music_rounded, color: Color(0xFF1ED760), size: 24),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    '01 • СТРИМИНГ И СВОЯ МУЗЫКА',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color(0xFF1ED760),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Единый плеер из 5 источников без рекламы',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'YouTube Music, SoundCloud, VK, Spotify и аниме-подборки. Собирайте свои плейлисты, лайкайте и слушайте с быстрого кэша.',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.68),
+                fontSize: 13.5,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 18),
+            // Живой спектр волн внутри большой Bento-плитки
+            Container(
+              height: 46,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+              ),
+              child: AnimatedBuilder(
+                animation: _waveCtrl,
+                builder: (_, __) {
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: List.generate(18, (i) {
+                      final t = (_waveCtrl.value * 2 * math.pi) + (i * 0.45);
+                      final h = 8.0 + (math.sin(t).abs() * 20.0);
+                      return Container(
+                        width: 4,
+                        height: h,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF1ED760), Color(0xFF00E5FF)],
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                          ),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      );
+                    }),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
-      (
-        icon: Icons.people_alt_rounded,
+    );
+
+    final tileMatch = _ScrollRevealLeftCard(
+      scrollController: _scrollCtrl,
+      delay: const Duration(milliseconds: 90),
+      style: RevealStyle.zoomLift,
+      child: _HoverGlowCard(
         accent: const Color(0xFFFF4D9D),
-        tag: '02 • МУЗЫКАЛЬНЫЙ МЭТЧ',
-        title: 'Знакомства по настоящему вкусу в музыке',
-        desc:
-            'Никаких сухих анкет ради галочки: система рассчитывает процент совпадения по вашим любимым жанрам, артистам и трекам, показывая людей с общим вайбом.',
-        delayMs: 80,
-        style: RevealStyle.zoomLift,
+        borderRadius: 24,
+        padding: const EdgeInsets.all(24),
+        backgroundColor: const Color(0xFF151122),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFF4D9D).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.favorite_rounded, color: Color(0xFFFF4D9D), size: 24),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    '02 • МЭТЧ ПО ВКУСУ',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color(0xFFFF4D9D),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Знакомства по музыкальному ДНК',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Сравниваем любимые жанры, артистов и треки — показываем точный процент совпадения и людей на вашей волне.',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.68),
+                fontSize: 13.5,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: const [
+                _MiniTagChip(label: '94% Match', color: Color(0xFFFF4D9D)),
+                _MiniTagChip(label: 'Rock & Indie', color: Color(0xFF7C4DFF)),
+                _MiniTagChip(label: 'Anime OST', color: Color(0xFF00E5FF)),
+              ],
+            ),
+          ],
+        ),
       ),
-      (
-        icon: Icons.verified_user_rounded,
+    );
+
+    final tileE2E = _ScrollRevealLeftCard(
+      scrollController: _scrollCtrl,
+      delay: const Duration(milliseconds: 110),
+      style: RevealStyle.flip3D,
+      child: _HoverGlowCard(
         accent: const Color(0xFF00E5FF),
-        tag: '03 • ПРИВАТНОСТЬ И E2E-ЧАТ',
-        title: 'Сквозное шифрование сообщений и медиа',
-        desc:
-            'Ключи X25519 + AES-GCM создаются на вашем устройстве. Отправляйте сообщения, треки, плейлисты и файлы напрямую собеседнику — сервер передаёт только зашифрованный поток.',
-        delayMs: 110,
-        style: RevealStyle.flip3D,
+        borderRadius: 24,
+        padding: const EdgeInsets.all(24),
+        backgroundColor: const Color(0xFF0E1624),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF00E5FF).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.verified_user_rounded, color: Color(0xFF00E5FF), size: 24),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    '03 • ПРИВАТНОСТЬ E2E',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color(0xFF00E5FF),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Сквозное шифрование чата',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Ключи X25519 + AES-GCM создаются только на вашем устройстве. Делитесь треками и файлами без слежки.',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.68),
+                fontSize: 13.5,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
       ),
-      (
-        icon: Icons.send_rounded,
+    );
+
+    final tileTelegram = _ScrollRevealLeftCard(
+      scrollController: _scrollCtrl,
+      delay: const Duration(milliseconds: 140),
+      style: RevealStyle.floatUp,
+      child: _HoverGlowCard(
         accent: const Color(0xFF7C4DFF),
-        tag: '04 • TELEGRAM-БОТ И ЭКСПОРТ',
-        title: 'Треки и целые плейлисты одним ZIP в Telegram',
-        desc:
-            'Привяжите аккаунт к @Tich23123_bot: отправляйте любимые треки и плейлисты в Telegram поштучно или одним ZIP-архивом прямо со статусом скачивания каждого файла.',
-        delayMs: 130,
-        style: RevealStyle.floatUp,
+        borderRadius: 24,
+        padding: const EdgeInsets.all(24),
+        backgroundColor: const Color(0xFF121024),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7C4DFF).withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.send_rounded, color: Color(0xFF7C4DFF), size: 24),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    '04 • TELEGRAM-БОТ И ЭКСПОРТ',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Color(0xFFB388FF),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Выгрузка треков и плейлистов в Telegram (MP3 / ZIP)',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Привяжите @Tich23123_bot: отправляйте треки с сайта и выгружайте целые плейлисты одним ZIP-архивом с живыми статусами.',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.68),
+                fontSize: 13.5,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
       ),
-    ];
+    );
+
+    if (isDesktop) {
+      return Column(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 7, child: tileStream),
+              const SizedBox(width: 16),
+              Expanded(flex: 5, child: tileMatch),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 5, child: tileE2E),
+              const SizedBox(width: 16),
+              Expanded(flex: 7, child: tileTelegram),
+            ],
+          ),
+        ],
+      );
+    }
 
     return Column(
-      children: cards.map((c) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: _ScrollRevealLeftCard(
-            scrollController: _scrollCtrl,
-            delay: Duration(milliseconds: c.delayMs),
-            style: c.style,
-            child: _HoverGlowCard(
-              accent: c.accent,
-              borderRadius: 22,
-              padding: EdgeInsets.all(isDesktop ? 26 : 20),
-              child: isDesktop
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 56,
-                          height: 56,
-                          decoration: BoxDecoration(
-                            color: c.accent.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: c.accent.withValues(alpha: 0.35)),
-                          ),
-                          child: Icon(c.icon, color: c.accent, size: 28),
-                        ),
-                        const SizedBox(width: 22),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                c.tag,
-                                style: TextStyle(
-                                  color: c.accent,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.1,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                c.title,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                c.desc,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.65),
-                                  fontSize: 14,
-                                  height: 1.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: c.accent.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: c.accent.withValues(alpha: 0.35)),
-                              ),
-                              child: Icon(c.icon, color: c.accent, size: 22),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                c.tag,
-                                style: TextStyle(
-                                  color: c.accent,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.0,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          c.title,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 17.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.2,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          c.desc,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.65),
-                            fontSize: 13.5,
-                            height: 1.5,
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
-        );
-      }).toList(),
+      children: [
+        tileStream,
+        const SizedBox(height: 14),
+        tileMatch,
+        const SizedBox(height: 14),
+        tileE2E,
+        const SizedBox(height: 14),
+        tileTelegram,
+      ],
     );
   }
 
   Widget _buildMusicShowcaseGrid(bool isDesktop) {
     const collections = [
-      ('Чарты и новинки', '350+ треков из YouTube, Spotify и VK', Icons.trending_up_rounded, Color(0xFF1ED760), RevealStyle.zoomLift),
-      ('Anime & OST', 'Опенинги и культовые саундтреки', Icons.movie_filter_rounded, Color(0xFFFF4D9D), RevealStyle.floatUp),
-      ('Мои плейлисты', 'Личные коллекции и избранное с синхронизацией', Icons.playlist_play_rounded, Color(0xFF7C4DFF), RevealStyle.flip3D),
-      ('SoundCloud Underground', 'Редкие ремиксы, фонк и лоу-фай', Icons.waves_rounded, Color(0xFFFF9800), RevealStyle.slideLeft),
+      (
+        title: 'Чарты и новинки',
+        sub: '350+ треков из YouTube, Spotify и VK',
+        icon: Icons.trending_up_rounded,
+        c1: Color(0xFF1ED760),
+        c2: Color(0xFF0A4D3C),
+        style: RevealStyle.zoomLift,
+      ),
+      (
+        title: 'Anime & OST',
+        sub: 'Опенинги и культовые саундтреки',
+        icon: Icons.movie_filter_rounded,
+        c1: Color(0xFFFF4D9D),
+        c2: Color(0xFF4A123B),
+        style: RevealStyle.floatUp,
+      ),
+      (
+        title: 'Мои плейлисты',
+        sub: 'Личные коллекции и избранное',
+        icon: Icons.playlist_play_rounded,
+        c1: Color(0xFF7C4DFF),
+        c2: Color(0xFF21164F),
+        style: RevealStyle.flip3D,
+      ),
+      (
+        title: 'SoundCloud Vibe',
+        sub: 'Редкие ремиксы, фонк и лоу-фай',
+        icon: Icons.waves_rounded,
+        c1: Color(0xFFFF9800),
+        c2: Color(0xFF4F2407),
+        style: RevealStyle.slideLeft,
+      ),
     ];
 
     return GridView.builder(
@@ -953,9 +1214,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       physics: const NeverScrollableScrollPhysics(),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: isDesktop ? 4 : 2,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        mainAxisExtent: isDesktop ? 162 : 182,
+        mainAxisSpacing: 14,
+        crossAxisSpacing: 14,
+        mainAxisExtent: isDesktop ? 196 : 196,
       ),
       itemCount: collections.length,
       itemBuilder: (_, idx) {
@@ -963,44 +1224,52 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         return _ScrollRevealLeftCard(
           scrollController: _scrollCtrl,
           delay: Duration(milliseconds: idx * 80),
-          style: item.$5,
+          style: item.style,
           child: _HoverGlowCard(
-            accent: item.$4,
-            borderRadius: 18,
+            accent: item.c1,
+            borderRadius: 20,
             padding: const EdgeInsets.all(16),
-            backgroundColor: const Color(0xFF101016),
+            backgroundColor: const Color(0xFF10121C),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                // Градиентная мини-обложка коллекции в стиле Apple Music / Spotify
                 Container(
-                  padding: const EdgeInsets.all(9),
+                  height: 76,
+                  width: double.infinity,
                   decoration: BoxDecoration(
-                    color: item.$4.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: BorderRadius.circular(14),
+                    gradient: LinearGradient(
+                      colors: [item.c1.withValues(alpha: 0.85), item.c2],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
                   ),
-                  child: Icon(item.$3, color: item.$4, size: 22),
+                  child: Center(
+                    child: Icon(item.icon, color: Colors.white, size: 32),
+                  ),
                 ),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.$1,
+                      item.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                        fontSize: 14.5,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      item.$2,
+                      item.sub,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.56),
+                        color: Colors.white.withValues(alpha: 0.6),
                         fontSize: 11.5,
                         height: 1.35,
                       ),
@@ -1066,6 +1335,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             accent: p.accent,
             borderRadius: 20,
             padding: const EdgeInsets.all(20),
+            backgroundColor: const Color(0xFF10121C),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1097,7 +1367,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.6),
+                        color: Colors.white.withValues(alpha: 0.62),
                         fontSize: 13,
                         height: 1.4,
                       ),
@@ -1108,7 +1378,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   onPressed: p.onTap,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                    side: BorderSide(color: p.accent.withValues(alpha: 0.45)),
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   ),
@@ -1134,16 +1404,17 @@ class _WelcomeScreenState extends State<WelcomeScreen>
           vertical: isDesktop ? 36 : 26,
         ),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(26),
           gradient: LinearGradient(
             colors: [
-              const Color(0xFF1ED760).withValues(alpha: 0.14),
-              const Color(0xFF7C4DFF).withValues(alpha: 0.14),
+              const Color(0xFF1ED760).withValues(alpha: 0.16),
+              const Color(0xFF00E5FF).withValues(alpha: 0.12),
+              const Color(0xFF7C4DFF).withValues(alpha: 0.18),
             ],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
         ),
         child: Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -1219,7 +1490,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       padding: const EdgeInsets.only(top: 28, bottom: 20),
       decoration: BoxDecoration(
         border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+          top: BorderSide(color: Colors.white.withValues(alpha: 0.09)),
         ),
       ),
       child: Column(
@@ -1234,7 +1505,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.04),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1289,7 +1560,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
                       shape: const StadiumBorder(),
                     ),
                     icon: const Icon(Icons.privacy_tip_outlined, size: 16),
@@ -1303,7 +1574,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
                       shape: const StadiumBorder(),
                     ),
                     icon: const Icon(Icons.description_outlined, size: 16),
@@ -1343,13 +1614,13 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
-        backgroundColor: const Color(0xFF101017),
+        backgroundColor: const Color(0xFF10121B),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 580),
+          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 600),
           child: Padding(
             padding: const EdgeInsets.all(22),
             child: Column(
@@ -1435,7 +1706,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   static const List<(String, String)> _privacySections = [
     (
       '1. Общие положения',
-      'Настоящая Политика конфиденциальности регулирует порядок обработки и защиты данных пользователей веб-платформы MusicMatch, мобильных приложений для Android и iOS, а также официального Telegram-бота @Tich23123_bot. Регистрируясь в сервисе, вы подтверждаете согласие с данными условиями.',
+      'Настоящая Политика конфиденциальности регулирует порядок обработки и защиты данных пользователей веб-платформы MusicMatch, мобильных приложений для Android и iOS, а также официального Telegram-бота @Tich23123_bot. Регистристрируясь в сервисе, вы подтверждаете согласие с данными условиями.',
     ),
     (
       '2. Какие данные мы собираем',
@@ -1499,6 +1770,154 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   ];
 }
 
+/// Дышащий 4-цветный Aurora Mesh градиент + тонкая архитектурная сетка на фоне.
+class _AuroraMeshPainter extends CustomPainter {
+  final double progress;
+
+  const _AuroraMeshPainter({required this.progress});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Глубокая база (space navy вместо плоского чёрного)
+    final basePaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color(0xFF070811),
+          Color(0xFF0C0E1B),
+          Color(0xFF070910),
+        ],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, basePaint);
+
+    // 2. Плавное дыхание четырёх Aurora-облаков
+    final shift = math.sin(progress * math.pi);
+
+    void drawOrb(Offset center, double radius, Color color) {
+      final rect = Rect.fromCircle(center: center, radius: radius);
+      final p = Paint()
+        ..shader = RadialGradient(
+          colors: [color, color.withValues(alpha: 0.0)],
+          stops: const [0.0, 1.0],
+        ).createShader(rect);
+      canvas.drawCircle(center, radius, p);
+    }
+
+    drawOrb(
+      Offset(size.width * (0.14 + 0.06 * shift), size.height * 0.14),
+      size.shortestSide * 0.62,
+      const Color(0xFF7C4DFF).withValues(alpha: 0.22),
+    );
+    drawOrb(
+      Offset(size.width * (0.86 - 0.05 * shift), size.height * 0.20),
+      size.shortestSide * 0.54,
+      const Color(0xFF00E5FF).withValues(alpha: 0.16),
+    );
+    drawOrb(
+      Offset(size.width * (0.28 + 0.04 * shift), size.height * 0.66),
+      size.shortestSide * 0.56,
+      const Color(0xFF1ED760).withValues(alpha: 0.11),
+    );
+    drawOrb(
+      Offset(size.width * (0.78 - 0.04 * shift), size.height * 0.84),
+      size.shortestSide * 0.52,
+      const Color(0xFFFF4D9D).withValues(alpha: 0.12),
+    );
+
+    // 3. Едва заметная архитектурная сетка (Linear / Tidal эффект глубины)
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.024)
+      ..strokeWidth = 1.0;
+    const step = 64.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AuroraMeshPainter oldDelegate) =>
+      (oldDelegate.progress - progress).abs() > 0.002;
+}
+
+class _PulsingStatusDot extends StatefulWidget {
+  const _PulsingStatusDot();
+
+  @override
+  State<_PulsingStatusDot> createState() => _PulsingStatusDotState();
+}
+
+class _PulsingStatusDotState extends State<_PulsingStatusDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final glow = 4.0 + (_ctrl.value * 6.0);
+        return Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1ED760),
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF1ED760).withValues(alpha: 0.65),
+                blurRadius: glow,
+                spreadRadius: 1,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _MiniTagChip extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _MiniTagChip({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
 class _NavTextButton extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
@@ -1510,35 +1929,10 @@ class _NavTextButton extends StatelessWidget {
     return TextButton(
       onPressed: onTap,
       style: TextButton.styleFrom(
-        foregroundColor: Colors.white60,
+        foregroundColor: Colors.white70,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       ),
       child: Text(label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
-    );
-  }
-}
-
-class _AmbientOrb extends StatelessWidget {
-  final double size;
-  final Color color;
-
-  const _AmbientOrb({required this.size, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: IgnorePointer(
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [color, Colors.transparent],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1704,14 +2098,14 @@ class _HoverGlowCardState extends State<_HoverGlowCard> {
           borderRadius: BorderRadius.circular(widget.borderRadius),
           border: Border.all(
             color: _hovered
-                ? widget.accent.withValues(alpha: 0.42)
-                : Colors.white.withValues(alpha: 0.08),
+                ? widget.accent.withValues(alpha: 0.48)
+                : Colors.white.withValues(alpha: 0.10),
           ),
           boxShadow: _hovered
               ? [
                   BoxShadow(
-                    color: widget.accent.withValues(alpha: 0.14),
-                    blurRadius: 24,
+                    color: widget.accent.withValues(alpha: 0.18),
+                    blurRadius: 26,
                     offset: const Offset(0, 10),
                   ),
                 ]
