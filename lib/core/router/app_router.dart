@@ -56,13 +56,25 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/welcome',
-        builder: (context, state) => const WelcomeScreen(),
+        pageBuilder: (context, state) => CustomTransitionPage(
+          key: state.pageKey,
+          child: const WelcomeScreen(),
+          transitionDuration: const Duration(milliseconds: 220),
+          transitionsBuilder: (context, animation, _, child) =>
+              FadeTransition(opacity: animation, child: child),
+        ),
       ),
       GoRoute(
         path: '/login',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final isReg = state.uri.queryParameters['mode'] == 'register';
-          return LoginScreen(initialTab: isReg ? 1 : 0);
+          return CustomTransitionPage(
+            key: state.pageKey,
+            child: LoginScreen(initialTab: isReg ? 1 : 0),
+            transitionDuration: const Duration(milliseconds: 220),
+            transitionsBuilder: (context, animation, _, child) =>
+                FadeTransition(opacity: animation, child: child),
+          );
         },
       ),
       GoRoute(

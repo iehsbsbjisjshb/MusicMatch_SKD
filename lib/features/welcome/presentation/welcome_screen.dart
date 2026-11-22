@@ -373,16 +373,17 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
                   ),
                 ),
-                OutlinedButton(
-                  onPressed: () => context.go('/login'),
+                OutlinedButton.icon(
+                  onPressed: () => _scrollToSection(_featuresKey),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
                     side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
                     padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
                     shape: const StadiumBorder(),
                   ),
-                  child: const Text(
-                    'Войти в аккаунт',
+                  icon: const Icon(Icons.arrow_downward_rounded, size: 17),
+                  label: const Text(
+                    'Узнать больше',
                     style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
                   ),
                 ),

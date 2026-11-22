@@ -163,7 +163,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: const Color(0xFF060609),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
