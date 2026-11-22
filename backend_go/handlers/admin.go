@@ -381,7 +381,12 @@ func AdminUserBanHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Banned {
-		ChatHub.UnregisterUser(req.UserID)
+		_ = db.InvalidateUserSessions(req.UserID)
+		reasonMsg := "Ваш аккаунт заблокирован администратором"
+		if strings.TrimSpace(req.Reason) != "" {
+			reasonMsg += ": " + strings.TrimSpace(req.Reason)
+		}
+		ChatHub.ForceLogoutUser(req.UserID, reasonMsg)
 	}
 	log.Printf("[Admin] %s установил бан=%v для user=%s (причина: %q)", callerID, req.Banned, req.UserID, req.Reason)
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -418,7 +423,8 @@ func AdminUserDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		sendJSONError(w, "Нельзя удалить собственный аккаунт владельца", http.StatusBadRequest)
 		return
 	}
-	ChatHub.UnregisterUser(req.UserID)
+	db.MarkUserDeleted(req.UserID)
+	ChatHub.ForceLogoutUser(req.UserID, "Ваш аккаунт был удалён администратором")
 	if err := db.DeleteUserCompletely(req.UserID); err != nil {
 		sendJSONError(w, err.Error(), http.StatusBadRequest)
 		return

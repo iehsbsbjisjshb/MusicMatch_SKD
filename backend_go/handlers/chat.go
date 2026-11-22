@@ -183,6 +183,34 @@ func (h *Hub) UnregisterUser(userID string) {
 	}
 }
 
+// ForceLogoutUser мгновенно отправляет клиенту сигнал force_logout и закрывает все его WebSocket-сессии
+func (h *Hub) ForceLogoutUser(userID, reason string) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "Ваша сессия завершена администратором"
+	}
+	payload, _ := json.Marshal(map[string]string{
+		"type":    "force_logout",
+		"payload": reason,
+	})
+
+	h.RLock()
+	set := h.clients[userID]
+	recipients := make([]*Client, 0, len(set))
+	for c := range set {
+		recipients = append(recipients, c)
+	}
+	h.RUnlock()
+
+	for _, c := range recipients {
+		_ = c.SafeSend(payload)
+	}
+	if len(recipients) > 0 {
+		// Даём 80мс на отправку фрейма force_logout перед закрытием сокета
+		time.Sleep(80 * time.Millisecond)
+	}
+	h.UnregisterUser(userID)
+}
+
 // Отправка сообщения получателю (на все его активные устройства)
 func (h *Hub) SendToUser(msg models.WSMessage) {
 	h.RLock()
@@ -520,9 +548,13 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 	tokenStr := r.URL.Query().Get("token")
 	if tokenStr != "" {
 		if claims, err := VerifyToken(tokenStr); err == nil {
-			if sub, ok := claims["sub"].(string); ok {
-				userID = sub
+			sub, rejectReason := validateActiveTokenClaims(claims)
+			if rejectReason != "" {
+				conn.WriteJSON(map[string]string{"type": "force_logout", "payload": rejectReason})
+				conn.Close()
+				return
 			}
+			userID = sub
 		}
 	}
 
@@ -547,12 +579,17 @@ func WebSocketHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		claims, err := VerifyToken(authMsg.Token)
 		if err != nil {
-			conn.WriteJSON(map[string]string{"type": "auth_error", "message": "Невалидный токен"})
+			conn.WriteJSON(map[string]string{"type": "force_logout", "payload": "Сессия устарела. Войдите снова."})
 			conn.Close()
 			return
 		}
-		sub, ok := claims["sub"].(string)
-		if !ok || sub == "" {
+		sub, rejectReason := validateActiveTokenClaims(claims)
+		if rejectReason != "" {
+			conn.WriteJSON(map[string]string{"type": "force_logout", "payload": rejectReason})
+			conn.Close()
+			return
+		}
+		if sub == "" {
 			conn.WriteJSON(map[string]string{"type": "auth_error", "message": "Неверный идентификатор пользователя"})
 			conn.Close()
 			return

@@ -92,6 +92,47 @@ func MatchScoreHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(res)
 }
 
+func validateActiveTokenClaims(claims map[string]interface{}) (string, string) {
+	sub, _ := claims["sub"].(string)
+	sub = strings.TrimSpace(sub)
+	if sub == "" {
+		return "", "Невалидный токен"
+	}
+	if db.DB != nil {
+		if db.IsUserDeleted(sub) {
+			return "", "Аккаунт был удалён администратором"
+		}
+		if banned, reason := db.IsUserBanned(sub); banned {
+			msg := "Ваш аккаунт заблокирован администратором"
+			if strings.TrimSpace(reason) != "" {
+				msg += ": " + strings.TrimSpace(reason)
+			}
+			return "", msg
+		}
+		if invAt := db.GetUserSessionInvalidatedAt(sub); invAt > 0 {
+			var iatMs int64
+			switch v := claims["iat_ms"].(type) {
+			case float64:
+				iatMs = int64(v)
+			case int64:
+				iatMs = v
+			}
+			if iatMs == 0 {
+				switch v := claims["iat"].(type) {
+				case float64:
+					iatMs = int64(v) * 1000
+				case int64:
+					iatMs = v * 1000
+				}
+			}
+			if iatMs == 0 || iatMs <= invAt {
+				return "", "Ваша сессия была завершена администратором. Войдите снова."
+			}
+		}
+	}
+	return sub, ""
+}
+
 func extractBearerUserID(r *http.Request) string {
 	authHeader := r.Header.Get("Authorization")
 	if !strings.HasPrefix(authHeader, "Bearer ") {
@@ -105,11 +146,9 @@ func extractBearerUserID(r *http.Request) string {
 	if err != nil {
 		return ""
 	}
-	sub, _ := claims["sub"].(string)
-	if sub != "" {
-		if banned, _ := db.IsUserBanned(sub); banned {
-			return ""
-		}
+	sub, rejectReason := validateActiveTokenClaims(claims)
+	if rejectReason != "" {
+		return ""
 	}
 	return sub
 }

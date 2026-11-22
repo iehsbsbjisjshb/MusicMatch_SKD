@@ -181,3 +181,6 @@ class AuthService {
 final authUserProvider = StateProvider<AuthUser?>((ref) {
   return ref.read(authServiceProvider).getSaved();
 });
+
+// Причина принудительного выхода (бан / кик / удаление аккаунта / смена пароля)
+final forcedLogoutReasonProvider = StateProvider<String?>((ref) => null);

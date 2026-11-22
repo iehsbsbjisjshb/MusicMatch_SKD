@@ -475,7 +475,8 @@ func AdminUserKickHandler(w http.ResponseWriter, r *http.Request) {
 		sendJSONError(w, "Некорректный user_id", http.StatusBadRequest)
 		return
 	}
-	ChatHub.UnregisterUser(uid)
+	_ = db.InvalidateUserSessions(uid)
+	ChatHub.ForceLogoutUser(uid, "Ваша сессия завершена администратором. Войдите снова.")
 	log.Printf("[Admin] %s отключил (kick) сессии user=%s", callerID, uid)
 	json.NewEncoder(w).Encode(map[string]interface{}{"ok": true})
 }
@@ -518,6 +519,8 @@ func AdminUserPasswordHandler(w http.ResponseWriter, r *http.Request) {
 		sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
 		return
 	}
+	_ = db.InvalidateUserSessions(uid)
+	ChatHub.ForceLogoutUser(uid, "Пароль вашего аккаунта изменён администратором. Войдите с новым паролем.")
 	log.Printf("[Admin] %s сменил пароль для user=%s", callerID, uid)
 	json.NewEncoder(w).Encode(map[string]interface{}{"ok": true})
 }

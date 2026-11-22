@@ -206,12 +206,18 @@ func TestAdminOpsLogsConfigBroadcastCacheAndBackup(t *testing.T) {
 		t.Fatalf("expected password hash updated, got %q", newHash)
 	}
 
+	victimOldJWT, _ := createToken("user-2", "victim@musicmatch.app")
 	reqKick := httptest.NewRequest(http.MethodPost, "/admin/users/kick", bytes.NewBufferString(`{"user_id":"user-2"}`))
 	reqKick.Header.Set("Authorization", "Bearer "+ownerJWT)
 	recKick := httptest.NewRecorder()
 	AdminUserKickHandler(recKick, reqKick)
 	if recKick.Code != http.StatusOK {
 		t.Fatalf("expected 200 on kick, got %d: %s", recKick.Code, recKick.Body.String())
+	}
+	reqOld := httptest.NewRequest(http.MethodGet, "/admin/me", nil)
+	reqOld.Header.Set("Authorization", "Bearer "+victimOldJWT)
+	if got := extractBearerUserID(reqOld); got != "" {
+		t.Fatalf("expected kicked user's old JWT to be rejected immediately, got %q", got)
 	}
 
 	// 5. Удаление строки БД

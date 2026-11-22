@@ -106,8 +106,11 @@ final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
   final notifier = ChatNotifier(
     baseUrl: baseUrl,
-    onSessionExpired: () {
+    onSessionExpired: (reason) {
       Future.microtask(() {
+        if (reason != null && reason.isNotEmpty) {
+          ref.read(forcedLogoutReasonProvider.notifier).state = reason;
+        }
         ref.read(authServiceProvider).logout();
         ref.read(authUserProvider.notifier).state = null;
       });
@@ -123,7 +126,7 @@ final chatProvider = StateNotifierProvider<ChatNotifier, ChatState>((ref) {
 
 class ChatNotifier extends StateNotifier<ChatState> {
   final String baseUrl;
-  final void Function()? onSessionExpired;
+  final void Function(String? reason)? onSessionExpired;
   final E2EService _e2e = E2EService();
   final Map<String, String> _peerPublicKeys = {};
   final Map<String, Timer> _typingTimers = {};
@@ -145,7 +148,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       : baseUrl = baseUrl ?? ApiConfig.resolveBaseUrl(),
         super(const ChatState());
 
-  void _triggerSessionExpired() {
+  void _triggerSessionExpired([String? reason]) {
     if (_handledExpiry) return;
     _handledExpiry = true;
     _reconnectTimer?.cancel();
@@ -153,7 +156,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     _pingTimer?.cancel();
     _channel?.sink.close();
     _channel = null;
-    onSessionExpired?.call();
+    onSessionExpired?.call(reason);
   }
 
   String _hiveKey(String peerId) {
@@ -302,9 +305,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
               _reconnectAttempt = 0;
               state = state.copyWith(isConnected: true, isAuthError: false);
               return;
-            } else if (type == 'auth_error') {
+            } else if (type == 'force_logout' || type == 'auth_error') {
+              final reason = data['payload']?.toString() ?? data['message']?.toString();
               state = state.copyWith(isConnected: false, isAuthError: true);
-              _triggerSessionExpired();
+              _triggerSessionExpired(reason);
               return;
             }
 

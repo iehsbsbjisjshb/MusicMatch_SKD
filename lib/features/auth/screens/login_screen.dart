@@ -77,6 +77,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           .read(musicPreferencesServiceProvider)
           .needsOnboarding(userId: user.userId, token: user.token);
       ref.read(needsTasteOnboardingProvider.notifier).state = needsOnboarding;
+      ref.read(forcedLogoutReasonProvider.notifier).state = null;
       ref.read(authUserProvider.notifier).state = user;
       if (mounted) {
         context.go(needsOnboarding ? '/taste-onboarding' : '/home');
@@ -133,6 +134,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         password: _regPass.text,
       );
       ref.read(needsTasteOnboardingProvider.notifier).state = true;
+      ref.read(forcedLogoutReasonProvider.notifier).state = null;
       ref.read(authUserProvider.notifier).state = user;
       if (mounted) context.go('/taste-onboarding');
     } on DioException catch (e) {
@@ -203,6 +205,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                         'Музыка объединяет людей',
                         style: TextStyle(color: Colors.white54, fontSize: 13),
                       ),
+                      if (ref.watch(forcedLogoutReasonProvider) != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.redAccent.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.redAccent.withValues(alpha: 0.6)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.gpp_bad_rounded, color: Colors.redAccent, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  ref.watch(forcedLogoutReasonProvider)!,
+                                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 20),
 
                       // Вкладки (жидкое стекло)

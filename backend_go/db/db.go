@@ -230,6 +230,13 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN banned_at TEXT DEFAULT ''")
 	}
 
+	// Миграция: время принудительного сброса сессий (Кик / Смена пароля / Бан)
+	var hasSessionInvalidated int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='session_invalidated_at'").Scan(&hasSessionInvalidated)
+	if hasSessionInvalidated == 0 {
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN session_invalidated_at INTEGER DEFAULT 0")
+	}
+
 	// Очистка возможных мок-данных из swipes
 	_, _ = DB.Exec("DELETE FROM swipes WHERE target_id LIKE 'mock_%' OR user_id LIKE 'mock_%'")
 
@@ -237,6 +244,11 @@ func InitDB(dataSourceName string) error {
 		setting_key TEXT PRIMARY KEY,
 		setting_val TEXT NOT NULL DEFAULT '',
 		updated_at INTEGER NOT NULL
+	)`)
+
+	_, _ = DB.Exec(`CREATE TABLE IF NOT EXISTS deleted_users (
+		user_id TEXT PRIMARY KEY,
+		deleted_at INTEGER NOT NULL
 	)`)
 
 	return nil
@@ -249,6 +261,45 @@ func GetAdminSetting(key string) string {
 	var val string
 	_ = DB.QueryRow("SELECT setting_val FROM admin_settings WHERE setting_key = ?", strings.TrimSpace(key)).Scan(&val)
 	return strings.TrimSpace(val)
+}
+
+func InvalidateUserSessions(userID string) error {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	_, err := DB.Exec("UPDATE users SET session_invalidated_at = ? WHERE id = ?", time.Now().UnixMilli(), strings.TrimSpace(userID))
+	return err
+}
+
+func GetUserSessionInvalidatedAt(userID string) int64 {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return 0
+	}
+	var ts int64
+	_ = DB.QueryRow("SELECT COALESCE(session_invalidated_at, 0) FROM users WHERE id = ?", strings.TrimSpace(userID)).Scan(&ts)
+	return ts
+}
+
+func MarkUserDeleted(userID string) {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return
+	}
+	_, _ = DB.Exec(
+		`INSERT INTO deleted_users (user_id, deleted_at) VALUES (?, ?)
+		 ON CONFLICT(user_id) DO UPDATE SET deleted_at = excluded.deleted_at`,
+		strings.TrimSpace(userID), time.Now().Unix(),
+	)
+}
+
+func IsUserDeleted(userID string) bool {
+	if DB == nil || strings.TrimSpace(userID) == "" {
+		return false
+	}
+	var cnt int
+	if err := DB.QueryRow("SELECT COUNT(*) FROM deleted_users WHERE user_id = ?", strings.TrimSpace(userID)).Scan(&cnt); err != nil {
+		return false
+	}
+	return cnt > 0
 }
 
 func SetAdminSetting(key, val string) error {
