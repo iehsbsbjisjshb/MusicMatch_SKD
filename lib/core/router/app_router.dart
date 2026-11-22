@@ -72,7 +72,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) => CustomTransitionPage(
           key: state.pageKey,
           child: const WelcomeScreen(),
-          transitionDuration: const Duration(milliseconds: 220),
+          transitionDuration: const Duration(milliseconds: 120),
+          reverseTransitionDuration: const Duration(milliseconds: 100),
           transitionsBuilder: (context, animation, _, child) =>
               FadeTransition(opacity: animation, child: child),
         ),
@@ -84,7 +85,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           return CustomTransitionPage(
             key: state.pageKey,
             child: LoginScreen(initialTab: isReg ? 1 : 0),
-            transitionDuration: const Duration(milliseconds: 220),
+            transitionDuration: const Duration(milliseconds: 120),
+            reverseTransitionDuration: const Duration(milliseconds: 100),
             transitionsBuilder: (context, animation, _, child) =>
                 FadeTransition(opacity: animation, child: child),
           );

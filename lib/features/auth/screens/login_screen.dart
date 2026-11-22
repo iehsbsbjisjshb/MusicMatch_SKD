@@ -164,18 +164,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       barrierDismissible: true,
       barrierLabel: 'Восстановление пароля',
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      transitionDuration: const Duration(milliseconds: 300),
+      transitionDuration: const Duration(milliseconds: 140),
       pageBuilder: (ctx, anim, secAnim) {
         return _ForgotPasswordDialog(
           initialEmail: _loginEmail.text.trim(),
         );
       },
       transitionBuilder: (ctx, anim, secAnim, child) {
-        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
         return FadeTransition(
           opacity: anim,
           child: ScaleTransition(
-            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -189,7 +189,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       barrierDismissible: true,
       barrierLabel: 'Подтверждение почты',
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      transitionDuration: const Duration(milliseconds: 300),
+      transitionDuration: const Duration(milliseconds: 140),
       pageBuilder: (ctx, anim, secAnim) {
         return _EmailVerificationDialog(
           email: initialEmail.isNotEmpty
@@ -200,11 +200,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         );
       },
       transitionBuilder: (ctx, anim, secAnim, child) {
-        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
         return FadeTransition(
           opacity: anim,
           child: ScaleTransition(
-            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
             child: child,
           ),
         );
@@ -388,11 +388,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                           ),
                           const SizedBox(height: 20),
                           AnimatedSize(
-                            duration: const Duration(milliseconds: 280),
+                            duration: const Duration(milliseconds: 160),
                             curve: Curves.easeOutCubic,
                             alignment: Alignment.topCenter,
                             child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 260),
+                              duration: const Duration(milliseconds: 150),
                               switchInCurve: Curves.easeOutCubic,
                               switchOutCurve: Curves.easeInCubic,
                               transitionBuilder: (child, anim) {
@@ -565,7 +565,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 240),
+                duration: const Duration(milliseconds: 160),
                 curve: Curves.easeOutCubic,
                 left: _activeTab == 0 ? 0 : pillWidth,
                 top: 0,
