@@ -96,6 +96,18 @@ void main() {
 
     expect(find.text('Сбросить пароль'), findsOneWidget);
     expect(find.text('Новый пароль (мин. 6 символов)'), findsOneWidget);
+
+    // Pasting full 6-digit code into the first OTP box auto-fills all 6 cells
+    final otpFields = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(otpFields.first, '482910');
+    await tester.pump();
+    for (final digit in ['4', '8', '2', '9', '1', '0']) {
+      expect(find.text(digit), findsOneWidget);
+    }
+
     expect(tester.takeException(), isNull);
   });
 }

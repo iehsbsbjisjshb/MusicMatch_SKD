@@ -1651,6 +1651,50 @@ class _OtpCodeInputState extends State<_OtpCodeInput> {
     widget.onChanged(_controllers.map((c) => c.text).join());
   }
 
+  void _handleChanged(int index, String rawValue) {
+    final digits = rawValue.replaceAll(RegExp(r'\D'), '');
+
+    if (digits.isEmpty) {
+      if (_controllers[index].text.isNotEmpty) {
+        _controllers[index].clear();
+      }
+      if (index > 0) {
+        _nodes[index - 1].requestFocus();
+      }
+      _notify();
+      return;
+    }
+
+    if (digits.length > 1) {
+      // Вставка целого кода (или нескольких цифр) — распределяем по ячейкам
+      final start = digits.length >= 6 ? 0 : index;
+      final count = (6 - start).clamp(0, digits.length);
+      for (int k = 0; k < count; k++) {
+        final ch = digits[k];
+        _controllers[start + k].value = TextEditingValue(
+          text: ch,
+          selection: const TextSelection.collapsed(offset: 1),
+        );
+      }
+      final nextFocus = (start + count).clamp(0, 5);
+      _nodes[nextFocus].requestFocus();
+      _notify();
+      return;
+    }
+
+    // Одиночный ввод 1 цифры
+    if (_controllers[index].text != digits) {
+      _controllers[index].value = TextEditingValue(
+        text: digits,
+        selection: const TextSelection.collapsed(offset: 1),
+      );
+    }
+    if (index < 5) {
+      _nodes[index + 1].requestFocus();
+    }
+    _notify();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Row(
@@ -1664,7 +1708,6 @@ class _OtpCodeInputState extends State<_OtpCodeInput> {
               focusNode: _nodes[i],
               textAlign: TextAlign.center,
               keyboardType: TextInputType.number,
-              maxLength: 1,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               style: const TextStyle(
                 color: Colors.white,
@@ -1672,7 +1715,6 @@ class _OtpCodeInputState extends State<_OtpCodeInput> {
                 fontWeight: FontWeight.w700,
               ),
               decoration: InputDecoration(
-                counterText: '',
                 filled: true,
                 fillColor: const Color(0xFF0A0C15),
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
@@ -1690,14 +1732,7 @@ class _OtpCodeInputState extends State<_OtpCodeInput> {
                   ),
                 ),
               ),
-              onChanged: (value) {
-                if (value.isNotEmpty && i < 5) {
-                  _nodes[i + 1].requestFocus();
-                } else if (value.isEmpty && i > 0) {
-                  _nodes[i - 1].requestFocus();
-                }
-                _notify();
-              },
+              onChanged: (value) => _handleChanged(i, value),
             ),
           ),
         );
