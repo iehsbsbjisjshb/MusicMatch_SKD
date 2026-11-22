@@ -111,7 +111,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       ref.read(forcedLogoutReasonProvider.notifier).state = null;
       ref.read(authUserProvider.notifier).state = user;
       if (mounted) {
-        context.go(needsOnboarding ? '/taste-onboarding' : '/home');
+        context.go('/home');
       }
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -149,7 +149,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       ref.read(forcedLogoutReasonProvider.notifier).state = null;
       ref.read(authUserProvider.notifier).state = user;
       if (mounted) {
-        context.go('/taste-onboarding');
+        context.go('/home');
       }
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));

@@ -243,6 +243,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(needsTasteOnboardingProvider, (prev, next) {
+      if (prev == true && next == false && mounted) {
+        setState(() {
+          _forYouFuture = _fetchForYou();
+        });
+      }
+    });
     final searchHistory = ref.watch(searchHistoryProvider);
     return Scaffold(
       appBar: AppBar(

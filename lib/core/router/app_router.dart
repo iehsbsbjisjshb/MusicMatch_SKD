@@ -48,15 +48,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final forcedReason = ref.read(forcedLogoutReasonProvider);
       final isWelcomePage = state.matchedLocation == '/welcome';
       final isLoginPage = state.matchedLocation == '/login';
-      final isOnboardingPage = state.matchedLocation == '/taste-onboarding';
-      final needsOnboarding = ref.read(needsTasteOnboardingProvider);
       if (!isLoggedIn) {
         if (forcedReason != null && !isLoginPage) return '/login';
         if (!isWelcomePage && !isLoginPage) return '/welcome';
         return null;
-      }
-      if (isLoggedIn && needsOnboarding && !isOnboardingPage) {
-        return '/taste-onboarding';
       }
       if (isLoggedIn && (isLoginPage || isWelcomePage)) return '/home';
       return null;
