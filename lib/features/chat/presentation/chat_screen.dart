@@ -65,6 +65,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (myUserId.isNotEmpty) {
         ref.read(chatProvider.notifier).syncMessages(myUserId);
       }
+      if (mounted) {
+        ref.read(chatProvider.notifier).setActiveChatPeer(widget.userId);
+      }
     });
   }
 
@@ -135,6 +138,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    final chatNotifier = ref.read(chatProvider.notifier);
+    Future.microtask(() => chatNotifier.setActiveChatPeer(null));
     _botEventSub?.cancel();
     _typingTimer?.cancel();
     if (_isTypingSent && widget.userId != 'bot') {
@@ -226,27 +231,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           borderRadius: BorderRadius.circular(8),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircleAvatar(
-                  radius: 16,
-                  backgroundColor: isBot ? const Color(0xFF03DAC6) : const Color(0xFF7C4DFF),
-                  child: isBot
-                      ? const Icon(Icons.smart_toy_outlined, color: Colors.black, size: 18)
-                      : Text(
-                          widget.userName.isNotEmpty ? widget.userName[0].toUpperCase() : '?',
-                          style: const TextStyle(color: Colors.white, fontSize: 14),
-                        ),
-                ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            child: Builder(
+              builder: (context) {
+                RegisteredChatUser? peerUser;
+                for (final u in chatState.availableUsers) {
+                  if (u.id == widget.userId) {
+                    peerUser = u;
+                    break;
+                  }
+                }
+                final avatarImg = (!isBot && peerUser != null)
+                    ? resolveChatAvatarProvider(peerUser.avatarUrl)
+                    : null;
+                final titleName = (!isBot && peerUser != null)
+                    ? peerUser.effectiveName
+                    : widget.userName;
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      widget.userName,
-                      style: const TextStyle(fontSize: 14),
+                    CircleAvatar(
+                      radius: 16,
+                      backgroundColor:
+                          isBot ? const Color(0xFF03DAC6) : const Color(0xFF7C4DFF),
+                      backgroundImage: avatarImg,
+                      child: isBot
+                          ? const Icon(
+                              Icons.smart_toy_outlined,
+                              color: Colors.black,
+                              size: 18,
+                            )
+                          : (avatarImg == null
+                              ? Text(
+                                  titleName.isNotEmpty
+                                      ? titleName[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14,
+                                  ),
+                                )
+                              : null),
                     ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          titleName,
+                          style: const TextStyle(fontSize: 14),
+                        ),
                     Row(
                       children: [
                         if (isPeerTyping) ...[
@@ -286,6 +319,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ],
                 ),
               ],
+            );
+              },
             ),
           ),
         ),

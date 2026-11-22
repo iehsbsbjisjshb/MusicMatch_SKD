@@ -5,7 +5,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -29,9 +31,27 @@ String sanitizeMessageContent(String input) {
   return text.trim();
 }
 
+ImageProvider? resolveChatAvatarProvider(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  if (trimmed.startsWith('data:image')) {
+    final comma = trimmed.indexOf(',');
+    if (comma != -1) {
+      try {
+        return MemoryImage(base64Decode(trimmed.substring(comma + 1)));
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+  return CachedNetworkImageProvider(trimmed);
+}
+
 class RegisteredChatUser {
   final String id;
   final String username;
+  final String displayName;
+  final String avatarUrl;
   final String email;
   final String publicKey;
   final bool isOnline;
@@ -39,14 +59,21 @@ class RegisteredChatUser {
   const RegisteredChatUser({
     required this.id,
     required this.username,
+    this.displayName = '',
+    this.avatarUrl = '',
     required this.email,
     this.publicKey = '',
     required this.isOnline,
   });
 
+  String get effectiveName =>
+      displayName.trim().isNotEmpty ? displayName.trim() : username;
+
   factory RegisteredChatUser.fromJson(Map<String, dynamic> json) => RegisteredChatUser(
         id: json['id'] as String? ?? '',
         username: json['username'] as String? ?? 'Пользователь',
+        displayName: json['display_name'] as String? ?? '',
+        avatarUrl: json['avatar_url'] as String? ?? '',
         email: json['email'] as String? ?? '',
         publicKey: json['public_key'] as String? ?? '',
         isOnline: json['is_online'] as bool? ?? false,
@@ -55,6 +82,7 @@ class RegisteredChatUser {
 
 class ChatState {
   final Map<String, List<ChatMessage>> messagesByUserId;
+  final Map<String, int> unreadByUserId;
   final List<RegisteredChatUser> availableUsers;
   final List<RegisteredChatUser>? searchResults;
   final Set<String> typingUserIds;
@@ -66,6 +94,7 @@ class ChatState {
 
   const ChatState({
     this.messagesByUserId = const {},
+    this.unreadByUserId = const {},
     this.availableUsers = const [],
     this.searchResults,
     this.typingUserIds = const {},
@@ -76,8 +105,11 @@ class ChatState {
     this.isSearching = false,
   });
 
+  int get totalUnread => unreadByUserId.values.fold(0, (a, b) => a + b);
+
   ChatState copyWith({
     Map<String, List<ChatMessage>>? messagesByUserId,
+    Map<String, int>? unreadByUserId,
     List<RegisteredChatUser>? availableUsers,
     List<RegisteredChatUser>? searchResults,
     bool clearSearchResults = false,
@@ -90,6 +122,7 @@ class ChatState {
   }) {
     return ChatState(
       messagesByUserId: messagesByUserId ?? this.messagesByUserId,
+      unreadByUserId: unreadByUserId ?? this.unreadByUserId,
       availableUsers: availableUsers ?? this.availableUsers,
       searchResults: clearSearchResults ? null : (searchResults ?? this.searchResults),
       typingUserIds: typingUserIds ?? this.typingUserIds,
@@ -133,8 +166,18 @@ class ChatNotifier extends StateNotifier<ChatState> {
   final StreamController<ChatRichPayload> _botEventController =
       StreamController<ChatRichPayload>.broadcast();
   WebSocketChannel? _channel;
+  String? _activeChatPeerId;
 
   Stream<ChatRichPayload> get botEvents => _botEventController.stream;
+
+  void setActiveChatPeer(String? peerId) {
+    _activeChatPeerId = peerId;
+    if (peerId != null && state.unreadByUserId.containsKey(peerId)) {
+      final nextUnread = Map<String, int>.from(state.unreadByUserId);
+      nextUnread.remove(peerId);
+      state = state.copyWith(unreadByUserId: nextUnread);
+    }
+  }
   String? _myUserId;
   String? _lastSyncTimestamp;
   Timer? _reconnectTimer;
@@ -424,7 +467,16 @@ class ChatNotifier extends StateNotifier<ChatState> {
     final updatedMap = Map<String, List<ChatMessage>>.from(state.messagesByUserId);
     updatedMap[fromId] = updatedList;
 
-    state = state.copyWith(messagesByUserId: updatedMap);
+    Map<String, int>? nextUnread;
+    if (fromId != _activeChatPeerId) {
+      nextUnread = Map<String, int>.from(state.unreadByUserId);
+      nextUnread[fromId] = (nextUnread[fromId] ?? 0) + 1;
+    }
+
+    state = state.copyWith(
+      messagesByUserId: updatedMap,
+      unreadByUserId: nextUnread,
+    );
     _setTyping(fromId, false);
     _saveMessagesForUser(fromId, updatedList);
 
@@ -582,7 +634,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
       }
       if (raw is List) {
         final updatedMap = Map<String, List<ChatMessage>>.from(state.messagesByUserId);
+        final nextUnread = Map<String, int>.from(state.unreadByUserId);
         bool hasChanges = false;
+        bool unreadChanged = false;
 
         for (final item in raw) {
           if (item is! Map) continue;
@@ -627,11 +681,18 @@ class ChatNotifier extends StateNotifier<ChatState> {
             updatedMap[peerId] = newList;
             _saveMessagesForUser(peerId, newList);
             hasChanges = true;
+            if (!isFromMe && peerId != _activeChatPeerId) {
+              nextUnread[peerId] = (nextUnread[peerId] ?? 0) + 1;
+              unreadChanged = true;
+            }
           }
         }
 
         if (hasChanges) {
-          state = state.copyWith(messagesByUserId: updatedMap);
+          state = state.copyWith(
+            messagesByUserId: updatedMap,
+            unreadByUserId: unreadChanged ? nextUnread : state.unreadByUserId,
+          );
         }
       }
     } on DioException catch (e) {

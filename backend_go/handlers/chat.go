@@ -261,10 +261,12 @@ func (h *Hub) IsOnline(userID string) bool {
 }
 
 type UserChatInfo struct {
-	ID        string `json:"id"`
-	Username  string `json:"username"`
-	PublicKey string `json:"public_key,omitempty"`
-	IsOnline  bool   `json:"is_online"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	PublicKey   string `json:"public_key,omitempty"`
+	IsOnline    bool   `json:"is_online"`
 }
 
 // GET /chat/users?q={search_query}
@@ -312,13 +314,13 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 
 		// Ищем ТОЛЬКО по юзернейму, НИКОГДА по email (защита от утечки PII)
 		rows, err = db.DB.Query(
-			"SELECT id, username, COALESCE(public_key, '') FROM users WHERE id != ? AND LOWER(username) LIKE LOWER(?) ESCAPE '\\' ORDER BY username ASC LIMIT 20",
+			"SELECT id, username, COALESCE(NULLIF(display_name, ''), username), COALESCE(avatar_url, ''), COALESCE(public_key, '') FROM users WHERE id != ? AND LOWER(username) LIKE LOWER(?) ESCAPE '\\' ORDER BY username ASC LIMIT 20",
 			callerID, pattern,
 		)
 	} else {
 		// Возвращаем только пользователей, с которыми есть история сообщений
 		rows, err = db.DB.Query(`
-			SELECT DISTINCT u.id, u.username, COALESCE(u.public_key, '') FROM users u
+			SELECT DISTINCT u.id, u.username, COALESCE(NULLIF(u.display_name, ''), u.username), COALESCE(u.avatar_url, ''), COALESCE(u.public_key, '') FROM users u
 			WHERE u.id IN (
 				SELECT sender_id FROM messages WHERE recipient_id = ?
 				UNION
@@ -338,7 +340,7 @@ func ChatUsersHandler(w http.ResponseWriter, r *http.Request) {
 	users := make([]UserChatInfo, 0)
 	for rows.Next() {
 		var u UserChatInfo
-		if err := rows.Scan(&u.ID, &u.Username, &u.PublicKey); err == nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarURL, &u.PublicKey); err == nil {
 			u.IsOnline = ChatHub.IsOnline(u.ID)
 			users = append(users, u)
 		}

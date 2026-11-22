@@ -61,8 +61,9 @@ class MainScaffold extends ConsumerWidget {
         !launchState.gateActive || launchState.revealStarted || launchState.dismissed;
 
     // Запускаем WebSocket чата после показа меню, чтобы не конкурировать с анимацией старта
+    int totalUnread = 0;
     if (menuVisible) {
-      ref.watch(chatProvider);
+      totalUnread = ref.watch(chatProvider.select((s) => s.totalUnread));
     }
 
     return Scaffold(
@@ -130,6 +131,7 @@ class MainScaffold extends ConsumerWidget {
                                         selectedIcon: Icons.chat_bubble,
                                         label: 'Чаты',
                                         isSelected: currentIndex == 3,
+                                        badgeCount: totalUnread,
                                         onTap: () => _onNavigate(context, 3),
                                       ),
                                       _NavItem(
@@ -180,6 +182,7 @@ class _NavItem extends StatelessWidget {
   final IconData selectedIcon;
   final String label;
   final bool isSelected;
+  final int badgeCount;
   final VoidCallback onTap;
 
   const _NavItem({
@@ -187,6 +190,7 @@ class _NavItem extends StatelessWidget {
     required this.selectedIcon,
     required this.label,
     required this.isSelected,
+    this.badgeCount = 0,
     required this.onTap,
   });
 
@@ -233,10 +237,43 @@ class _NavItem extends StatelessWidget {
                         ]
                       : null,
                 ),
-                child: Icon(
-                  isSelected ? selectedIcon : icon,
-                  size: 18,
-                  color: isSelected ? Colors.white : Colors.white60,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(
+                      isSelected ? selectedIcon : icon,
+                      size: 18,
+                      color: isSelected ? Colors.white : Colors.white60,
+                    ),
+                    if (badgeCount > 0)
+                      Positioned(
+                        right: -9,
+                        top: -5,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4.5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFF4D9D),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: const Color(0xFF131124),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Text(
+                            badgeCount > 9 ? '9+' : '$badgeCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              height: 1.1,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               const SizedBox(height: 2),

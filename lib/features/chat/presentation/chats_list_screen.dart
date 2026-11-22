@@ -193,6 +193,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
       itemCount: results.length,
       itemBuilder: (context, index) {
         final user = results[index];
+        final avatarImg = resolveChatAvatarProvider(user.avatarUrl);
         return ListTile(
           dense: true,
           visualDensity: VisualDensity.compact,
@@ -200,16 +201,27 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
           leading: CircleAvatar(
             radius: 18,
             backgroundColor: const Color(0xFF7C4DFF),
-            child: Text(
-              user.username.isNotEmpty ? user.username[0].toUpperCase() : '?',
-              style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
-            ),
+            backgroundImage: avatarImg,
+            child: avatarImg == null
+                ? Text(
+                    user.effectiveName.isNotEmpty
+                        ? user.effectiveName[0].toUpperCase()
+                        : '?',
+                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                  )
+                : null,
           ),
           title: Row(
             children: [
-              Text(
-                '@${user.username}',
-                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+              Flexible(
+                child: Text(
+                  user.displayName.isNotEmpty
+                      ? user.displayName
+                      : '@${user.username}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                ),
               ),
               const SizedBox(width: 6),
               Container(
@@ -302,6 +314,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
             isTyping: isTyping,
             lastMessageTime: lastMsg?.timestamp,
             lastMessageFromMe: !isTyping && lastMsg?.senderId == 'me',
+            unreadCount: chatState.unreadByUserId[user.id] ?? 0,
           );
         },
       ),
@@ -315,6 +328,7 @@ class _RealChatTile extends StatelessWidget {
   final DateTime? lastMessageTime;
   final bool lastMessageFromMe;
   final bool isTyping;
+  final int unreadCount;
 
   const _RealChatTile({
     required this.user,
@@ -322,11 +336,14 @@ class _RealChatTile extends StatelessWidget {
     this.lastMessageTime,
     this.lastMessageFromMe = false,
     this.isTyping = false,
+    this.unreadCount = 0,
   });
 
   @override
   Widget build(BuildContext context) {
     final isBot = user.id == 'bot';
+
+    final avatarImg = isBot ? null : resolveChatAvatarProvider(user.avatarUrl);
 
     return ListTile(
       dense: true,
@@ -337,16 +354,21 @@ class _RealChatTile extends StatelessWidget {
           CircleAvatar(
             radius: 20,
             backgroundColor: isBot ? const Color(0xFF03DAC6) : const Color(0xFF7C4DFF),
+            backgroundImage: avatarImg,
             child: isBot
                 ? const Icon(Icons.smart_toy_outlined, color: Colors.black, size: 20)
-                : Text(
-                    user.username.isNotEmpty ? user.username[0].toUpperCase() : '?',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+                : (avatarImg == null
+                    ? Text(
+                        user.effectiveName.isNotEmpty
+                            ? user.effectiveName[0].toUpperCase()
+                            : '?',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      )
+                    : null),
           ),
           Positioned(
             right: 0,
@@ -368,7 +390,11 @@ class _RealChatTile extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              isBot ? user.username : '@${user.username}',
+              isBot
+                  ? user.username
+                  : (user.displayName.isNotEmpty
+                      ? user.displayName
+                      : '@${user.username}'),
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 14,
@@ -378,6 +404,24 @@ class _RealChatTile extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          if (unreadCount > 0) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF4D9D),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                unreadCount > 99 ? '99+' : '$unreadCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
           if (lastMessageTime != null)
             Text(
               _formatTime(lastMessageTime!),
