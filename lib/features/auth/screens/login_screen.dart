@@ -276,40 +276,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                 ),
               ),
             ),
-            if (isWide)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF10121C).withValues(alpha: 0.78),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: const Color(0xFF1ED760).withValues(alpha: 0.25),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Color(0xFF1ED760),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'E2E-шифрование · Web & Mobile',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.78),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
           ],
         ),
       ),
@@ -864,7 +830,7 @@ class _RegisterForm extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         Text(
-          'Регистрируясь, вы соглашаетесь с политикой E2E-шифрования сообщений.',
+          'Создавая аккаунт, вы принимаете правила сервиса.',
           textAlign: TextAlign.center,
           style: TextStyle(
             color: Colors.white.withValues(alpha: 0.45),

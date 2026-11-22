@@ -1,26 +1,23 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
-import '../../../core/presentation/liquid_glass.dart';
-import '../../../core/presentation/server_settings_dialog.dart';
-import '../../../core/presentation/user_provider.dart';
-import '../../../core/services/api_config.dart';
+import '../../../core/presentation/app_toast.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/discord_service.dart';
-import '../../../core/services/e2e_service.dart';
 import '../../../core/services/music_preferences_service.dart';
 import '../../../core/services/telegram_service.dart';
 import '../../auth/screens/music_preferences_screen.dart';
 import '../../chat/presentation/chat_provider.dart';
+import '../../player/presentation/liked_tracks_provider.dart';
+import '../../playlists/presentation/playlists_provider.dart';
+import 'widgets/profile_settings_page.dart';
 
 part 'widgets/profile_discord_controller.dart';
 
-/// Экран профиля и настроек пользователя (без раздела знакомств — он находится в «Знакомства»)
+/// Bento-профиль пользователя в стиле современных музыкальных сервисов.
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
@@ -28,256 +25,225 @@ class ProfileScreen extends ConsumerStatefulWidget {
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends ConsumerState<ProfileScreen> {
-  // Настройки музыки и плеера
-  bool _autoPlay = true;
-  bool _highQuality = true;
-  bool _prewarmNext = true;
-  bool _rememberVolume = true;
-  String _defaultSource = 'all';
-
-  // Настройки чата и приватности
-  bool _bgSync = true;
-  bool _soundEnabled = true;
-  bool _sendTyping = true;
-  bool _autoLoadImages = true;
-  bool _sendOnEnter = true;
-
-  // Настройки интерфейса
-  bool _compactLists = false;
-  bool _glassBlur = true;
-
-  // Расширенные настройки (для опытных пользователей)
-  bool _showAdvanced = false;
-  bool _pinging = false;
-  String? _pingResult;
-  String _myPublicKey = '';
+class _ProfileScreenState extends ConsumerState<ProfileScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _entryCtrl;
+  UserMusicPreferences _prefs = const UserMusicPreferences();
   DateTime? _lastStatusRefreshAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _entryCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    )..forward();
+    _loadMusicPrefs();
+  }
+
+  @override
+  void dispose() {
+    _entryCtrl.dispose();
+    super.dispose();
+  }
 
   bool _canRefreshStatus() {
     final now = DateTime.now();
     if (_lastStatusRefreshAt != null &&
-        now.difference(_lastStatusRefreshAt!) < const Duration(milliseconds: 1200)) {
+        now.difference(_lastStatusRefreshAt!) <
+            const Duration(milliseconds: 1200)) {
       return false;
     }
     _lastStatusRefreshAt = now;
     return true;
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _loadPrefs();
-    _loadPublicKey();
-  }
-
-  void _loadPrefs() {
-    if (!Hive.isBoxOpen('user_prefs')) return;
-    final box = Hive.box('user_prefs');
-    setState(() {
-      _autoPlay = box.get('pref_auto_play', defaultValue: true) as bool;
-      _highQuality = box.get('pref_high_quality', defaultValue: true) as bool;
-      _prewarmNext = box.get('pref_prewarm_next', defaultValue: true) as bool;
-      _rememberVolume = box.get('pref_remember_volume', defaultValue: true) as bool;
-      _defaultSource = box.get('pref_default_source', defaultValue: 'all') as String;
-
-      _bgSync = box.get('pref_bg_sync', defaultValue: true) as bool;
-      _soundEnabled = box.get('pref_sound_enabled', defaultValue: true) as bool;
-      _sendTyping = box.get('pref_send_typing', defaultValue: true) as bool;
-      _autoLoadImages = box.get('pref_autoload_images', defaultValue: true) as bool;
-      _sendOnEnter = box.get('pref_send_on_enter', defaultValue: true) as bool;
-
-      _compactLists = box.get('pref_compact_lists', defaultValue: false) as bool;
-      _glassBlur = box.get('pref_glass_blur', defaultValue: true) as bool;
-    });
-  }
-
-  Future<void> _loadPublicKey() async {
-    try {
-      final key = await E2EService().getOrCreatePublicKey();
-      if (mounted) setState(() => _myPublicKey = key);
-    } catch (_) {}
-  }
-
-  void _setPref(String key, dynamic val) {
-    if (Hive.isBoxOpen('user_prefs')) {
-      Hive.box('user_prefs').put(key, val);
+  Future<void> _loadMusicPrefs() async {
+    final user = ref.read(authUserProvider);
+    if (user == null) return;
+    final svc = ref.read(musicPreferencesServiceProvider);
+    final local = svc.loadLocal(user.userId);
+    if (mounted && local.isNotEmpty) {
+      setState(() => _prefs = local);
     }
-  }
-
-  Future<void> _testServerPing() async {
-    setState(() {
-      _pinging = true;
-      _pingResult = null;
-    });
-    final baseUrl = ref.read(apiBaseUrlProvider);
-    final sw = Stopwatch()..start();
-    try {
-      final resp = await Dio(
-        BaseOptions(connectTimeout: const Duration(seconds: 6)),
-      ).get('$baseUrl/health');
-      sw.stop();
-      if (mounted) {
-        setState(() {
-          _pinging = false;
-          _pingResult = 'HTTP ${resp.statusCode} • ${sw.elapsedMilliseconds} мс';
-        });
-      }
-    } catch (e) {
-      sw.stop();
-      if (mounted) {
-        setState(() {
-          _pinging = false;
-          _pingResult = 'Ошибка соединения (${sw.elapsedMilliseconds} мс)';
-        });
-      }
-    }
-  }
-
-  Future<void> _clearMusicFeedCache() async {
-    if (!Hive.isBoxOpen('user_prefs')) return;
-    final box = Hive.box('user_prefs');
-    final keysToRemove = box.keys
-        .where((k) =>
-            k.toString().startsWith('feed_') ||
-            k.toString().startsWith('trending_') ||
-            k.toString().startsWith('rec_'))
-        .toList();
-    if (keysToRemove.isNotEmpty) {
-      await box.deleteAll(keysToRemove);
-    }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Кэш музыкальной ленты очищен (${keysToRemove.length} записей)'),
-        ),
-      );
-      setState(() {});
-    }
-  }
-
-  void _clearImageCache() {
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Кэш изображений очищен')),
+    final remote = await svc.fetchPreferences(
+      userId: user.userId,
+      token: user.token,
     );
+    if (mounted && remote.isNotEmpty) {
+      setState(() => _prefs = remote);
+    }
   }
 
-  Future<void> _clearLocalChatCache() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xEE161426),
-        title: const Text('Очистить локальный кэш чатов?', style: TextStyle(color: Colors.white)),
-        content: const Text(
-          'Локальная история чатов на этом устройстве будет очищена и повторно синхронизирована с сервера.',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена', style: TextStyle(color: Colors.white54)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.orangeAccent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Очистить'),
-          ),
-        ],
+  Future<void> _openPreferencesEditor() async {
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const MusicPreferencesScreen(isOnboarding: false),
       ),
     );
-    if (confirm != true) return;
-    if (Hive.isBoxOpen('chat_messages')) {
-      await Hive.box('chat_messages').clear();
-    }
-    final myId = ref.read(myUserIdProvider);
-    if (myId.isNotEmpty) {
-      ref.read(chatProvider.notifier).syncMessages(myId);
-    }
-    if (mounted) {
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Локальный кэш чатов очищен')),
-      );
+    if (updated == true && mounted) {
+      await _loadMusicPrefs();
     }
   }
 
-  Future<void> _resetAllPreferences() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xEE161426),
-        title: const Text('Сбросить настройки?', style: TextStyle(color: Colors.white)),
-        content: const Text(
-          'Все пользовательские настройки плеера, чата и интерфейса вернутся к значениям по умолчанию. Выход из аккаунта не произойдёт.',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена', style: TextStyle(color: Colors.white54)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Сбросить'),
-          ),
-        ],
-      ),
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ProfileSettingsPage()),
     );
-    if (confirm != true) return;
-    if (Hive.isBoxOpen('user_prefs')) {
-      final box = Hive.box('user_prefs');
-      final prefKeys = box.keys.where((k) => k.toString().startsWith('pref_')).toList();
-      await box.deleteAll(prefKeys);
-    }
-    _loadPrefs();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Настройки сброшены по умолчанию')),
-      );
-    }
   }
 
-  void _showLogoutDialog(BuildContext context) {
-    showDialog(
+  Future<void> _openEditProfileDialog(AuthUser? user) async {
+    final nameCtrl = TextEditingController(
+      text: user?.displayName.isNotEmpty == true
+          ? user!.displayName
+          : (user?.username ?? ''),
+    );
+    final bioCtrl = TextEditingController(text: user?.bio ?? '');
+
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xEE161426),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
-        ),
-        title: const Text(
-          'Выход из аккаунта',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-        ),
-        content: const Text(
-          'Вы действительно хотите выйти из своего профиля?',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Отмена', style: TextStyle(color: Colors.white54)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.redAccent,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Container(
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF151829), Color(0xFF0E101C)],
+              ),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
             ),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              ref.read(authServiceProvider).logout();
-              ref.read(needsTasteOnboardingProvider.notifier).state = false;
-              ref.read(authUserProvider.notifier).state = null;
-              context.go('/login');
-            },
-            child: const Text('Выйти'),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Редактировать профиль',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: nameCtrl,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  decoration: InputDecoration(
+                    labelText: 'Отображаемое имя',
+                    labelStyle: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 13,
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xFF0A0C15),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: bioCtrl,
+                  maxLines: 2,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  decoration: InputDecoration(
+                    labelText: 'Статус или о себе',
+                    hintText: 'Например: слушаю фонк по ночам',
+                    hintStyle: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.35),
+                      fontSize: 12.5,
+                    ),
+                    labelStyle: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 13,
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xFF0A0C15),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text(
+                        'Отмена',
+                        style: TextStyle(color: Colors.white54),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF7C4DFF),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Сохранить'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
+      ),
+    );
+
+    if (saved == true && user != null) {
+      final nextName = nameCtrl.text.trim();
+      final nextBio = bioCtrl.text.trim();
+      if (Hive.isBoxOpen('user_prefs')) {
+        final box = Hive.box('user_prefs');
+        await box.put('display_name', nextName);
+        await box.put('bio', nextBio);
+      }
+      ref.read(authUserProvider.notifier).state = user.copyWith(
+        displayName: nextName,
+        bio: nextBio,
+      );
+      if (mounted) {
+        AppToast.success(context, 'Профиль обновлён');
+      }
+    }
+    nameCtrl.dispose();
+    bioCtrl.dispose();
+  }
+
+  Widget _stagger({
+    required double begin,
+    required double end,
+    required Widget child,
+  }) {
+    final anim = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: Interval(begin, end, curve: Curves.easeOutCubic),
+    );
+    return FadeTransition(
+      opacity: anim,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.04),
+          end: Offset.zero,
+        ).animate(anim),
+        child: child,
       ),
     );
   }
@@ -285,1313 +251,957 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider);
-    final baseUrl = ref.watch(apiBaseUrlProvider);
     final chatState = ref.watch(chatProvider);
+    final likedState = ref.watch(likedTracksProvider);
+    final playlistsState = ref.watch(playlistsProvider);
 
-    final username = user?.username.isNotEmpty == true ? user!.username : 'Музыкант';
-    final email = user?.email.isNotEmpty == true ? user!.email : 'user@musicmatch.io';
-    final userId = user?.userId ?? '';
+    final username = user?.username ?? 'Гость';
+    final displayName = user?.effectiveName ?? username;
+    final bio = (user?.bio ?? '').trim();
+    final email = user?.email ?? '';
 
-    final prefsCount = Hive.isBoxOpen('user_prefs') ? Hive.box('user_prefs').length : 0;
-    final chatBoxCount = Hive.isBoxOpen('chat_messages') ? Hive.box('chat_messages').length : 0;
+    final tasteCount = _prefs.genres.length + _prefs.artists.length;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        title: const Text(
-          'Профиль и настройки',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+              children: [
+                // 1. HERO BANNER + AVATAR + ACTIONS
+                _stagger(
+                  begin: 0.0,
+                  end: 0.45,
+                  child: _buildHeroCard(
+                    user: user,
+                    displayName: displayName,
+                    username: username,
+                    bio: bio,
+                    email: email,
+                    isOnline: chatState.isConnected,
+                  ),
+                ),
+
+                const SizedBox(height: 14),
+
+                // 2. BENTO STATS ROW
+                _stagger(
+                  begin: 0.14,
+                  end: 0.62,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _BentoStatTile(
+                          icon: Icons.favorite_rounded,
+                          accent: const Color(0xFFFF4D9D),
+                          value: '${likedState.tracks.length}',
+                          label: 'Любимые',
+                          onTap: () => context.go('/home'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _BentoStatTile(
+                          icon: Icons.library_music_rounded,
+                          accent: const Color(0xFF7C4DFF),
+                          value: '${playlistsState.playlists.length}',
+                          label: 'Плейлисты',
+                          onTap: () => context.go('/playlists'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _BentoStatTile(
+                          icon: Icons.auto_awesome_rounded,
+                          accent: const Color(0xFF00E5FF),
+                          value: '$tasteCount',
+                          label: 'Вкусы',
+                          onTap: _openPreferencesEditor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 14),
+
+                // 3. МОИ МУЗЫКАЛЬНЫЕ ВКУСЫ
+                _stagger(
+                  begin: 0.28,
+                  end: 0.78,
+                  child: _buildTastesCard(),
+                ),
+
+                const SizedBox(height: 14),
+
+                // 4. ПОДКЛЮЧЕНИЯ (TELEGRAM И DISCORD)
+                _stagger(
+                  begin: 0.42,
+                  end: 1.0,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(left: 4, bottom: 10),
+                        child: _SectionHeader(title: 'Подключения'),
+                      ),
+                      _buildTelegramCard(),
+                      const SizedBox(height: 10),
+                      _buildDiscordCard(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            children: [
-              // 1. КАРТОЧКА АККАУНТА
-              LiquidGlassContainer(
-                borderRadius: 22,
-                blur: 20,
-                opacity: 0.65,
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 66,
-                          height: 66,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF7C4DFF).withValues(alpha: 0.45),
-                                blurRadius: 18,
-                                spreadRadius: 2,
+    );
+  }
+
+  Widget _buildHeroCard({
+    required AuthUser? user,
+    required String displayName,
+    required String username,
+    required String bio,
+    required String email,
+    required bool isOnline,
+  }) {
+    final initial =
+        displayName.isNotEmpty ? displayName[0].toUpperCase() : 'M';
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF151829), Color(0xFF0E101C)],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.11)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF7C4DFF).withValues(alpha: 0.16),
+            blurRadius: 36,
+            offset: const Offset(-8, -6),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 24,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Верхний градиентный баннер + кнопки
+          Container(
+            height: 92,
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF6B38FF),
+                  Color(0xFF0099CC),
+                  Color(0xFF14B866),
+                ],
+              ),
+            ),
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _HeroIconPill(
+                    icon: Icons.edit_outlined,
+                    label: 'Изменить',
+                    onTap: () => _openEditProfileDialog(user),
+                  ),
+                  const SizedBox(width: 8),
+                  _HeroIconPill(
+                    icon: Icons.settings_outlined,
+                    tooltip: 'Настройки',
+                    onTap: _openSettings,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Контент профиля под баннером
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Transform.translate(
+                  offset: const Offset(0, -32),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Stack(
+                        children: [
+                          Container(
+                            width: 72,
+                            height: 72,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
                               ),
-                            ],
-                          ),
-                          child: Center(
-                            child: Text(
-                              username.isNotEmpty ? username[0].toUpperCase() : 'M',
-                              style: const TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                              border: Border.all(
+                                color: const Color(0xFF111322),
+                                width: 4,
+                              ),
+                            ),
+                            child: Center(
+                              child: Text(
+                                initial,
+                                style: const TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
+                          Positioned(
+                            right: 3,
+                            bottom: 3,
+                            child: Container(
+                              width: 15,
+                              height: 15,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isOnline
+                                    ? const Color(0xFF1ED760)
+                                    : Colors.orangeAccent,
+                                border: Border.all(
+                                  color: const Color(0xFF111322),
+                                  width: 2.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                username,
+                                displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
                                   color: Colors.white,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.4,
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 3),
                               Text(
-                                email,
-                                style: const TextStyle(fontSize: 13, color: Colors.white70),
+                                '@$username${email.isNotEmpty ? ' · $email' : ''}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 7),
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: BoxDecoration(
-                                      color: chatState.isConnected
-                                          ? const Color(0xFF00E676)
-                                          : Colors.orangeAccent,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    chatState.isConnected
-                                        ? 'В сети (MusicMatch)'
-                                        : 'Подключение...',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: chatState.isConnected
-                                          ? const Color(0xFF00E676)
-                                          : Colors.orangeAccent,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ],
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.55),
+                                  fontSize: 12.5,
+                                ),
                               ),
                             ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (bio.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 0),
+                    child: Text(
+                      bio,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.80),
+                        fontSize: 13.5,
+                        height: 1.35,
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    'Музыкальный профиль MusicMatch',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.45),
+                      fontSize: 12.5,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTastesCard() {
+    final allTags = [..._prefs.genres, ..._prefs.artists];
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF131626), Color(0xFF0E101C)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  color: const Color(0xFF00E5FF).withValues(alpha: 0.14),
+                ),
+                child: const Icon(
+                  Icons.graphic_eq_rounded,
+                  color: Color(0xFF00E5FF),
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Мои музыкальные вкусы',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _openPreferencesEditor,
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF00E5FF),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                child: Text(
+                  allTags.isEmpty ? 'Выбрать' : 'Изменить',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (allTags.isEmpty)
+            Text(
+              'Добавьте любимые жанры и исполнителей, чтобы лента точнее подбирала музыку.',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.55),
+                fontSize: 12.5,
+                height: 1.4,
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final tag in allTags.take(14))
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0A0C15),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Text(
+                      tag,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTelegramCard() {
+    return Consumer(
+      builder: (context, tRef, _) {
+        final tgAsync = tRef.watch(telegramStatusProvider);
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF131626), Color(0xFF0E101C)],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: const Color(0xFF29B6F6).withValues(alpha: 0.28),
+            ),
+          ),
+          child: tgAsync.when(
+            loading: () => const Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 12),
+                Text(
+                  'Проверка Telegram...',
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+              ],
+            ),
+            error: (_, __) => const Text(
+              'Не удалось проверить статус Telegram',
+              style: TextStyle(color: Colors.white54, fontSize: 13),
+            ),
+            data: (tg) {
+              if (!tg.enabled) {
+                return const Text(
+                  'Telegram-бот временно недоступен',
+                  style: TextStyle(color: Colors.white54, fontSize: 13),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color:
+                              const Color(0xFF29B6F6).withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.telegram,
+                          color: Color(0xFF29B6F6),
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tg.linked
+                                  ? 'Telegram привязан'
+                                  : 'Telegram (@${tg.botUsername})',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              tg.linked
+                                  ? (tg.tgUsername.isNotEmpty
+                                      ? '@${tg.tgUsername}'
+                                      : 'Бот подключён')
+                                  : 'Отправка треков прямо в Telegram',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: tg.linked
+                                    ? const Color(0xFF1ED760)
+                                    : Colors.white54,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(
+                          Icons.refresh_rounded,
+                          color: Colors.white54,
+                          size: 19,
+                        ),
+                        onPressed: () {
+                          if (_canRefreshStatus()) {
+                            tRef.invalidate(telegramStatusProvider);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (!tg.linked)
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () => tRef
+                            .read(telegramServiceProvider)
+                            .showTelegramLinkDialog(context, tRef),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF29B6F6),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.link, size: 17),
+                        label: const Text(
+                          'Привязать Telegram',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => tRef
+                              .read(telegramServiceProvider)
+                              .openBotChat(tRef,
+                                  botUsernameOverride: tg.botUsername),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF29B6F6),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                          label: const Text(
+                            'Открыть бота',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => tRef
+                              .read(telegramServiceProvider)
+                              .sendTestMessage(context, tRef),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF00E5FF),
+                            side: BorderSide(
+                              color: const Color(0xFF00E5FF)
+                                  .withValues(alpha: 0.45),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.notifications_active_outlined,
+                            size: 15,
+                          ),
+                          label: const Text(
+                            'Тест',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        OutlinedButton(
+                          onPressed: () => tRef
+                              .read(telegramServiceProvider)
+                              .unlinkAccount(context, tRef),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.redAccent,
+                            side: BorderSide(
+                              color: Colors.redAccent.withValues(alpha: 0.45),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: const Text(
+                            'Отвязать',
+                            style: TextStyle(fontSize: 12),
                           ),
                         ),
                       ],
                     ),
-                    if (userId.isNotEmpty) ...[
-                      const Divider(color: Colors.white10, height: 24),
-                      Row(
-                        children: [
-                          const Icon(Icons.fingerprint, size: 16, color: Colors.white38),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'ID: $userId',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontFamily: 'monospace',
-                                color: Colors.white38,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.copy, size: 16, color: Colors.white54),
-                            tooltip: 'Скопировать ID',
-                            onPressed: () {
-                              Clipboard.setData(ClipboardData(text: userId));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('ID скопирован в буфер обмена'),
-                                  duration: Duration(seconds: 2),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDiscordCard() {
+    return Consumer(
+      builder: (context, dRef, _) {
+        final dcAsync = dRef.watch(discordStatusProvider);
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF131626), Color(0xFF0E101C)],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: kDiscordBlurple.withValues(alpha: 0.35),
+            ),
+          ),
+          child: dcAsync.when(
+            loading: () => const Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-              ),
-
-              const SizedBox(height: 22),
-
-              // 2. МУЗЫКА И ПЛЕЕР
-              const _SectionHeader(title: 'Музыка и плеер'),
-              const SizedBox(height: 10),
-              LiquidGlassContainer(
-                borderRadius: 18,
-                blur: 16,
-                opacity: 0.6,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF00E5FF),
-                      title: const Text(
-                        'Автовоспроизведение',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Автоматически играть следующий трек в очереди',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _autoPlay,
-                      onChanged: (val) {
-                        setState(() => _autoPlay = val);
-                        _setPref('pref_auto_play', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF00E5FF),
-                      title: const Text(
-                        'Высокое качество аудио',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Максимальный битрейт при проксировании потока',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _highQuality,
-                      onChanged: (val) {
-                        setState(() => _highQuality = val);
-                        _setPref('pref_high_quality', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF00E5FF),
-                      title: const Text(
-                        'Предзагрузка следующего трека',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Прогревать поток следующего трека для мгновенного старта',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _prewarmNext,
-                      onChanged: (val) {
-                        setState(() => _prewarmNext = val);
-                        _setPref('pref_prewarm_next', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF00E5FF),
-                      title: const Text(
-                        'Запоминать уровень громкости',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Сохранять громкость плеера между сессиями',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _rememberVolume,
-                      onChanged: (val) {
-                        setState(() => _rememberVolume = val);
-                        _setPref('pref_remember_volume', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    ListTile(
-                      title: const Text(
-                        'Источник ленты по умолчанию',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Какая вкладка открывается первой на Главной',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      trailing: DropdownButton<String>(
-                        value: _defaultSource,
-                        dropdownColor: const Color(0xFF1A182C),
-                        underline: const SizedBox.shrink(),
-                        style: const TextStyle(color: Color(0xFF00E5FF), fontSize: 13),
-                        items: const [
-                          DropdownMenuItem(value: 'all', child: Text('Микс')),
-                          DropdownMenuItem(value: 'liked', child: Text('Любимые')),
-                          DropdownMenuItem(value: 'anime', child: Text('Аниме Опенинги')),
-                          DropdownMenuItem(value: 'spotify', child: Text('Spotify')),
-                          DropdownMenuItem(value: 'soundcloud', child: Text('SoundCloud')),
-                          DropdownMenuItem(value: 'youtube', child: Text('YouTube')),
-                        ],
-                        onChanged: (val) {
-                          if (val == null) return;
-                          setState(() => _defaultSource = val);
-                          _setPref('pref_default_source', val);
-                        },
-                      ),
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.auto_awesome, color: Color(0xFF00E5FF), size: 20),
-                      title: const Text(
-                        'Музыкальные предпочтения',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Любимые жанры и артисты для рекомендаций',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      trailing: const Icon(Icons.chevron_right, color: Colors.white54),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const MusicPreferencesScreen(isOnboarding: false),
+                SizedBox(width: 12),
+                Text(
+                  'Проверка Discord...',
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+              ],
+            ),
+            error: (_, __) => const Text(
+              'Не удалось проверить статус Discord',
+              style: TextStyle(color: Colors.white54, fontSize: 13),
+            ),
+            data: (dc) {
+              if (!dc.configured) {
+                return const Text(
+                  'Discord-бот временно недоступен',
+                  style: TextStyle(color: Colors.white54, fontSize: 13),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: kDiscordBlurple.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.headset_mic_rounded,
+                          color: kDiscordBlurpleLight,
+                          size: 20,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 22),
-
-              // 3. ЧАТ И ПРИВАТНОСТЬ
-              const _SectionHeader(title: 'Чат, уведомления и приватность'),
-              const SizedBox(height: 10),
-              LiquidGlassContainer(
-                borderRadius: 18,
-                blur: 16,
-                opacity: 0.6,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF7C4DFF),
-                      title: const Text(
-                        'Автосинхронизация сообщений',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Подгружать новые сообщения в фоне',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _bgSync,
-                      onChanged: (val) {
-                        setState(() => _bgSync = val);
-                        _setPref('pref_bg_sync', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF7C4DFF),
-                      title: const Text(
-                        'Отправлять статус «печатает...»',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Собеседник видит, когда вы набираете сообщение',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _sendTyping,
-                      onChanged: (val) {
-                        setState(() => _sendTyping = val);
-                        _setPref('pref_send_typing', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF7C4DFF),
-                      title: const Text(
-                        'Звуки сообщений',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Звуковое уведомление при получении сообщения',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _soundEnabled,
-                      onChanged: (val) {
-                        setState(() => _soundEnabled = val);
-                        _setPref('pref_sound_enabled', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF7C4DFF),
-                      title: const Text(
-                        'Автозагрузка фото в чате',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Отображать превью изображений автоматически',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _autoLoadImages,
-                      onChanged: (val) {
-                        setState(() => _autoLoadImages = val);
-                        _setPref('pref_autoload_images', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF7C4DFF),
-                      title: const Text(
-                        'Отправка по клавише Enter',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Удобно на компьютере и в веб-версии',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _sendOnEnter,
-                      onChanged: (val) {
-                        setState(() => _sendOnEnter = val);
-                        _setPref('pref_send_on_enter', val);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 22),
-
-              // 4. ИНТЕРФЕЙС
-              const _SectionHeader(title: 'Интерфейс'),
-              const SizedBox(height: 10),
-              LiquidGlassContainer(
-                borderRadius: 18,
-                blur: 16,
-                opacity: 0.6,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF00E5FF),
-                      title: const Text(
-                        'Компактные списки треков',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Умещать больше треков на одном экране',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _compactLists,
-                      onChanged: (val) {
-                        setState(() => _compactLists = val);
-                        _setPref('pref_compact_lists', val);
-                      },
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
-                    SwitchListTile(
-                      activeThumbColor: const Color(0xFF00E5FF),
-                      title: const Text(
-                        'Эффекты Liquid Glass',
-                        style: TextStyle(color: Colors.white, fontSize: 14),
-                      ),
-                      subtitle: const Text(
-                        'Размытие фона и свечение карточек',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                      ),
-                      value: _glassBlur,
-                      onChanged: (val) {
-                        setState(() => _glassBlur = val);
-                        _setPref('pref_glass_blur', val);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 22),
-
-              // 4.5 ИНТЕГРАЦИИ: TELEGRAM И DISCORD
-              const _SectionHeader(title: 'Интеграции (Telegram и Discord)'),
-              const SizedBox(height: 10),
-              Consumer(
-                builder: (context, tRef, _) {
-                  final tgAsync = tRef.watch(telegramStatusProvider);
-                  return LiquidGlassContainer(
-                    borderRadius: 18,
-                    blur: 16,
-                    opacity: 0.65,
-                    border: Border.all(
-                      color: const Color(0xFF29B6F6).withValues(alpha: 0.35),
-                    ),
-                    padding: const EdgeInsets.all(14),
-                    child: tgAsync.when(
-                      loading: () => const Row(
-                        children: [
-                          SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                          SizedBox(width: 12),
-                          Text(
-                            'Проверка статуса Telegram-бота...',
-                            style: TextStyle(color: Colors.white70, fontSize: 13),
-                          ),
-                        ],
-                      ),
-                      error: (_, __) => const Text(
-                        'Не удалось проверить статус Telegram-бота',
-                        style: TextStyle(color: Colors.white54, fontSize: 13),
-                      ),
-                      data: (tg) {
-                        if (!tg.enabled) {
-                          return const Text(
-                            'Telegram-бот временно недоступен на сервере',
-                            style: TextStyle(color: Colors.white54, fontSize: 13),
-                          );
-                        }
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF29B6F6).withValues(alpha: 0.18),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Icon(
-                                    Icons.telegram,
-                                    color: Color(0xFF29B6F6),
-                                    size: 22,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        tg.linked
-                                            ? 'Telegram привязан'
-                                            : 'Telegram-бот (@${tg.botUsername})',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Row(
-                                        children: [
-                                          if (tg.linked) ...[
-                                            Container(
-                                              width: 7,
-                                              height: 7,
-                                              margin: const EdgeInsets.only(right: 6),
-                                              decoration: const BoxDecoration(
-                                                color: Color(0xFF10B981),
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                          ],
-                                          Expanded(
-                                            child: Text(
-                                              tg.linked
-                                                  ? (tg.tgUsername.isNotEmpty
-                                                      ? '@${tg.tgUsername} • Треки прилетают в личку'
-                                                      : 'Подключён • Треки прилетают в личку')
-                                                  : 'Привяжите бота, чтобы скачивать треки прямо в Telegram',
-                                              style: TextStyle(
-                                                color: tg.linked
-                                                    ? const Color(0xFF10B981)
-                                                    : Colors.white54,
-                                                fontSize: 11.5,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
-                                  tooltip: 'Обновить статус',
-                                  onPressed: () {
-                                    if (_canRefreshStatus()) {
-                                      tRef.invalidate(telegramStatusProvider);
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            if (!tg.linked)
-                              SizedBox(
-                                width: double.infinity,
-                                child: ElevatedButton.icon(
-                                  onPressed: () => tRef
-                                      .read(telegramServiceProvider)
-                                      .showTelegramLinkDialog(context, tRef),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF29B6F6),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(vertical: 10),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                  icon: const Icon(Icons.link, size: 17),
-                                  label: const Text(
-                                    'Привязать Telegram',
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              )
-                            else
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  ElevatedButton.icon(
-                                    onPressed: () => tRef
-                                        .read(telegramServiceProvider)
-                                        .openBotChat(tRef, botUsernameOverride: tg.botUsername),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF29B6F6),
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                                    label: const Text('Открыть бота', style: TextStyle(fontSize: 12)),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => tRef
-                                        .read(telegramServiceProvider)
-                                        .sendTestMessage(context, tRef),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: const Color(0xFF00E5FF),
-                                      side: BorderSide(
-                                        color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
-                                      ),
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.notifications_active_outlined, size: 15),
-                                    label: const Text('Тест', style: TextStyle(fontSize: 12)),
-                                  ),
-                                  OutlinedButton(
-                                    onPressed: () => tRef
-                                        .read(telegramServiceProvider)
-                                        .unlinkAccount(context, tRef),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.redAccent,
-                                      side: BorderSide(
-                                        color: Colors.redAccent.withValues(alpha: 0.45),
-                                      ),
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    child: const Text('Отвязать', style: TextStyle(fontSize: 12)),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
-
-              const SizedBox(height: 14),
-
-              // 4.6 DISCORD-БОТ (ГОЛОСОВОЙ КАНАЛ)
-              Consumer(
-                builder: (context, dRef, _) {
-                  final dcAsync = dRef.watch(discordStatusProvider);
-                  return LiquidGlassContainer(
-                    borderRadius: 18,
-                    blur: 16,
-                    opacity: 0.65,
-                    border: Border.all(
-                      color: kDiscordBlurple.withValues(alpha: 0.44),
-                    ),
-                    shadows: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
-                        blurRadius: 22,
-                        offset: const Offset(0, 8),
-                      ),
-                      BoxShadow(
-                        color: kDiscordBlurple.withValues(alpha: 0.2),
-                        blurRadius: 22,
-                      ),
-                    ],
-                    padding: const EdgeInsets.all(14),
-                    child: dcAsync.when(
-                      loading: () => const Row(
-                        children: [
-                          SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: kDiscordBlurple,
-                            ),
-                          ),
-                          SizedBox(width: 12),
-                          Text(
-                            'Проверка статуса Discord-бота...',
-                            style: TextStyle(color: Colors.white70, fontSize: 13),
-                          ),
-                        ],
-                      ),
-                      error: (_, __) => Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Не удалось проверить статус Discord-бота',
-                              style: TextStyle(color: Colors.white54, fontSize: 13),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
-                            tooltip: 'Обновить статус',
-                            onPressed: () {
-                              if (_canRefreshStatus()) {
-                                dRef.invalidate(discordStatusProvider);
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                      data: (dc) {
-                        if (!dc.configured && !dc.botOnline) {
-                          return Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: kDiscordBlurple.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Icon(
-                                  Icons.headset_mic_rounded,
-                                  color: kDiscordBlurpleLight,
-                                  size: 22,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Discord-бот (Голосовой канал)',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    SizedBox(height: 2),
-                                    Text(
-                                      'Discord-бот временно недоступен на сервере',
-                                      style: TextStyle(color: Colors.white54, fontSize: 12),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
-                                tooltip: 'Обновить статус',
-                                onPressed: () {
-                                  if (_canRefreshStatus()) {
-                                    dRef.invalidate(discordStatusProvider);
-                                  }
-                                },
-                              ),
-                            ],
-                          );
-                        }
-
-                        final statusColor = dc.botOnline
-                            ? const Color(0xFF10B981)
-                            : Colors.orangeAccent;
-                        final statusLabel =
-                            dc.botOnline ? 'Бот в сети' : 'Бот подключается...';
-
-                        final linkedLabel = dc.discordUsername.isNotEmpty
-                            ? (dc.guildName.isNotEmpty
-                                ? '@${dc.discordUsername} • ${dc.guildName}'
-                                : '@${dc.discordUsername}')
-                            : (dc.guildName.isNotEmpty
-                                ? 'Discord привязан • ${dc.guildName}'
-                                : 'Аккаунт Discord привязан');
-
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: kDiscordBlurple.withValues(alpha: 0.2),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Icon(
-                                    Icons.headset_mic_rounded,
-                                    color: kDiscordBlurpleLight,
-                                    size: 22,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        dc.botUsername.isNotEmpty
-                                            ? 'Discord-бот (${dc.botUsername})'
-                                            : 'Discord-бот (Голосовой канал)',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        children: [
-                                          Container(
-                                            width: 7,
-                                            height: 7,
-                                            margin: const EdgeInsets.only(right: 6),
-                                            decoration: BoxDecoration(
-                                              color: statusColor,
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                          Text(
-                                            statusLabel,
-                                            style: TextStyle(
-                                              color: statusColor,
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        dc.linked
-                                            ? linkedLabel
-                                            : 'Привяжите Discord, чтобы включать треки в голосовом канале',
-                                        style: TextStyle(
-                                          color: dc.linked
-                                              ? const Color(0xFF00E5FF)
-                                              : Colors.white54,
-                                          fontSize: 11.5,
-                                        ),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.refresh, color: Colors.white54, size: 19),
-                                  tooltip: 'Обновить статус',
-                                  onPressed: () {
-                                    if (_canRefreshStatus()) {
-                                      dRef.invalidate(discordStatusProvider);
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            if (!dc.linked)
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  ElevatedButton.icon(
-                                    onPressed: () => dRef
-                                        .read(discordServiceProvider)
-                                        .showDiscordLinkDialog(context, dRef),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: kDiscordBlurple,
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.link, size: 17),
-                                    label: const Text(
-                                      'Привязать Discord',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  if (dc.inviteUrl.isNotEmpty)
-                                    OutlinedButton.icon(
-                                      onPressed: () => dRef
-                                          .read(discordServiceProvider)
-                                          .openInviteUrl(dc.inviteUrl),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: kDiscordBlurpleLight,
-                                        side: BorderSide(
-                                          color: kDiscordBlurple.withValues(alpha: 0.55),
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 10,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                      ),
-                                      icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                                      label: const Text(
-                                        'Пригласить бота',
-                                        style: TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                ],
-                              )
-                            else
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  if (dc.inviteUrl.isNotEmpty)
-                                    ElevatedButton.icon(
-                                      onPressed: () => dRef
-                                          .read(discordServiceProvider)
-                                          .openInviteUrl(dc.inviteUrl),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: kDiscordBlurple,
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 9,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                      ),
-                                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                                      label: const Text(
-                                        'Пригласить на сервер',
-                                        style: TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => dRef.invalidate(discordStatusProvider),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: const Color(0xFF00E5FF),
-                                      side: BorderSide(
-                                        color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 9,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.refresh, size: 15),
-                                    label: const Text('Обновить', style: TextStyle(fontSize: 12)),
-                                  ),
-                                  OutlinedButton(
-                                    onPressed: () => dRef
-                                        .read(discordServiceProvider)
-                                        .unlinkAccount(context, dRef),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.redAccent,
-                                      side: BorderSide(
-                                        color: Colors.redAccent.withValues(alpha: 0.45),
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 9,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    child: const Text('Отвязать', style: TextStyle(fontSize: 12)),
-                                  ),
-                                ],
-                              ),
-                            if (dc.voice.inVoice) ...[
-                              const SizedBox(height: 14),
-                              _DiscordVoiceMiniController(voice: dc.voice),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
-
-              const SizedBox(height: 22),
-
-              // 5. РАСШИРЕННЫЕ НАСТРОЙКИ (ДЛЯ ОПЫТНЫХ ПОЛЬЗОВАТЕЛЕЙ)
-              const _SectionHeader(title: 'Расширенные настройки (Для опытных)'),
-              const SizedBox(height: 10),
-              LiquidGlassContainer(
-                borderRadius: 18,
-                blur: 16,
-                opacity: 0.65,
-                border: Border.all(
-                  color: const Color(0xFF00E5FF).withValues(alpha: 0.3),
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.terminal, color: Color(0xFF00E5FF)),
-                      title: const Text(
-                        'Расширенные настройки',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: const Text(
-                        'Сервер API, WebSocket, E2E-ключи, кэш и диагностика',
-                        style: TextStyle(color: Colors.white54, fontSize: 11),
-                      ),
-                      trailing: Icon(
-                        _showAdvanced ? Icons.expand_less : Icons.expand_more,
-                        color: const Color(0xFF00E5FF),
-                      ),
-                      onTap: () => setState(() => _showAdvanced = !_showAdvanced),
-                    ),
-                    if (_showAdvanced) ...[
-                      const Divider(color: Colors.white12, height: 1),
-                      Padding(
-                        padding: const EdgeInsets.all(14),
+                      const SizedBox(width: 12),
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // Сервер API и пинг
-                            const Text(
-                              'Сервер API и сеть',
-                              style: TextStyle(
-                                color: Color(0xFF00E5FF),
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.28),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                baseUrl,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontFamily: 'monospace',
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: () => showServerSettingsDialog(context, ref),
-                                  icon: const Icon(Icons.dns_outlined, size: 16),
-                                  label: const Text('Сменить сервер API'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: _pinging ? null : _testServerPing,
-                                  icon: _pinging
-                                      ? const SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(strokeWidth: 2),
-                                        )
-                                      : const Icon(Icons.speed, size: 16),
-                                  label: const Text('Тест /health'),
-                                ),
-                              ],
-                            ),
-                            if (_pingResult != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                'Ответ сервера: $_pingResult',
-                                style: const TextStyle(
-                                  color: Color(0xFF00E676),
-                                  fontSize: 12,
-                                  fontFamily: 'monospace',
-                                ),
-                              ),
-                            ],
-
-                            const Divider(color: Colors.white10, height: 22),
-
-                            // WebSocket и синхронизация
-                            const Text(
-                              'WebSocket и синхронизация',
-                              style: TextStyle(
-                                color: Color(0xFF00E5FF),
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
                             Text(
-                              'Статус WS: ${chatState.isConnected ? "Подключен" : "Отключен"} • Контактов: ${chatState.availableUsers.length}',
-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: () {
-                                    final uid = ref.read(myUserIdProvider);
-                                    if (uid.isNotEmpty) {
-                                      ref.read(chatProvider.notifier).connect(uid);
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Переподключение WebSocket...')),
-                                      );
-                                    }
-                                  },
-                                  icon: const Icon(Icons.sync_alt, size: 16),
-                                  label: const Text('Переподключить WS'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () {
-                                    final uid = ref.read(myUserIdProvider);
-                                    if (uid.isNotEmpty) {
-                                      ref.read(chatProvider.notifier).syncMessages(uid);
-                                      ref.read(chatProvider.notifier).fetchUsers(uid);
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Синхронизация чатов запущена')),
-                                      );
-                                    }
-                                  },
-                                  icon: const Icon(Icons.cloud_sync_outlined, size: 16),
-                                  label: const Text('Синхронизировать чаты'),
-                                ),
-                              ],
-                            ),
-
-                            const Divider(color: Colors.white10, height: 22),
-
-                            // Криптография E2E
-                            const Text(
-                              'E2E Криптография (X25519)',
-                              style: TextStyle(
-                                color: Color(0xFF00E5FF),
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
+                              dc.linked
+                                  ? 'Discord привязан'
+                                  : (dc.botUsername.isNotEmpty
+                                      ? dc.botUsername
+                                      : 'Discord-бот'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _myPublicKey.isNotEmpty
-                                        ? 'PubKey: $_myPublicKey'
-                                        : 'Загрузка ключа...',
-                                    style: const TextStyle(
-                                      color: Colors.white54,
-                                      fontSize: 11,
-                                      fontFamily: 'monospace',
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.copy, size: 16, color: Colors.white70),
-                                  tooltip: 'Скопировать публичный ключ',
-                                  onPressed: _myPublicKey.isEmpty
-                                      ? null
-                                      : () {
-                                          Clipboard.setData(ClipboardData(text: _myPublicKey));
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Публичный ключ E2E скопирован')),
-                                          );
-                                        },
-                                ),
-                              ],
-                            ),
-
-                            const Divider(color: Colors.white10, height: 22),
-
-                            // Хранилище и кэш
-                            const Text(
-                              'Кэш и локальное хранилище (Hive)',
-                              style: TextStyle(
-                                color: Color(0xFF00E5FF),
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
                             Text(
-                              'Записей настроек/кэша: $prefsCount • Диалогов в кэше: $chatBoxCount',
-                              style: const TextStyle(color: Colors.white60, fontSize: 12),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: _clearMusicFeedCache,
-                                  icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-                                  label: const Text('Очистить кэш ленты'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: _clearImageCache,
-                                  icon: const Icon(Icons.image_not_supported_outlined, size: 16),
-                                  label: const Text('Очистить кэш фото'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: _clearLocalChatCache,
-                                  icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                                  label: const Text('Очистить кэш чатов'),
-                                ),
-                                OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: Colors.orangeAccent,
-                                    side: const BorderSide(color: Colors.orangeAccent),
-                                  ),
-                                  onPressed: _resetAllPreferences,
-                                  icon: const Icon(Icons.restore, size: 16),
-                                  label: const Text('Сбросить настройки'),
-                                ),
-                              ],
-                            ),
-
-                            const Divider(color: Colors.white10, height: 22),
-
-                            // Копировать отчёт диагностики
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: () {
-                                  final diag = [
-                                    'MusicMatch Diagnostics',
-                                    'API Base URL: $baseUrl',
-                                    'User ID: $userId',
-                                    'WS Connected: ${chatState.isConnected}',
-                                    'Hive user_prefs keys: $prefsCount',
-                                    'Hive chat_messages keys: $chatBoxCount',
-                                    'Public Key: $_myPublicKey',
-                                  ].join('\n');
-                                  Clipboard.setData(ClipboardData(text: diag));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Диагностика скопирована в буфер')),
-                                  );
-                                },
-                                icon: const Icon(Icons.bug_report_outlined, size: 16),
-                                label: const Text('Скопировать диагностический отчёт'),
+                              dc.linked
+                                  ? (dc.discordUsername.isNotEmpty
+                                      ? dc.discordUsername
+                                      : 'Аккаунт подключён')
+                                  : 'Музыка в голосовых каналах',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: dc.linked
+                                    ? const Color(0xFF1ED760)
+                                    : Colors.white54,
+                                fontSize: 12,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 26),
-
-              // 7. КНОПКА ВЫХОДА
-              LiquidGlassContainer(
-                borderRadius: 16,
-                blur: 14,
-                opacity: 0.45,
-                border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4), width: 1.2),
-                shadows: [
-                  BoxShadow(
-                    color: Colors.redAccent.withValues(alpha: 0.15),
-                    blurRadius: 18,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-                onTap: () => _showLogoutDialog(context),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.logout, size: 18, color: Colors.redAccent),
-                    SizedBox(width: 8),
-                    Text(
-                      'Выйти из аккаунта',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.redAccent,
+                      IconButton(
+                        icon: const Icon(
+                          Icons.refresh_rounded,
+                          color: Colors.white54,
+                          size: 19,
+                        ),
+                        onPressed: () {
+                          if (_canRefreshStatus()) {
+                            dRef.invalidate(discordStatusProvider);
+                          }
+                        },
                       ),
-                    ),
+                    ],
+                  ),
+                  if (dc.linked && dc.voice.inVoice) ...[
+                    const SizedBox(height: 12),
+                    _DiscordVoiceMiniController(voice: dc.voice),
                   ],
+                  const SizedBox(height: 12),
+                  if (!dc.linked)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () => dRef
+                              .read(discordServiceProvider)
+                              .showDiscordLinkDialog(context, dRef),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: kDiscordBlurple,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(Icons.link, size: 17),
+                          label: const Text(
+                            'Привязать Discord',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (dc.inviteUrl.isNotEmpty)
+                          OutlinedButton.icon(
+                            onPressed: () => dRef
+                                .read(discordServiceProvider)
+                                .openInviteUrl(dc.inviteUrl),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: kDiscordBlurpleLight,
+                              side: BorderSide(
+                                color: kDiscordBlurple.withValues(alpha: 0.55),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                            label: const Text(
+                              'Пригласить бота',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                      ],
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (dc.inviteUrl.isNotEmpty)
+                          ElevatedButton.icon(
+                            onPressed: () => dRef
+                                .read(discordServiceProvider)
+                                .openInviteUrl(dc.inviteUrl),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: kDiscordBlurple,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                            label: const Text(
+                              'Серверы',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        OutlinedButton(
+                          onPressed: () => dRef
+                              .read(discordServiceProvider)
+                              .unlinkAccount(context, dRef),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.redAccent,
+                            side: BorderSide(
+                              color: Colors.redAccent.withValues(alpha: 0.45),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: const Text(
+                            'Отвязать',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _HeroIconPill extends StatelessWidget {
+  final IconData icon;
+  final String? label;
+  final String? tooltip;
+  final VoidCallback onTap;
+
+  const _HeroIconPill({
+    required this.icon,
+    this.label,
+    this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = Material(
+      color: Colors.black.withValues(alpha: 0.34),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: label != null ? 12 : 9,
+            vertical: 7,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: Colors.white, size: 16),
+              if (label != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  label!,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    return tooltip != null ? Tooltip(message: tooltip!, child: pill) : pill;
+  }
+}
+
+class _BentoStatTile extends StatefulWidget {
+  final IconData icon;
+  final Color accent;
+  final String value;
+  final String label;
+  final VoidCallback onTap;
+
+  const _BentoStatTile({
+    required this.icon,
+    required this.accent,
+    required this.value,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  State<_BentoStatTile> createState() => _BentoStatTileState();
+}
+
+class _BentoStatTileState extends State<_BentoStatTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF151829), Color(0xFF0E101C)],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: _hovered
+                  ? widget.accent.withValues(alpha: 0.55)
+                  : Colors.white.withValues(alpha: 0.09),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(widget.icon, color: widget.accent, size: 20),
+              const SizedBox(height: 10),
+              Text(
+                widget.value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-
-              const SizedBox(height: 22),
-
-              const Center(
-                child: Text(
-                  'MusicMatch v1.1.0 • Музыкальный мессенджер',
-                  style: TextStyle(fontSize: 12, color: Colors.white24),
+              const SizedBox(height: 2),
+              Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.58),
+                  fontSize: 12,
                 ),
               ),
-              const SizedBox(height: 20),
             ],
           ),
         ),
