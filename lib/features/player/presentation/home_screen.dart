@@ -10,6 +10,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/domain/track.dart';
 import '../../../core/presentation/app_toast.dart';
+import '../../../core/presentation/home_launch_gate.dart';
 import '../../../core/presentation/music_animations.dart';
 import '../../../core/presentation/streaming_logos.dart';
 import '../../../core/services/music_service.dart';
@@ -192,6 +193,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _soundCloudViralFuture = musicService.getSoundCloudViral();
     _vkHitsFuture = musicService.getVKHits();
     _forYouFuture = _fetchForYou();
+    _trackInitialMenuReadiness([
+      _trendingFuture,
+      _recommendedFuture,
+      _soundCloudViralFuture,
+      _vkHitsFuture,
+      _forYouFuture,
+    ]);
+  }
+
+  void _trackInitialMenuReadiness(List<Future<dynamic>> sectionFutures) {
+    final gate = ref.read(homeLaunchGateProvider);
+    if (!gate.gateActive || gate.menuReportedReady || gate.dismissed) return;
+
+    final total = sectionFutures.length;
+    var completed = 0;
+    for (final f in sectionFutures) {
+      f.whenComplete(() {
+        if (!mounted) return;
+        completed++;
+        Future.microtask(() {
+          if (!mounted) return;
+          final notifier = ref.read(homeLaunchGateProvider.notifier);
+          notifier.reportSectionProgress(completed, total);
+          if (completed >= total) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              ref.read(homeLaunchGateProvider.notifier).markMenuReady();
+            });
+          }
+        });
+      });
+    }
   }
 
   void _onSourceChanged(String source) {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/player/presentation/mini_player_bar.dart';
 import '../../features/chat/presentation/chat_provider.dart';
+import 'home_launch_gate.dart';
 import 'liquid_glass.dart';
 
 class MainScaffold extends ConsumerWidget {
@@ -40,76 +41,122 @@ class MainScaffold extends ConsumerWidget {
     // Держим WebSocket чата активным во всем приложении
     ref.watch(chatProvider);
 
+    final launchState = ref.watch(homeLaunchGateProvider);
     final location = GoRouterState.of(context).uri.toString();
     final currentIndex = _locationToIndex(location);
 
+    if (launchState.gateActive && !launchState.dismissed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        final notifier = ref.read(homeLaunchGateProvider.notifier);
+        if (location.startsWith('/home')) {
+          notifier.startVerificationWindow();
+        } else {
+          notifier.skipGate();
+        }
+      });
+    }
+
+    final menuVisible =
+        !launchState.gateActive || launchState.revealStarted || launchState.dismissed;
+
     return Scaffold(
       backgroundColor: const Color(0xFF080712),
-      body: LiquidBackground(
-        child: Column(
-          children: [
-            Expanded(child: child),
-            const RepaintBoundary(child: MiniPlayerBar()),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    child: LiquidGlassContainer(
-                      height: 56,
-                      borderRadius: 24,
-                      blur: 24,
-                      opacity: 0.82,
-                      tintColor: const Color(0xFF131124),
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                      child: Row(
-                        children: [
-                          _NavItem(
-                            icon: Icons.home_outlined,
-                            selectedIcon: Icons.home,
-                            label: 'Главная',
-                            isSelected: currentIndex == 0,
-                            onTap: () => _onNavigate(context, 0),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            ignoring: !menuVisible,
+            child: AnimatedOpacity(
+              opacity: menuVisible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 520),
+              curve: Curves.easeOutCubic,
+              child: AnimatedScale(
+                scale: menuVisible ? 1.0 : 0.965,
+                duration: const Duration(milliseconds: 520),
+                curve: Curves.easeOutCubic,
+                child: AnimatedSlide(
+                  offset: menuVisible ? Offset.zero : const Offset(0, 0.025),
+                  duration: const Duration(milliseconds: 520),
+                  curve: Curves.easeOutCubic,
+                  child: LiquidBackground(
+                    child: Column(
+                      children: [
+                        Expanded(child: child),
+                        const RepaintBoundary(child: MiniPlayerBar()),
+                        SafeArea(
+                          top: false,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 480),
+                                child: LiquidGlassContainer(
+                                  height: 56,
+                                  borderRadius: 24,
+                                  blur: 24,
+                                  opacity: 0.82,
+                                  tintColor: const Color(0xFF131124),
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                                  child: Row(
+                                    children: [
+                                      _NavItem(
+                                        icon: Icons.home_outlined,
+                                        selectedIcon: Icons.home,
+                                        label: 'Главная',
+                                        isSelected: currentIndex == 0,
+                                        onTap: () => _onNavigate(context, 0),
+                                      ),
+                                      _NavItem(
+                                        icon: Icons.library_music_outlined,
+                                        selectedIcon: Icons.library_music,
+                                        label: 'Плейлисты',
+                                        isSelected: currentIndex == 1,
+                                        onTap: () => _onNavigate(context, 1),
+                                      ),
+                                      _NavItem(
+                                        icon: Icons.favorite_outline,
+                                        selectedIcon: Icons.favorite,
+                                        label: 'Знакомства',
+                                        isSelected: currentIndex == 2,
+                                        onTap: () => _onNavigate(context, 2),
+                                      ),
+                                      _NavItem(
+                                        icon: Icons.chat_bubble_outline,
+                                        selectedIcon: Icons.chat_bubble,
+                                        label: 'Чаты',
+                                        isSelected: currentIndex == 3,
+                                        onTap: () => _onNavigate(context, 3),
+                                      ),
+                                      _NavItem(
+                                        icon: Icons.person_outline,
+                                        selectedIcon: Icons.person,
+                                        label: 'Профиль',
+                                        isSelected: currentIndex == 4,
+                                        onTap: () => _onNavigate(context, 4),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                          _NavItem(
-                            icon: Icons.library_music_outlined,
-                            selectedIcon: Icons.library_music,
-                            label: 'Плейлисты',
-                            isSelected: currentIndex == 1,
-                            onTap: () => _onNavigate(context, 1),
-                          ),
-                          _NavItem(
-                            icon: Icons.favorite_outline,
-                            selectedIcon: Icons.favorite,
-                            label: 'Знакомства',
-                            isSelected: currentIndex == 2,
-                            onTap: () => _onNavigate(context, 2),
-                          ),
-                          _NavItem(
-                            icon: Icons.chat_bubble_outline,
-                            selectedIcon: Icons.chat_bubble,
-                            label: 'Чаты',
-                            isSelected: currentIndex == 3,
-                            onTap: () => _onNavigate(context, 3),
-                          ),
-                          _NavItem(
-                            icon: Icons.person_outline,
-                            selectedIcon: Icons.person,
-                            label: 'Профиль',
-                            isSelected: currentIndex == 4,
-                            onTap: () => _onNavigate(context, 4),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+          if (launchState.gateActive && !launchState.dismissed)
+            HomeLaunchOverlay(
+              launchState: launchState,
+              onExitComplete: () {
+                ref.read(homeLaunchGateProvider.notifier).markDismissed();
+              },
+            ),
+        ],
       ),
     );
   }
