@@ -63,6 +63,13 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
   const _AppScrollBehavior();
 
   @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return kIsWeb
+        ? const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics())
+        : const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+  }
+
+  @override
   Set<PointerDeviceKind> get dragDevices => const {
         PointerDeviceKind.touch,
         PointerDeviceKind.mouse,

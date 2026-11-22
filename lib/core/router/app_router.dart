@@ -19,6 +19,19 @@ import '../services/music_preferences_service.dart';
 import '../presentation/main_scaffold.dart';
 import '../utils/web_actions.dart';
 
+CustomTransitionPage<void> _smoothTabPage(GoRouterState state, Widget child) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: const Duration(milliseconds: 190),
+    reverseTransitionDuration: const Duration(milliseconds: 150),
+    transitionsBuilder: (context, animation, _, page) {
+      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      return FadeTransition(opacity: curved, child: page);
+    },
+  );
+}
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   // ValueNotifier — простой способ уведомить GoRouter об изменении авторизации
   final authListenable = ValueNotifier<int>(0);
@@ -86,11 +99,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         routes: [
           GoRoute(
             path: '/home',
-            pageBuilder: (context, state) => const NoTransitionPage(child: HomeScreen()),
+            pageBuilder: (context, state) => _smoothTabPage(state, const HomeScreen()),
           ),
           GoRoute(
             path: '/playlists',
-            pageBuilder: (context, state) => const NoTransitionPage(child: PlaylistsScreen()),
+            pageBuilder: (context, state) => _smoothTabPage(state, const PlaylistsScreen()),
           ),
           GoRoute(
             path: '/search',
@@ -98,15 +111,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/discover',
-            pageBuilder: (context, state) => const NoTransitionPage(child: DiscoverScreen()),
+            pageBuilder: (context, state) => _smoothTabPage(state, const DiscoverScreen()),
           ),
           GoRoute(
             path: '/chats',
-            pageBuilder: (context, state) => const NoTransitionPage(child: ChatsListScreen()),
+            pageBuilder: (context, state) => _smoothTabPage(state, const ChatsListScreen()),
           ),
           GoRoute(
             path: '/profile',
-            pageBuilder: (context, state) => const NoTransitionPage(child: ProfileScreen()),
+            pageBuilder: (context, state) => _smoothTabPage(state, const ProfileScreen()),
           ),
           GoRoute(
             path: '/chat/:userId',

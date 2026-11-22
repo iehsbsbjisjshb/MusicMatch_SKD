@@ -4,7 +4,8 @@ html, body {
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #0A0A0F;
+  overscroll-behavior: none;
+  background-color: #060609;
   position: fixed;
   inset: 0px;
 }

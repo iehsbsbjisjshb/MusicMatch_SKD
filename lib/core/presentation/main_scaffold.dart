@@ -49,7 +49,7 @@ class MainScaffold extends ConsumerWidget {
         child: Column(
           children: [
             Expanded(child: child),
-            const MiniPlayerBar(),
+            const RepaintBoundary(child: MiniPlayerBar()),
             SafeArea(
               top: false,
               child: Padding(

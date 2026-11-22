@@ -6,7 +6,10 @@
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -28,6 +31,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   late final AnimationController _heroCtrl;
   late final AnimationController _waveCtrl;
+  double? _wheelTargetOffset;
 
   static const String _releasesUrl =
       'https://github.com/gribocek/MusicMatch/releases/latest';
@@ -58,11 +62,26 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   void _scrollToSection(GlobalKey key) {
     final ctx = key.currentContext;
     if (ctx == null) return;
+    _wheelTargetOffset = null;
     Scrollable.ensureVisible(
       ctx,
       duration: const Duration(milliseconds: 650),
       curve: Curves.easeOutCubic,
       alignment: 0.08,
+    );
+  }
+
+  void _onMouseWheelSignal(PointerScrollEvent event) {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    final base = _wheelTargetOffset ?? pos.pixels;
+    final next = (base + event.scrollDelta.dy * 1.15)
+        .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    _wheelTargetOffset = next;
+    _scrollCtrl.animateTo(
+      next,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -105,10 +124,29 @@ class _WelcomeScreenState extends State<WelcomeScreen>
               children: [
                 _buildTopBar(context, isDesktop),
                 Expanded(
-                  child: SingleChildScrollView(
-                    controller: _scrollCtrl,
-                    physics: const BouncingScrollPhysics(),
-                    child: Center(
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if ((n is ScrollStartNotification && n.dragDetails != null) ||
+                          n is ScrollEndNotification) {
+                        _wheelTargetOffset = null;
+                      }
+                      return false;
+                    },
+                    child: SingleChildScrollView(
+                      controller: _scrollCtrl,
+                      child: Listener(
+                        onPointerSignal: (event) {
+                          if (kIsWeb &&
+                              event is PointerScrollEvent &&
+                              event.kind == PointerDeviceKind.mouse &&
+                              event.scrollDelta.dy.abs() >= 20) {
+                            GestureBinding.instance.pointerSignalResolver.register(
+                              event,
+                              (_) => _onMouseWheelSignal(event),
+                            );
+                          }
+                        },
+                        child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 1120),
                         child: Padding(
@@ -174,6 +212,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                         ),
                       ),
                     ),
+                  ),
+                ),
                   ),
                 ),
               ],
@@ -1486,14 +1526,16 @@ class _AmbientOrb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            colors: [color, Colors.transparent],
+    return RepaintBoundary(
+      child: IgnorePointer(
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(
+              colors: [color, Colors.transparent],
+            ),
           ),
         ),
       ),
@@ -1533,9 +1575,9 @@ class _ScrollRevealLeftCardState extends State<_ScrollRevealLeftCard>
     super.initState();
     _anim = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 680),
+      duration: const Duration(milliseconds: 740),
     );
-    _curved = CurvedAnimation(parent: _anim, curve: Curves.easeOutCubic);
+    _curved = CurvedAnimation(parent: _anim, curve: Curves.easeOutQuart);
 
     widget.scrollController.addListener(_checkVisibility);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkVisibility());
@@ -1618,7 +1660,7 @@ class _ScrollRevealLeftCardState extends State<_ScrollRevealLeftCard>
 
         return Opacity(opacity: opacity, child: transformed);
       },
-      child: widget.child,
+      child: RepaintBoundary(child: widget.child),
     );
   }
 }

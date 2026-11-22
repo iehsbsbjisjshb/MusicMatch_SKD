@@ -115,5 +115,39 @@ class AppTheme {
       elevation: 10,
       insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 148),
     ),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: _SmoothPageTransitionsBuilder(),
+        TargetPlatform.iOS: _SmoothPageTransitionsBuilder(),
+        TargetPlatform.linux: _SmoothPageTransitionsBuilder(),
+        TargetPlatform.macOS: _SmoothPageTransitionsBuilder(),
+        TargetPlatform.windows: _SmoothPageTransitionsBuilder(),
+      },
+    ),
   );
+}
+
+class _SmoothPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _SmoothPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.025),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
 }
