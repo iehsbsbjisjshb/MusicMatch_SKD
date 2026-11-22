@@ -262,10 +262,12 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	var user models.User
 	var emailVerified int
+	var displayName, bio, avatarURL, bannerURL string
+	var bannerGrad int
 	err := db.DB.QueryRow(
-		"SELECT id, email, username, hashed_password, COALESCE(public_key, ''), COALESCE(email_verified, 1) FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
+		"SELECT id, email, username, hashed_password, COALESCE(public_key, ''), COALESCE(email_verified, 1), COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(banner_url, ''), COALESCE(banner_grad, 0) FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?) LIMIT 1",
 		identifier, identifier,
-	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.PublicKey, &emailVerified)
+	).Scan(&user.ID, &user.Email, &user.Username, &user.HashedPassword, &user.PublicKey, &emailVerified, &displayName, &bio, &avatarURL, &bannerURL, &bannerGrad)
 
 	if err == sql.ErrNoRows {
 		// Выполняем фиктивное сравнение bcrypt, чтобы время ответа не выдавало наличие аккаунта
@@ -318,6 +320,11 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		Username:    user.Username,
 		Email:       user.Email,
 		PublicKey:   user.PublicKey,
+		DisplayName: displayName,
+		Bio:         bio,
+		AvatarURL:   avatarURL,
+		BannerURL:   bannerURL,
+		BannerGrad:  bannerGrad,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -325,7 +332,7 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-// Получить себя: GET /auth/me
+// Получить / обновить профиль: GET, POST, PATCH, PUT /auth/me
 func MeHandler(w http.ResponseWriter, r *http.Request) {
 	var tokenStr string
 	authHeader := r.Header.Get("Authorization")
@@ -345,12 +352,59 @@ func MeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, _ := claims["sub"].(string)
+	if userID == "" {
+		sendJSONError(w, "Невалидный токен", http.StatusUnauthorized)
+		return
+	}
+
+	if r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodPut {
+		var req struct {
+			DisplayName *string `json:"display_name"`
+			Bio         *string `json:"bio"`
+			AvatarURL   *string `json:"avatar_url"`
+			BannerURL   *string `json:"banner_url"`
+			BannerGrad  *int    `json:"banner_grad"`
+		}
+		if err := decodeJSONLimited(w, r, &req, 6*1024*1024); err != nil {
+			sendJSONError(w, "Неверный JSON или слишком большое изображение", http.StatusBadRequest)
+			return
+		}
+		if req.DisplayName != nil {
+			dn := strings.TrimSpace(*req.DisplayName)
+			if len([]rune(dn)) > 64 {
+				dn = string([]rune(dn)[:64])
+			}
+			_, _ = db.DB.Exec("UPDATE users SET display_name = ? WHERE id = ?", dn, userID)
+		}
+		if req.Bio != nil {
+			b := strings.TrimSpace(*req.Bio)
+			if len([]rune(b)) > 240 {
+				b = string([]rune(b)[:240])
+			}
+			_, _ = db.DB.Exec("UPDATE users SET bio = ? WHERE id = ?", b, userID)
+			_, _ = db.DB.Exec("UPDATE user_profiles SET bio = ? WHERE user_id = ?", b, userID)
+		}
+		if req.AvatarURL != nil {
+			av := strings.TrimSpace(*req.AvatarURL)
+			_, _ = db.DB.Exec("UPDATE users SET avatar_url = ? WHERE id = ?", av, userID)
+			_, _ = db.DB.Exec("UPDATE user_profiles SET avatar_url = ? WHERE user_id = ?", av, userID)
+		}
+		if req.BannerURL != nil {
+			bn := strings.TrimSpace(*req.BannerURL)
+			_, _ = db.DB.Exec("UPDATE users SET banner_url = ? WHERE id = ?", bn, userID)
+		}
+		if req.BannerGrad != nil {
+			_, _ = db.DB.Exec("UPDATE users SET banner_grad = ? WHERE id = ?", *req.BannerGrad, userID)
+		}
+	}
 
 	var user models.User
+	var displayName, bio, avatarURL, bannerURL string
+	var bannerGrad int
 	err = db.DB.QueryRow(
-		"SELECT id, email, username FROM users WHERE id = ? LIMIT 1",
+		"SELECT id, email, username, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(banner_url, ''), COALESCE(banner_grad, 0) FROM users WHERE id = ? LIMIT 1",
 		userID,
-	).Scan(&user.ID, &user.Email, &user.Username)
+	).Scan(&user.ID, &user.Email, &user.Username, &displayName, &bio, &avatarURL, &bannerURL, &bannerGrad)
 
 	if err != nil {
 		sendJSONError(w, "Пользователь не найден", http.StatusNotFound)
@@ -358,10 +412,15 @@ func MeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
-		"user_id":  user.ID,
-		"username": user.Username,
-		"email":    user.Email,
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"user_id":      user.ID,
+		"username":     user.Username,
+		"email":        user.Email,
+		"display_name": displayName,
+		"bio":          bio,
+		"avatar_url":   avatarURL,
+		"banner_url":   bannerURL,
+		"banner_grad":  bannerGrad,
 	})
 }
 

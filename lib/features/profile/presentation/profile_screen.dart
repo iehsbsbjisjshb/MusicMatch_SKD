@@ -38,6 +38,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   Uint8List? _avatarBytes;
   Uint8List? _bannerBytes;
   int _bannerGradientIndex = 0;
+  bool _hasUnsavedChanges = false;
+  bool _savingProfile = false;
+  String? _pendingAvatarDataUri;
+  String? _pendingBannerDataUri;
 
   static const List<List<Color>> _bannerGradients = [
     [Color(0xFF6B38FF), Color(0xFF0099CC), Color(0xFF14B866)],
@@ -55,10 +59,55 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
       duration: const Duration(milliseconds: 520),
     )..forward();
     _loadMediaFromPrefs();
+    _syncProfileFromServer();
     _loadMusicPrefs();
   }
 
+  Uint8List? _decodeDataUri(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('data:image')) {
+      final comma = trimmed.indexOf(',');
+      if (comma != -1) {
+        try {
+          return base64Decode(trimmed.substring(comma + 1));
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+    try {
+      return base64Decode(trimmed);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _syncProfileFromServer() async {
+    final user = ref.read(authUserProvider);
+    if (user == null || user.token.isEmpty) return;
+    final refreshed = await ref.read(authServiceProvider).refreshMe(user.token);
+    if (!mounted || refreshed == null) return;
+    ref.read(authUserProvider.notifier).state = refreshed;
+    _applyUserMedia(refreshed);
+  }
+
+  void _applyUserMedia(AuthUser user) {
+    final av = _decodeDataUri(user.avatarUrl);
+    final bn = _decodeDataUri(user.bannerUrl);
+    setState(() {
+      if (av != null) _avatarBytes = av;
+      if (bn != null) _bannerBytes = bn;
+      _bannerGradientIndex =
+          user.bannerGrad.clamp(0, _bannerGradients.length - 1);
+    });
+  }
+
   void _loadMediaFromPrefs() {
+    final user = ref.read(authUserProvider);
+    if (user != null) {
+      _applyUserMedia(user);
+    }
     if (!Hive.isBoxOpen('user_prefs')) return;
     final box = Hive.box('user_prefs');
     final avatarB64 = box.get('profile_avatar_b64') as String?;
@@ -66,18 +115,29 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     final gradIdx = box.get('profile_banner_grad', defaultValue: 0) as int;
 
     setState(() {
-      _bannerGradientIndex = gradIdx.clamp(0, _bannerGradients.length - 1);
-      if (avatarB64 != null && avatarB64.isNotEmpty) {
-        try {
-          _avatarBytes = base64Decode(avatarB64);
-        } catch (_) {}
+      if (user == null || user.bannerGrad == 0) {
+        _bannerGradientIndex = gradIdx.clamp(0, _bannerGradients.length - 1);
       }
-      if (bannerB64 != null && bannerB64.isNotEmpty) {
-        try {
-          _bannerBytes = base64Decode(bannerB64);
-        } catch (_) {}
+      if (_avatarBytes == null && avatarB64 != null && avatarB64.isNotEmpty) {
+        _avatarBytes = _decodeDataUri(avatarB64);
+      }
+      if (_bannerBytes == null && bannerB64 != null && bannerB64.isNotEmpty) {
+        _bannerBytes = _decodeDataUri(bannerB64);
       }
     });
+  }
+
+  String _mimeForExt(String? ext) {
+    switch ((ext ?? '').toLowerCase()) {
+      case 'png':
+        return 'image/png';
+      case 'webp':
+        return 'image/webp';
+      case 'gif':
+        return 'image/gif';
+      default:
+        return 'image/jpeg';
+    }
   }
 
   Future<void> _pickImage({required bool isBanner}) async {
@@ -90,34 +150,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
       final file = result.files.first;
       final bytes = file.bytes;
       if (bytes == null || bytes.isEmpty) return;
-      if (bytes.length > 3 * 1024 * 1024) {
+      if (bytes.length > 2 * 1024 * 1024) {
         if (mounted) {
           AppToast.show(
             context,
-            'Выберите изображение размером до 3 МБ',
+            'Выберите изображение размером до 2 МБ',
             type: AppToastType.info,
           );
         }
         return;
       }
 
-      final b64 = base64Encode(bytes);
-      if (Hive.isBoxOpen('user_prefs')) {
-        await Hive.box('user_prefs')
-            .put(isBanner ? 'profile_banner_b64' : 'profile_avatar_b64', b64);
-      }
+      final mime = _mimeForExt(file.extension);
+      final dataUri = 'data:$mime;base64,${base64Encode(bytes)}';
       if (mounted) {
         setState(() {
           if (isBanner) {
             _bannerBytes = bytes;
+            _pendingBannerDataUri = dataUri;
           } else {
             _avatarBytes = bytes;
+            _pendingAvatarDataUri = dataUri;
           }
+          _hasUnsavedChanges = true;
         });
-        AppToast.success(
-          context,
-          isBanner ? 'Баннер профиля обновлён' : 'Фото профиля обновлено',
-        );
       }
     } catch (_) {
       if (mounted) {
@@ -130,33 +186,80 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     }
   }
 
-  Future<void> _clearImage({required bool isBanner}) async {
-    if (Hive.isBoxOpen('user_prefs')) {
-      await Hive.box('user_prefs')
-          .delete(isBanner ? 'profile_banner_b64' : 'profile_avatar_b64');
-    }
-    if (mounted) {
-      setState(() {
-        if (isBanner) {
-          _bannerBytes = null;
-        } else {
-          _avatarBytes = null;
-        }
-      });
-    }
+  void _clearImage({required bool isBanner}) {
+    setState(() {
+      if (isBanner) {
+        _bannerBytes = null;
+        _pendingBannerDataUri = '';
+      } else {
+        _avatarBytes = null;
+        _pendingAvatarDataUri = '';
+      }
+      _hasUnsavedChanges = true;
+    });
   }
 
-  Future<void> _selectBannerGradient(int idx) async {
-    if (Hive.isBoxOpen('user_prefs')) {
-      final box = Hive.box('user_prefs');
-      await box.delete('profile_banner_b64');
-      await box.put('profile_banner_grad', idx);
-    }
-    if (mounted) {
-      setState(() {
-        _bannerBytes = null;
-        _bannerGradientIndex = idx;
-      });
+  void _selectBannerGradient(int idx) {
+    setState(() {
+      _bannerBytes = null;
+      _pendingBannerDataUri = '';
+      _bannerGradientIndex = idx;
+      _hasUnsavedChanges = true;
+    });
+  }
+
+  Future<void> _saveProfileChanges({
+    String? displayName,
+    String? bio,
+  }) async {
+    final user = ref.read(authUserProvider);
+    if (user == null || _savingProfile) return;
+
+    setState(() => _savingProfile = true);
+    try {
+      final nextName = displayName ?? user.displayName;
+      final nextBio = bio ?? user.bio;
+      final nextAvatar = _pendingAvatarDataUri ?? user.avatarUrl;
+      final nextBanner = _pendingBannerDataUri ?? user.bannerUrl;
+
+      if (Hive.isBoxOpen('user_prefs')) {
+        final box = Hive.box('user_prefs');
+        await box.put('profile_banner_grad', _bannerGradientIndex);
+        if (_pendingAvatarDataUri != null) {
+          await box.put('profile_avatar_b64', _pendingAvatarDataUri);
+        }
+        if (_pendingBannerDataUri != null) {
+          await box.put('profile_banner_b64', _pendingBannerDataUri);
+        }
+      }
+
+      final updated = await ref.read(authServiceProvider).updateProfile(
+            token: user.token,
+            displayName: nextName,
+            bio: nextBio,
+            avatarUrl: nextAvatar,
+            bannerUrl: nextBanner,
+            bannerGrad: _bannerGradientIndex,
+          );
+      ref.read(authUserProvider.notifier).state = updated;
+      if (mounted) {
+        setState(() {
+          _hasUnsavedChanges = false;
+          _pendingAvatarDataUri = null;
+          _pendingBannerDataUri = null;
+        });
+        AppToast.success(context, 'Изменения профиля сохранены для всех!');
+      }
+    } catch (e) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          type: AppToastType.info,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingProfile = false);
     }
   }
 
@@ -255,7 +358,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                   children: [
                     OutlinedButton.icon(
                       onPressed: () async {
-                        Navigator.pop(ctx, false);
                         await _pickImage(isBanner: false);
                       },
                       style: OutlinedButton.styleFrom(
@@ -269,7 +371,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                     ),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        Navigator.pop(ctx, false);
                         await _pickImage(isBanner: true);
                       },
                       style: OutlinedButton.styleFrom(
@@ -283,9 +384,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                     ),
                     if (_avatarBytes != null)
                       TextButton(
-                        onPressed: () async {
-                          Navigator.pop(ctx, false);
-                          await _clearImage(isBanner: false);
+                        onPressed: () {
+                          _clearImage(isBanner: false);
                         },
                         child: const Text(
                           'Убрать фото',
@@ -309,7 +409,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                       GestureDetector(
                         onTap: () {
                           _selectBannerGradient(i);
-                          Navigator.pop(ctx, false);
                         },
                         child: Container(
                           width: 22,
@@ -398,7 +497,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                         ),
                       ),
                       onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('Сохранить'),
+                      child: const Text('Сохранить изменения'),
                     ),
                   ],
                 ),
@@ -410,20 +509,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     );
 
     if (saved == true && user != null) {
-      final nextName = nameCtrl.text.trim();
-      final nextBio = bioCtrl.text.trim();
-      if (Hive.isBoxOpen('user_prefs')) {
-        final box = Hive.box('user_prefs');
-        await box.put('display_name', nextName);
-        await box.put('bio', nextBio);
-      }
-      ref.read(authUserProvider.notifier).state = user.copyWith(
-        displayName: nextName,
-        bio: nextBio,
+      await _saveProfileChanges(
+        displayName: nameCtrl.text.trim(),
+        bio: bioCtrl.text.trim(),
       );
-      if (mounted) {
-        AppToast.success(context, 'Профиль обновлён');
-      }
     }
     nameCtrl.dispose();
     bioCtrl.dispose();
@@ -485,6 +574,70 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                     email: email,
                     isOnline: chatState.isConnected,
                   ),
+                ),
+
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: _hasUnsavedChanges
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 46,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Color(0xFF7C4DFF),
+                                    Color(0xFF00C2FF),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF00C2FF)
+                                        .withValues(alpha: 0.25),
+                                    blurRadius: 14,
+                                  ),
+                                ],
+                              ),
+                              child: ElevatedButton.icon(
+                                onPressed: _savingProfile
+                                    ? null
+                                    : () => _saveProfileChanges(),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.transparent,
+                                  shadowColor: Colors.transparent,
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                icon: _savingProfile
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.check_rounded, size: 18),
+                                label: Text(
+                                  _savingProfile
+                                      ? 'Сохраняем...'
+                                      : 'Сохранить изменения профиля',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
 
                 const SizedBox(height: 14),

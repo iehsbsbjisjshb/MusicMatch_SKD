@@ -37,6 +37,8 @@ class AuthUser {
   final String displayName;
   final String avatarUrl;
   final String bio;
+  final String bannerUrl;
+  final int bannerGrad;
   final bool requiresVerification;
 
   const AuthUser({
@@ -47,6 +49,8 @@ class AuthUser {
     this.displayName = '',
     this.avatarUrl = '',
     this.bio = '',
+    this.bannerUrl = '',
+    this.bannerGrad = 0,
     this.requiresVerification = false,
   });
 
@@ -61,6 +65,8 @@ class AuthUser {
     String? displayName,
     String? avatarUrl,
     String? bio,
+    String? bannerUrl,
+    int? bannerGrad,
   }) {
     return AuthUser(
       userId: userId ?? this.userId,
@@ -70,6 +76,8 @@ class AuthUser {
       displayName: displayName ?? this.displayName,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       bio: bio ?? this.bio,
+      bannerUrl: bannerUrl ?? this.bannerUrl,
+      bannerGrad: bannerGrad ?? this.bannerGrad,
     );
   }
 }
@@ -224,9 +232,62 @@ class AuthService {
     }
   }
 
+  Future<AuthUser?> refreshMe(String token) async {
+    if (token.isEmpty) return null;
+    try {
+      final resp = await _dio.get(
+        '/auth/me',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      return _save(resp.data);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<AuthUser> updateProfile({
+    required String token,
+    String? displayName,
+    String? bio,
+    String? avatarUrl,
+    String? bannerUrl,
+    int? bannerGrad,
+  }) async {
+    try {
+      final body = <String, dynamic>{};
+      if (displayName != null) body['display_name'] = displayName;
+      if (bio != null) body['bio'] = bio;
+      if (avatarUrl != null) body['avatar_url'] = avatarUrl;
+      if (bannerUrl != null) body['banner_url'] = bannerUrl;
+      if (bannerGrad != null) body['banner_grad'] = bannerGrad;
+
+      final resp = await _dio.post(
+        '/auth/me',
+        data: body,
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      return _save(resp.data);
+    } on DioException catch (e) {
+      throw Exception(
+        _extractDioError(e, fallback: 'Не удалось сохранить профиль на сервере'),
+      );
+    }
+  }
+
   void logout() {
     final box = Hive.box('user_prefs');
-    box.deleteAll(['token', 'user_id', 'username', 'email', 'my_user_id']);
+    box.deleteAll([
+      'token',
+      'user_id',
+      'username',
+      'email',
+      'my_user_id',
+      'display_name',
+      'avatar_url',
+      'bio',
+      'banner_url',
+      'banner_grad',
+    ]);
     if (Hive.isBoxOpen('chat_messages')) {
       Hive.box('chat_messages').clear();
     }
@@ -244,6 +305,8 @@ class AuthService {
       displayName: box.get('display_name') as String? ?? '',
       avatarUrl: box.get('avatar_url') as String? ?? '',
       bio: box.get('bio') as String? ?? '',
+      bannerUrl: box.get('banner_url') as String? ?? '',
+      bannerGrad: (box.get('banner_grad') as int?) ?? 0,
     );
   }
 
@@ -267,9 +330,21 @@ class AuthService {
     final userId = data['user_id']?.toString() ?? box.get('user_id') as String? ?? '';
     final username = data['username']?.toString() ?? box.get('username') as String? ?? '';
     final email = data['email']?.toString() ?? box.get('email') as String? ?? '';
-    final displayName = data['display_name']?.toString() ?? box.get('display_name') as String? ?? '';
-    final avatarUrl = data['avatar_url']?.toString() ?? box.get('avatar_url') as String? ?? '';
-    final bio = data['bio']?.toString() ?? box.get('bio') as String? ?? '';
+    final displayName = data.containsKey('display_name')
+        ? (data['display_name']?.toString() ?? '')
+        : (box.get('display_name') as String? ?? '');
+    final avatarUrl = data.containsKey('avatar_url')
+        ? (data['avatar_url']?.toString() ?? '')
+        : (box.get('avatar_url') as String? ?? '');
+    final bio = data.containsKey('bio')
+        ? (data['bio']?.toString() ?? '')
+        : (box.get('bio') as String? ?? '');
+    final bannerUrl = data.containsKey('banner_url')
+        ? (data['banner_url']?.toString() ?? '')
+        : (box.get('banner_url') as String? ?? '');
+    final bannerGrad = data.containsKey('banner_grad')
+        ? (int.tryParse(data['banner_grad']?.toString() ?? '') ?? 0)
+        : ((box.get('banner_grad') as int?) ?? 0);
 
     box.put('token', token);
     box.put('user_id', userId);
@@ -278,6 +353,8 @@ class AuthService {
     box.put('display_name', displayName);
     box.put('avatar_url', avatarUrl);
     box.put('bio', bio);
+    box.put('banner_url', bannerUrl);
+    box.put('banner_grad', bannerGrad);
     // Сохраняем user_id как my_user_id для WebSocket чата
     box.put('my_user_id', userId);
     return AuthUser(
@@ -288,6 +365,8 @@ class AuthService {
       displayName: displayName,
       avatarUrl: avatarUrl,
       bio: bio,
+      bannerUrl: bannerUrl,
+      bannerGrad: bannerGrad,
     );
   }
 }

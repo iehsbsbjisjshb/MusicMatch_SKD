@@ -197,22 +197,35 @@ func loadUserMusicProfile(userID string) models.UserMusicProfile {
 		return p
 	}
 
-	var username, displayName, userAvatar string
-	_ = db.DB.QueryRow("SELECT username, COALESCE(display_name, username), COALESCE(avatar_url, '') FROM users WHERE id = ?", userID).Scan(&username, &displayName, &userAvatar)
+	var username, displayName, userAvatar, userBio, bannerURL string
+	var bannerGrad int
+	_ = db.DB.QueryRow(
+		"SELECT username, COALESCE(NULLIF(display_name, ''), username), COALESCE(avatar_url, ''), COALESCE(bio, ''), COALESCE(banner_url, ''), COALESCE(banner_grad, 0) FROM users WHERE id = ?",
+		userID,
+	).Scan(&username, &displayName, &userAvatar, &userBio, &bannerURL, &bannerGrad)
 	p.Username = username
 	p.DisplayName = displayName
 	p.AvatarURL = userAvatar
+	p.Bio = userBio
+	p.BannerURL = bannerURL
+	p.BannerGrad = bannerGrad
 
-	var genresJSON, artistsJSON, tracksJSON, photosJSON, gender, targetGender, goal string
+	var genresJSON, artistsJSON, tracksJSON, photosJSON, gender, targetGender, goal, profBio, profAvatar string
 	var isActiveInt int
 	err := db.DB.QueryRow(`
-		SELECT age, city, bio, avatar_url, gender, target_gender, goal, photos_json, genres_json, artists_json, tracks_json, is_active
+		SELECT age, city, COALESCE(bio, ''), COALESCE(avatar_url, ''), gender, target_gender, goal, photos_json, genres_json, artists_json, tracks_json, is_active
 		FROM user_profiles WHERE user_id = ?
-	`, userID).Scan(&p.Age, &p.City, &p.Bio, &p.AvatarURL, &gender, &targetGender, &goal, &photosJSON, &genresJSON, &artistsJSON, &tracksJSON, &isActiveInt)
+	`, userID).Scan(&p.Age, &p.City, &profBio, &profAvatar, &gender, &targetGender, &goal, &photosJSON, &genresJSON, &artistsJSON, &tracksJSON, &isActiveInt)
 	if err == nil {
 		p.HasProfile = true
 		p.Gender = gender
 		p.TargetGender = targetGender
+		if strings.TrimSpace(profBio) != "" {
+			p.Bio = profBio
+		}
+		if strings.TrimSpace(profAvatar) != "" && p.AvatarURL == "" {
+			p.AvatarURL = profAvatar
+		}
 		if goal != "" {
 			p.Goal = goal
 		}
@@ -221,9 +234,6 @@ func loadUserMusicProfile(userID string) models.UserMusicProfile {
 		_ = json.Unmarshal([]byte(genresJSON), &p.Genres)
 		_ = json.Unmarshal([]byte(artistsJSON), &p.Artists)
 		_ = json.Unmarshal([]byte(tracksJSON), &p.Tracks)
-		if p.AvatarURL == "" {
-			p.AvatarURL = userAvatar
-		}
 	}
 	return p
 }
@@ -265,6 +275,8 @@ func MatchProfileHandler(w http.ResponseWriter, r *http.Request) {
 			"target_gender":  targetProf.TargetGender,
 			"goal":           targetProf.Goal,
 			"avatar_url":     targetProf.AvatarURL,
+			"banner_url":     targetProf.BannerURL,
+			"banner_grad":    targetProf.BannerGrad,
 			"photos":         targetProf.Photos,
 			"genres":         targetProf.Genres,
 			"artists":        targetProf.Artists,

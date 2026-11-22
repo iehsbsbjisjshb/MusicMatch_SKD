@@ -31,6 +31,31 @@ Future<void> showPeerProfileSheet(
   );
 }
 
+ImageProvider? _resolvePeerImageProvider(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  if (trimmed.startsWith('data:image')) {
+    final comma = trimmed.indexOf(',');
+    if (comma != -1) {
+      try {
+        final bytes = base64Decode(trimmed.substring(comma + 1));
+        return MemoryImage(bytes);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+  return CachedNetworkImageProvider(trimmed);
+}
+
+const List<List<Color>> _peerBannerGradients = [
+  [Color(0xFF6B38FF), Color(0xFF0099CC), Color(0xFF14B866)],
+  [Color(0xFF7C4DFF), Color(0xFFFF4D9D), Color(0xFFFF8A65)],
+  [Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364)],
+  [Color(0xFF1DB954), Color(0xFF00C2FF), Color(0xFF191414)],
+  [Color(0xFF4A00E0), Color(0xFF8E2DE2), Color(0xFF120C2B)],
+];
+
 class _PeerProfileModalBody extends ConsumerStatefulWidget {
   final String userId;
   final String fallbackName;
@@ -88,6 +113,10 @@ class _PeerProfileModalBodyState extends ConsumerState<_PeerProfileModalBody> {
     final goal = p['goal']?.toString() ?? '';
     final bio = p['bio']?.toString() ?? '';
     final avatarUrl = p['avatar_url']?.toString() ?? '';
+    final bannerUrl = p['banner_url']?.toString() ?? '';
+    final bannerGrad =
+        (int.tryParse(p['banner_grad']?.toString() ?? '') ?? 0)
+            .clamp(0, _peerBannerGradients.length - 1);
     final photos = (p['photos'] as List?)
             ?.map((e) => e.toString())
             .where((e) => e.isNotEmpty)
@@ -102,7 +131,11 @@ class _PeerProfileModalBodyState extends ConsumerState<_PeerProfileModalBody> {
         (p['common_artists'] as List?)?.map((e) => e.toString()).toList() ?? [];
     final matchScore = double.tryParse(p['match_score']?.toString() ?? '') ?? 0;
     final isOnline = p['is_online'] == true;
-    final heroPhoto = photos.isNotEmpty ? photos.first : avatarUrl;
+    final heroPhoto = avatarUrl.isNotEmpty
+        ? avatarUrl
+        : (photos.isNotEmpty ? photos.first : '');
+    final avatarProvider = _resolvePeerImageProvider(heroPhoto);
+    final bannerProvider = _resolvePeerImageProvider(bannerUrl);
 
     return SingleChildScrollView(
       controller: widget.scrollController,
@@ -129,15 +162,34 @@ class _PeerProfileModalBodyState extends ConsumerState<_PeerProfileModalBody> {
               ),
             )
           else ...[
+            if (bannerProvider != null || bannerGrad > 0)
+              Container(
+                height: 96,
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  gradient: bannerProvider == null
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: _peerBannerGradients[bannerGrad],
+                        )
+                      : null,
+                  image: bannerProvider != null
+                      ? DecorationImage(
+                          image: bannerProvider,
+                          fit: BoxFit.cover,
+                        )
+                      : null,
+                ),
+              ),
             Row(
               children: [
                 CircleAvatar(
                   radius: 34,
                   backgroundColor: const Color(0xFF7C4DFF),
-                  backgroundImage: heroPhoto.isNotEmpty
-                      ? CachedNetworkImageProvider(heroPhoto)
-                      : null,
-                  child: heroPhoto.isEmpty
+                  backgroundImage: avatarProvider,
+                  child: avatarProvider == null
                       ? Text(
                           displayName.isNotEmpty
                               ? displayName[0].toUpperCase()

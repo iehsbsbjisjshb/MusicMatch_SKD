@@ -35,6 +35,11 @@ type AuthResponse struct {
 	Email                string `json:"email"`
 	PublicKey            string `json:"public_key,omitempty"`
 	RequiresVerification bool   `json:"requires_verification,omitempty"`
+	DisplayName          string `json:"display_name,omitempty"`
+	Bio                  string `json:"bio,omitempty"`
+	AvatarURL            string `json:"avatar_url,omitempty"`
+	BannerURL            string `json:"banner_url,omitempty"`
+	BannerGrad           int    `json:"banner_grad,omitempty"`
 }
 
 type VerifyEmailRequest struct {
@@ -113,6 +118,8 @@ type UserMusicProfile struct {
 	Bio          string   `json:"bio,omitempty"`
 	Goal         string   `json:"goal,omitempty"`
 	AvatarURL    string   `json:"avatar_url,omitempty"`
+	BannerURL    string   `json:"banner_url,omitempty"`
+	BannerGrad   int      `json:"banner_grad,omitempty"`
 	Photos       []string `json:"photos,omitempty"`
 	Genres       []string `json:"genres"`
 	Artists      []string `json:"artists"`

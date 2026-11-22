@@ -256,6 +256,15 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 1")
 	}
 
+	// Миграция: био, баннер и градиент баннера на users для единого профиля
+	var hasUserBanner int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='banner_url'").Scan(&hasUserBanner)
+	if hasUserBanner == 0 {
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''")
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN banner_url TEXT DEFAULT ''")
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN banner_grad INTEGER DEFAULT 0")
+	}
+
 	// Очистка возможных мок-данных из swipes
 	_, _ = DB.Exec("DELETE FROM swipes WHERE target_id LIKE 'mock_%' OR user_id LIKE 'mock_%'")
 
