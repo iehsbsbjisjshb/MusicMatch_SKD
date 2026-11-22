@@ -1,0 +1,90 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:musicmatch/features/auth/screens/login_screen.dart';
+
+Widget _buildTestApp({int initialTab = 0}) {
+  return ProviderScope(
+    child: MaterialApp(
+      home: LoginScreen(initialTab: initialTab),
+    ),
+  );
+}
+
+void main() {
+  testWidgets('LoginScreen renders on desktop and switches to Register tab',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(_buildTestApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    expect(find.text('MusicMatch'), findsOneWidget);
+    expect(find.text('Войти'), findsWidgets);
+    expect(find.text('Забыли пароль?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Регистрация'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Создать аккаунт'), findsOneWidget);
+    expect(find.text('Ввести код подтверждения почты'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('LoginScreen renders on mobile 375x812 without overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(_buildTestApp(initialTab: 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    expect(find.text('Создать аккаунт'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Ввести код подтверждения почты'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Подтверждение почты'), findsOneWidget);
+    expect(find.text('Подтвердить'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Forgot password modal opens and advances to 6-digit code step',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(_buildTestApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    await tester.tap(find.text('Забыли пароль?'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Восстановление пароля'), findsOneWidget);
+    expect(find.text('Отправить код'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Ваш Email'),
+      'test@musicmatch.app',
+    );
+    await tester.tap(find.text('Отправить код'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Сбросить пароль'), findsOneWidget);
+    expect(find.text('Новый пароль (мин. 6 символов)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

@@ -1,18 +1,13 @@
-// ============================================================
-// ЭКРАН ВХОДА / РЕГИСТРАЦИИ
-// ============================================================
+import 'dart:async';
+import 'dart:math' as math;
 
-import 'dart:convert';
-
-import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/services/auth_service.dart';
-import '../../../core/services/music_preferences_service.dart';
-import '../../../core/presentation/liquid_glass.dart';
+import 'package:musicmatch/core/services/auth_service.dart';
+import 'package:musicmatch/core/services/music_preferences_service.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   final int initialTab;
@@ -24,14 +19,19 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabs;
+    with TickerProviderStateMixin {
+  late int _activeTab;
+  late final AnimationController _auroraCtrl;
+  late final AnimationController _entranceCtrl;
+  late final AnimationController _pulseCtrl;
+
   final _loginEmail = TextEditingController();
   final _loginPass = TextEditingController();
   final _regEmail = TextEditingController();
   final _regName = TextEditingController();
   final _regPass = TextEditingController();
   final _regPass2 = TextEditingController();
+
   bool _loading = false;
   bool _obscure = true;
   String? _error;
@@ -39,54 +39,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(
-      length: 2,
+    _activeTab = widget.initialTab.clamp(0, 1);
+
+    _auroraCtrl = AnimationController(
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 1),
-    );
-    _tabs.addListener(() => setState(() => _error = null));
+      duration: const Duration(seconds: 12),
+    )..repeat(reverse: true);
+
+    _entranceCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 680),
+    )..forward();
+
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    )..repeat(reverse: true);
   }
 
   @override
   void didUpdateWidget(covariant LoginScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      _tabs.animateTo(widget.initialTab.clamp(0, 1));
+      setState(() {
+        _activeTab = widget.initialTab.clamp(0, 1);
+        _error = null;
+      });
     }
   }
 
   @override
   void dispose() {
-    _tabs.dispose();
-    for (final c in [_loginEmail, _loginPass, _regEmail, _regName, _regPass, _regPass2]) {
-      c.dispose();
-    }
+    _auroraCtrl.dispose();
+    _entranceCtrl.dispose();
+    _pulseCtrl.dispose();
+    _loginEmail.dispose();
+    _loginPass.dispose();
+    _regEmail.dispose();
+    _regName.dispose();
+    _regPass.dispose();
+    _regPass2.dispose();
     super.dispose();
   }
 
-  String _getErrorMessage(dynamic data) {
-    if (data is Map && data['detail'] != null) {
-      return data['detail'].toString();
-    }
-    if (data is String && data.isNotEmpty) {
-      try {
-        final decoded = json.decode(data);
-        if (decoded is Map && decoded['detail'] != null) {
-          return decoded['detail'].toString();
-        }
-      } catch (_) {}
-      return data;
-    }
-    return 'Ошибка соединения с сервером';
+  void _switchTab(int index) {
+    if (_activeTab == index) return;
+    setState(() {
+      _activeTab = index;
+      _error = null;
+    });
   }
 
   Future<void> _doLogin() async {
-    setState(() { _loading = true; _error = null; });
+    if (_loginEmail.text.trim().isEmpty || _loginPass.text.isEmpty) {
+      setState(() => _error = 'Введите email или юзернейм и пароль');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final user = await ref.read(authServiceProvider).login(
-        email: _loginEmail.text.trim(),
-        password: _loginPass.text,
-      );
+            email: _loginEmail.text.trim(),
+            password: _loginPass.text,
+          );
       final needsOnboarding = await ref
           .read(musicPreferencesServiceProvider)
           .needsOnboarding(userId: user.userId, token: user.token);
@@ -96,332 +113,532 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       if (mounted) {
         context.go(needsOnboarding ? '/taste-onboarding' : '/home');
       }
-    } on DioException catch (e) {
-      setState(() => _error = _getErrorMessage(e.response?.data));
     } catch (e) {
-      setState(() => _error = 'Ошибка входа: $e');
+      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _doRegister() async {
-    final cleanEmail = _regEmail.text.trim().toLowerCase();
-    if (cleanEmail.isEmpty) {
-      setState(() => _error = 'Введите email адрес');
-      return;
-    }
-    if (!RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$').hasMatch(cleanEmail)) {
-      setState(() => _error = 'Введите корректный email адрес');
-      return;
-    }
-    final cleanUsername = _regName.text.trim().replaceAll('@', '');
-    if (cleanUsername.length < 3 || cleanUsername.length > 20) {
-      setState(() => _error = 'Юзернейм должен быть от 3 до 20 символов');
-      return;
-    }
-    if (!RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(cleanUsername)) {
-      setState(() => _error = 'Юзернейм может содержать только латинские буквы, цифры и _');
-      return;
-    }
-    if (RegExp(r'^[0-9]+$').hasMatch(cleanUsername)) {
-      setState(() => _error = 'Юзернейм должен содержать хотя бы одну букву');
-      return;
-    }
-    if (_regPass.text.length < 6) {
-      setState(() => _error = 'Пароль должен быть не менее 6 символов');
-      return;
-    }
-    if (_regPass.text.toLowerCase() == cleanUsername.toLowerCase()) {
-      setState(() => _error = 'Пароль не должен совпадать с юзернеймом');
+    final email = _regEmail.text.trim();
+    final name = _regName.text.trim();
+    if (email.isEmpty || name.isEmpty || _regPass.text.isEmpty) {
+      setState(() => _error = 'Заполните все поля для регистрации');
       return;
     }
     if (_regPass.text != _regPass2.text) {
       setState(() => _error = 'Пароли не совпадают');
       return;
     }
-    setState(() { _loading = true; _error = null; });
+    if (_regPass.text.length < 6) {
+      setState(() => _error = 'Пароль должен быть не короче 6 символов');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final user = await ref.read(authServiceProvider).register(
-        email: cleanEmail,
-        username: cleanUsername,
-        password: _regPass.text,
-      );
+            email: email,
+            username: name,
+            password: _regPass.text,
+          );
       ref.read(needsTasteOnboardingProvider.notifier).state = true;
       ref.read(forcedLogoutReasonProvider.notifier).state = null;
       ref.read(authUserProvider.notifier).state = user;
-      if (mounted) context.go('/taste-onboarding');
-    } on DioException catch (e) {
-      setState(() => _error = _getErrorMessage(e.response?.data));
+      if (mounted) {
+        context.go('/taste-onboarding');
+      }
     } catch (e) {
-      setState(() => _error = 'Ошибка регистрации: $e');
+      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
+  Future<void> _showForgotPasswordDialog() async {
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Восстановление пароля',
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      transitionDuration: const Duration(milliseconds: 300),
+      pageBuilder: (ctx, anim, secAnim) {
+        return _ForgotPasswordDialog(
+          initialEmail: _loginEmail.text.trim(),
+        );
+      },
+      transitionBuilder: (ctx, anim, secAnim, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
+        return FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showEmailVerificationDialog({String initialEmail = ''}) async {
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Подтверждение почты',
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      transitionDuration: const Duration(milliseconds: 300),
+      pageBuilder: (ctx, anim, secAnim) {
+        return _EmailVerificationDialog(
+          email: initialEmail.isNotEmpty
+              ? initialEmail
+              : _regEmail.text.trim().isNotEmpty
+                  ? _regEmail.text.trim()
+                  : 'user@example.com',
+        );
+      },
+      transitionBuilder: (ctx, anim, secAnim, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
+        return FadeTransition(
+          opacity: anim,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final forcedReason = ref.watch(forcedLogoutReasonProvider);
+    final isWide = MediaQuery.sizeOf(context).width >= 640;
+
     return Scaffold(
-      backgroundColor: const Color(0xFF060609),
+      backgroundColor: const Color(0xFF070811),
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        leadingWidth: 140,
-        leading: TextButton.icon(
-          onPressed: () => context.go('/welcome'),
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white70, size: 18),
-          label: const Text('О сайте', style: TextStyle(color: Colors.white70, fontSize: 13.5)),
+        automaticallyImplyLeading: false,
+        titleSpacing: isWide ? 24 : 12,
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: TextButton.icon(
+                onPressed: () => context.go('/welcome'),
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white.withValues(alpha: 0.85),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.12),
+                    ),
+                  ),
+                  backgroundColor:
+                      const Color(0xFF10121C).withValues(alpha: 0.78),
+                ),
+                icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                label: const Text(
+                  'О сайте',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+              ),
+            ),
+            if (isWide)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10121C).withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0xFF1ED760).withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xFF1ED760),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'E2E-шифрование · Web & Mobile',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ),
       ),
-      body: LiquidBackground(
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: LiquidGlassContainer(
-                  borderRadius: 26,
-                  blur: 24,
-                  opacity: 0.72,
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 26),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Логотип со светящимся градиентным кольцом
-                      Container(
-                        width: 60,
-                        height: 60,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _auroraCtrl,
+              builder: (_, __) => CustomPaint(
+                painter: _AuthAuroraPainter(_auroraCtrl.value),
+                size: Size.infinite,
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isWide ? 24 : 16,
+                  vertical: 20,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: AnimatedBuilder(
+                    animation: _entranceCtrl,
+                    builder: (_, child) {
+                      final t = Curves.easeOutCubic.transform(
+                        _entranceCtrl.value,
+                      );
+                      return Opacity(
+                        opacity: t,
+                        child: Transform.translate(
+                          offset: Offset(0, (1 - t) * 24),
+                          child: Transform.scale(
+                            scale: 0.96 + 0.04 * t,
+                            child: child,
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF7C4DFF).withOpacity(0.4),
-                              blurRadius: 20,
-                              spreadRadius: 2,
-                            ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: EdgeInsets.all(isWide ? 30 : 22),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xFF131626),
+                            Color(0xFF0E101C),
                           ],
                         ),
-                        child: const Icon(Icons.music_note, size: 32, color: Colors.white),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'MusicMatch',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                          letterSpacing: 0.5,
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          width: 1,
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Музыка объединяет людей',
-                        style: TextStyle(color: Colors.white54, fontSize: 13),
-                      ),
-                      if (ref.watch(forcedLogoutReasonProvider) != null) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.redAccent.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.redAccent.withValues(alpha: 0.6)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF7C4DFF)
+                                .withValues(alpha: 0.16),
+                            blurRadius: 48,
+                            offset: const Offset(-12, -8),
                           ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.gpp_bad_rounded, color: Colors.redAccent, size: 18),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  ref.watch(forcedLogoutReasonProvider)!,
-                                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                                ),
-                              ),
-                            ],
+                          BoxShadow(
+                            color: const Color(0xFF00E5FF)
+                                .withValues(alpha: 0.10),
+                            blurRadius: 48,
+                            offset: const Offset(14, 18),
                           ),
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-
-                      // Вкладки (жидкое стекло)
-                      LiquidGlassContainer(
-                        height: 44,
-                        borderRadius: 14,
-                        blur: 16,
-                        opacity: 0.5,
-                        padding: const EdgeInsets.all(3),
-                        child: TabBar(
-                          controller: _tabs,
-                          indicator: BoxDecoration(
-                            borderRadius: BorderRadius.circular(11),
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF7C4DFF), Color(0xFF651FFF)],
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            blurRadius: 32,
+                            offset: const Offset(0, 16),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildHeader(),
+                          if (forcedReason != null &&
+                              forcedReason.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            _buildForcedReasonBanner(forcedReason),
+                          ],
+                          const SizedBox(height: 22),
+                          _buildSegmentedTabs(),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            child: _error != null
+                                ? Padding(
+                                    padding: const EdgeInsets.only(top: 14),
+                                    child: _buildErrorBanner(_error!),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                          const SizedBox(height: 20),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 280),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topCenter,
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 260),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, anim) {
+                                return FadeTransition(
+                                  opacity: anim,
+                                  child: SlideTransition(
+                                    position: Tween<Offset>(
+                                      begin: const Offset(0, 0.04),
+                                      end: Offset.zero,
+                                    ).animate(anim),
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: _activeTab == 0
+                                  ? _LoginForm(
+                                      key: const ValueKey('login-form'),
+                                      emailCtrl: _loginEmail,
+                                      passCtrl: _loginPass,
+                                      obscure: _obscure,
+                                      loading: _loading,
+                                      onToggleObscure: () =>
+                                          setState(() => _obscure = !_obscure),
+                                      onForgotPassword:
+                                          _showForgotPasswordDialog,
+                                      onSubmit: _doLogin,
+                                    )
+                                  : _RegisterForm(
+                                      key: const ValueKey('register-form'),
+                                      emailCtrl: _regEmail,
+                                      nameCtrl: _regName,
+                                      passCtrl: _regPass,
+                                      pass2Ctrl: _regPass2,
+                                      obscure: _obscure,
+                                      loading: _loading,
+                                      onToggleObscure: () =>
+                                          setState(() => _obscure = !_obscure),
+                                      onOpenVerificationPreview: () =>
+                                          _showEmailVerificationDialog(
+                                        initialEmail: _regEmail.text.trim(),
+                                      ),
+                                      onSubmit: _doRegister,
+                                    ),
                             ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF7C4DFF).withOpacity(0.35),
-                                blurRadius: 10,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
                           ),
-                          indicatorSize: TabBarIndicatorSize.tab,
-                          dividerColor: Colors.transparent,
-                          labelColor: Colors.white,
-                          labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                          unselectedLabelColor: Colors.white54,
-                          unselectedLabelStyle: const TextStyle(fontSize: 13),
-                          tabs: const [Tab(text: 'Войти'), Tab(text: 'Регистрация')],
-                        ),
+                        ],
                       ),
-                      const SizedBox(height: 18),
-
-                      // Ошибка
-                      if (_error != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          margin: const EdgeInsets.only(bottom: 14),
-                          decoration: BoxDecoration(
-                            color: Colors.red.withOpacity(0.15),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.red.withOpacity(0.4)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.error_outline, color: Colors.redAccent, size: 18),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _error!,
-                                  style: const TextStyle(color: Colors.redAccent, fontSize: 12),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                      // Формы
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 200),
-                        child: SizedBox(
-                          height: _tabs.index == 0 ? 204 : 388,
-                          child: TabBarView(
-                            controller: _tabs,
-                            children: [
-                              _LoginForm(
-                                email: _loginEmail,
-                                pass: _loginPass,
-                                obscure: _obscure,
-                                onObscure: () => setState(() => _obscure = !_obscure),
-                                loading: _loading,
-                                onSubmit: _doLogin,
-                              ),
-                              _RegisterForm(
-                                email: _regEmail,
-                                name: _regName,
-                                pass: _regPass,
-                                pass2: _regPass2,
-                                obscure: _obscure,
-                                onObscure: () => setState(() => _obscure = !_obscure),
-                                loading: _loading,
-                                onSubmit: _doRegister,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------
-class _LoginForm extends StatelessWidget {
-  final TextEditingController email, pass;
-  final bool obscure, loading;
-  final VoidCallback onObscure, onSubmit;
-
-  const _LoginForm({
-    required this.email, required this.pass,
-    required this.obscure, required this.loading,
-    required this.onObscure, required this.onSubmit,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(top: 8),
-      child: Column(
-        children: [
-          _Field(controller: email, label: 'Email или @юзернейм', icon: Icons.person_outline),
-          const SizedBox(height: 12),
-          _Field(controller: pass, label: 'Пароль', icon: Icons.lock_outline,
-              obscure: obscure, suffix: IconButton(
-                icon: Icon(obscure ? Icons.visibility_off : Icons.visibility, color: Colors.white38, size: 18),
-                onPressed: onObscure,
-              )),
-          const SizedBox(height: 18),
-          _SubmitBtn(label: 'Войти', loading: loading, onTap: onSubmit),
         ],
       ),
     );
   }
-}
 
-// -----------------------------------------------------------
-class _RegisterForm extends StatelessWidget {
-  final TextEditingController email, name, pass, pass2;
-  final bool obscure, loading;
-  final VoidCallback onObscure, onSubmit;
+  Widget _buildHeader() {
+    return Column(
+      children: [
+        AnimatedBuilder(
+          animation: _pulseCtrl,
+          builder: (_, child) {
+            final glow = 0.28 + 0.20 * _pulseCtrl.value;
+            return Container(
+              width: 60,
+              height: 60,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF7C4DFF),
+                    Color(0xFF00E5FF),
+                    Color(0xFF1ED760),
+                  ],
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF00E5FF).withValues(alpha: glow),
+                    blurRadius: 24 + 8 * _pulseCtrl.value,
+                    spreadRadius: 1,
+                  ),
+                ],
+              ),
+              child: child,
+            );
+          },
+          child: const Icon(
+            Icons.graphic_eq_rounded,
+            color: Colors.white,
+            size: 30,
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Text(
+          'MusicMatch',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 25,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.6,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Твой музыкальный пульс и люди рядом',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.62),
+            fontSize: 13,
+          ),
+        ),
+      ],
+    );
+  }
 
-  const _RegisterForm({
-    required this.email, required this.name,
-    required this.pass, required this.pass2,
-    required this.obscure, required this.loading,
-    required this.onObscure, required this.onSubmit,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(top: 8),
-      child: Column(
+  Widget _buildForcedReasonBanner(String reason) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFF4D6D).withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFFF4D6D).withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Field(controller: email, label: 'Email', icon: Icons.email_outlined,
-              keyboard: TextInputType.emailAddress),
-          const SizedBox(height: 12),
-          _Field(controller: name, label: 'Уникальный юзернейм (@username)', icon: Icons.alternate_email),
-          const SizedBox(height: 12),
-          _Field(controller: pass, label: 'Пароль (мин. 6 символов)', icon: Icons.lock_outline,
-              obscure: obscure, suffix: IconButton(
-                icon: Icon(obscure ? Icons.visibility_off : Icons.visibility, color: Colors.white38, size: 18),
-                onPressed: onObscure,
-              )),
-          const SizedBox(height: 12),
-          _Field(controller: pass2, label: 'Повторите пароль', icon: Icons.lock_outline,
-              obscure: obscure),
-          const SizedBox(height: 18),
-          _SubmitBtn(label: 'Создать аккаунт', loading: loading, onTap: onSubmit),
-          const SizedBox(height: 12),
-          const Text(
-            'Регистрируясь, вы соглашаетесь с тем,\nчто ваши сообщения зашифрованы E2E\nи не хранятся на серверах.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white38, fontSize: 10),
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.gpp_bad_outlined,
+              color: Color(0xFFFF6B8B),
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              reason,
+              style: const TextStyle(
+                color: Color(0xFFFFB3C1),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSegmentedTabs() {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A0C15),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final pillWidth = constraints.maxWidth / 2;
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                left: _activeTab == 0 ? 0 : pillWidth,
+                top: 0,
+                bottom: 0,
+                width: pillWidth,
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
+                        blurRadius: 12,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: _SegmentButton(
+                      label: 'Войти',
+                      selected: _activeTab == 0,
+                      onTap: () => _switchTab(0),
+                    ),
+                  ),
+                  Expanded(
+                    child: _SegmentButton(
+                      label: 'Регистрация',
+                      selected: _activeTab == 1,
+                      onTap: () => _switchTab(1),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner(String message) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFF4D6D).withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: const Color(0xFFFF4D6D).withValues(alpha: 0.38),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.error_outline_rounded,
+            color: Color(0xFFFF6B8B),
+            size: 18,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Color(0xFFFFB3C1),
+                fontSize: 12.5,
+                height: 1.35,
+              ),
+            ),
           ),
         ],
       ),
@@ -429,47 +646,279 @@ class _RegisterForm extends StatelessWidget {
   }
 }
 
-// -----------------------------------------------------------
-class _Field extends StatelessWidget {
-  final TextEditingController controller;
+class _SegmentButton extends StatelessWidget {
   final String label;
-  final IconData icon;
-  final bool obscure;
-  final TextInputType? keyboard;
-  final Widget? suffix;
+  final bool selected;
+  final VoidCallback onTap;
 
-  const _Field({
-    required this.controller,
+  const _SegmentButton({
     required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Center(
+        child: AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 200),
+          style: TextStyle(
+            color: selected
+                ? Colors.white
+                : Colors.white.withValues(alpha: 0.60),
+            fontSize: 13.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoginForm extends StatelessWidget {
+  final TextEditingController emailCtrl;
+  final TextEditingController passCtrl;
+  final bool obscure;
+  final bool loading;
+  final VoidCallback onToggleObscure;
+  final VoidCallback onForgotPassword;
+  final VoidCallback onSubmit;
+
+  const _LoginForm({
+    super.key,
+    required this.emailCtrl,
+    required this.passCtrl,
+    required this.obscure,
+    required this.loading,
+    required this.onToggleObscure,
+    required this.onForgotPassword,
+    required this.onSubmit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _AuthTextField(
+          controller: emailCtrl,
+          hintText: 'Email или @юзернейм',
+          icon: Icons.alternate_email_rounded,
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: 12),
+        _AuthTextField(
+          controller: passCtrl,
+          hintText: 'Пароль',
+          icon: Icons.lock_outline_rounded,
+          obscureText: obscure,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => onSubmit(),
+          suffixIcon: IconButton(
+            onPressed: onToggleObscure,
+            icon: Icon(
+              obscure
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              color: Colors.white.withValues(alpha: 0.55),
+              size: 19,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: loading ? null : onForgotPassword,
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF00E5FF),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Забыли пароль?',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _PrimaryAuthButton(
+          label: 'Войти',
+          loading: loading,
+          onPressed: onSubmit,
+        ),
+      ],
+    );
+  }
+}
+
+class _RegisterForm extends StatelessWidget {
+  final TextEditingController emailCtrl;
+  final TextEditingController nameCtrl;
+  final TextEditingController passCtrl;
+  final TextEditingController pass2Ctrl;
+  final bool obscure;
+  final bool loading;
+  final VoidCallback onToggleObscure;
+  final VoidCallback onOpenVerificationPreview;
+  final VoidCallback onSubmit;
+
+  const _RegisterForm({
+    super.key,
+    required this.emailCtrl,
+    required this.nameCtrl,
+    required this.passCtrl,
+    required this.pass2Ctrl,
+    required this.obscure,
+    required this.loading,
+    required this.onToggleObscure,
+    required this.onOpenVerificationPreview,
+    required this.onSubmit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _AuthTextField(
+          controller: emailCtrl,
+          hintText: 'Email',
+          icon: Icons.mail_outline_rounded,
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: 11),
+        _AuthTextField(
+          controller: nameCtrl,
+          hintText: 'Уникальный юзернейм (@username)',
+          icon: Icons.person_outline_rounded,
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: 11),
+        _AuthTextField(
+          controller: passCtrl,
+          hintText: 'Пароль (мин. 6 символов)',
+          icon: Icons.lock_outline_rounded,
+          obscureText: obscure,
+          textInputAction: TextInputAction.next,
+          suffixIcon: IconButton(
+            onPressed: onToggleObscure,
+            icon: Icon(
+              obscure
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              color: Colors.white.withValues(alpha: 0.55),
+              size: 19,
+            ),
+          ),
+        ),
+        const SizedBox(height: 11),
+        _AuthTextField(
+          controller: pass2Ctrl,
+          hintText: 'Повторите пароль',
+          icon: Icons.verified_user_outlined,
+          obscureText: obscure,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => onSubmit(),
+        ),
+        const SizedBox(height: 16),
+        _PrimaryAuthButton(
+          label: 'Создать аккаунт',
+          loading: loading,
+          onPressed: onSubmit,
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Регистрируясь, вы соглашаетесь с политикой E2E-шифрования сообщений.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.45),
+            fontSize: 11.5,
+            height: 1.35,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Center(
+          child: TextButton.icon(
+            onPressed: loading ? null : onOpenVerificationPreview,
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF1ED760),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: const Icon(Icons.mark_email_read_outlined, size: 15),
+            label: const Text(
+              'Ввести код подтверждения почты',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AuthTextField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hintText;
+  final IconData icon;
+  final bool obscureText;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onSubmitted;
+  final Widget? suffixIcon;
+
+  const _AuthTextField({
+    required this.controller,
+    required this.hintText,
     required this.icon,
-    this.obscure = false,
-    this.keyboard,
-    this.suffix,
+    this.obscureText = false,
+    this.keyboardType,
+    this.textInputAction,
+    this.onSubmitted,
+    this.suffixIcon,
   });
 
   @override
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
-      obscureText: obscure,
-      keyboardType: keyboard,
-      style: const TextStyle(color: Colors.white, fontSize: 13),
+      obscureText: obscureText,
+      keyboardType: keyboardType,
+      textInputAction: textInputAction,
+      onSubmitted: onSubmitted,
+      style: const TextStyle(color: Colors.white, fontSize: 14),
       decoration: InputDecoration(
-        labelText: label,
-        labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
-        prefixIcon: Icon(icon, color: Colors.white54, size: 18),
-        suffixIcon: suffix,
-        filled: true,
-        isDense: true,
-        fillColor: Colors.white.withOpacity(0.06),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+        hintText: hintText,
+        hintStyle: TextStyle(
+          color: Colors.white.withValues(alpha: 0.38),
+          fontSize: 13.5,
         ),
+        prefixIcon: Icon(
+          icon,
+          color: Colors.white.withValues(alpha: 0.55),
+          size: 19,
+        ),
+        suffixIcon: suffixIcon,
+        filled: true,
+        fillColor: const Color(0xFF0A0C15).withValues(alpha: 0.85),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -480,58 +929,728 @@ class _Field extends StatelessWidget {
   }
 }
 
-// -----------------------------------------------------------
-class _SubmitBtn extends StatelessWidget {
+class _PrimaryAuthButton extends StatelessWidget {
   final String label;
   final bool loading;
-  final VoidCallback onTap;
+  final VoidCallback onPressed;
 
-  const _SubmitBtn({required this.label, required this.loading, required this.onTap});
+  const _PrimaryAuthButton({
+    required this.label,
+    required this.loading,
+    required this.onPressed,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      height: 44,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: const LinearGradient(
-          colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF7C4DFF).withOpacity(0.35),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+    return SizedBox(
+      height: 48,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
           ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: loading ? null : onTap,
-          child: Center(
-            child: loading
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                  )
-                : Text(
-                    label,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                      letterSpacing: 0.3,
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF00C2FF).withValues(alpha: 0.28),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: ElevatedButton(
+          onPressed: loading ? null : onPressed,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          child: loading
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                )
+              : Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 2-step animated Forgot Password modal ("окошечко") ready for backend SMTP wiring.
+class _ForgotPasswordDialog extends StatefulWidget {
+  final String initialEmail;
+
+  const _ForgotPasswordDialog({required this.initialEmail});
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  late final TextEditingController _emailCtrl;
+  final TextEditingController _newPassCtrl = TextEditingController();
+  final TextEditingController _confirmPassCtrl = TextEditingController();
+
+  int _step = 0; // 0 = email input, 1 = 6-digit code + new password
+  String _code = '';
+  String? _statusMessage;
+  bool _isError = false;
+  int _resendSeconds = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _emailCtrl.dispose();
+    _newPassCtrl.dispose();
+    _confirmPassCtrl.dispose();
+    super.dispose();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    setState(() => _resendSeconds = 45);
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_resendSeconds <= 1) {
+        t.cancel();
+        setState(() => _resendSeconds = 0);
+      } else {
+        setState(() => _resendSeconds--);
+      }
+    });
+  }
+
+  void _goToCodeStep() {
+    final email = _emailCtrl.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() {
+        _isError = true;
+        _statusMessage = 'Введите корректный email адрес';
+      });
+      return;
+    }
+    setState(() {
+      _isError = false;
+      _statusMessage =
+          'Окно готово к отправке кода на $email (после подключения SMTP на сервере).';
+      _step = 1;
+    });
+    _startTimer();
+  }
+
+  void _submitReset() {
+    if (_code.length < 6) {
+      setState(() {
+        _isError = true;
+        _statusMessage = 'Введите 6-значный код из письма';
+      });
+      return;
+    }
+    if (_newPassCtrl.text.length < 6) {
+      setState(() {
+        _isError = true;
+        _statusMessage = 'Новый пароль должен быть не короче 6 символов';
+      });
+      return;
+    }
+    if (_newPassCtrl.text != _confirmPassCtrl.text) {
+      setState(() {
+        _isError = true;
+        _statusMessage = 'Пароли не совпадают';
+      });
+      return;
+    }
+    setState(() {
+      _isError = false;
+      _statusMessage =
+          'Форма сброса пароля проверена! Подключите endpoint /auth/reset-password на сервере.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF151829), Color(0xFF0E101C)],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF00E5FF).withValues(alpha: 0.15),
+                blurRadius: 36,
+              ),
+            ],
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        color: const Color(0xFF00E5FF).withValues(alpha: 0.14),
+                      ),
+                      child: const Icon(
+                        Icons.lock_reset_rounded,
+                        color: Color(0xFF00E5FF),
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'Восстановление пароля',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: Colors.white.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  child: _step == 0
+                      ? Column(
+                          key: const ValueKey('forgot-step-0'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Укажите почту, привязанную к аккаунту. Мы отправим 6-значный код для сброса пароля.',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.68),
+                                fontSize: 13,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            _AuthTextField(
+                              controller: _emailCtrl,
+                              hintText: 'Ваш Email',
+                              icon: Icons.mail_outline_rounded,
+                              keyboardType: TextInputType.emailAddress,
+                            ),
+                            const SizedBox(height: 16),
+                            _PrimaryAuthButton(
+                              label: 'Отправить код',
+                              loading: false,
+                              onPressed: _goToCodeStep,
+                            ),
+                          ],
+                        )
+                      : Column(
+                          key: const ValueKey('forgot-step-1'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Введите 6-значный код из письма для ${_emailCtrl.text.trim()} и задайте новый пароль.',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.72),
+                                fontSize: 13,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            _OtpCodeInput(
+                              onChanged: (v) => _code = v,
+                            ),
+                            const SizedBox(height: 14),
+                            _AuthTextField(
+                              controller: _newPassCtrl,
+                              hintText: 'Новый пароль (мин. 6 символов)',
+                              icon: Icons.lock_outline_rounded,
+                              obscureText: true,
+                            ),
+                            const SizedBox(height: 10),
+                            _AuthTextField(
+                              controller: _confirmPassCtrl,
+                              hintText: 'Повторите новый пароль',
+                              icon: Icons.verified_user_outlined,
+                              obscureText: true,
+                            ),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton(
+                                onPressed: _resendSeconds == 0
+                                    ? _startTimer
+                                    : null,
+                                child: Text(
+                                  _resendSeconds == 0
+                                      ? 'Отправить код повторно'
+                                      : 'Повторная отправка через $_resendSeconds с',
+                                  style: TextStyle(
+                                    color: _resendSeconds == 0
+                                        ? const Color(0xFF00E5FF)
+                                        : Colors.white.withValues(alpha: 0.45),
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            _PrimaryAuthButton(
+                              label: 'Сбросить пароль',
+                              loading: false,
+                              onPressed: _submitReset,
+                            ),
+                          ],
+                        ),
+                ),
+                if (_statusMessage != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: (_isError
+                              ? const Color(0xFFFF4D6D)
+                              : const Color(0xFF1ED760))
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: (_isError
+                                ? const Color(0xFFFF4D6D)
+                                : const Color(0xFF1ED760))
+                            .withValues(alpha: 0.40),
+                      ),
+                    ),
+                    child: Text(
+                      _statusMessage!,
+                      style: TextStyle(
+                        color: _isError
+                            ? const Color(0xFFFFB3C1)
+                            : const Color(0xFFB5F8CC),
+                        fontSize: 12.5,
+                        height: 1.35,
+                      ),
                     ),
                   ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// 6-digit Email Verification modal ("окошечко") ready for registration confirmation.
+class _EmailVerificationDialog extends StatefulWidget {
+  final String email;
+
+  const _EmailVerificationDialog({required this.email});
+
+  @override
+  State<_EmailVerificationDialog> createState() =>
+      _EmailVerificationDialogState();
+}
+
+class _EmailVerificationDialogState extends State<_EmailVerificationDialog> {
+  String _code = '';
+  String? _statusMessage;
+  bool _isError = false;
+  int _resendSeconds = 45;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _startTimer();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    setState(() => _resendSeconds = 45);
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_resendSeconds <= 1) {
+        t.cancel();
+        setState(() => _resendSeconds = 0);
+      } else {
+        setState(() => _resendSeconds--);
+      }
+    });
+  }
+
+  void _verify() {
+    if (_code.length < 6) {
+      setState(() {
+        _isError = true;
+        _statusMessage = 'Введите все 6 цифр кода подтверждения';
+      });
+      return;
+    }
+    setState(() {
+      _isError = false;
+      _statusMessage =
+          'Код $_code принят формой. Подтверждение почты активируется после подключения SMTP на сервере.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF151829), Color(0xFF0E101C)],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF1ED760).withValues(alpha: 0.14),
+                blurRadius: 36,
+              ),
+            ],
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        color: const Color(0xFF1ED760).withValues(alpha: 0.15),
+                      ),
+                      child: const Icon(
+                        Icons.mark_email_read_outlined,
+                        color: Color(0xFF1ED760),
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'Подтверждение почты',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: Colors.white.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Мы отправили 6-значный код на адрес:',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.68),
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  widget.email,
+                  style: const TextStyle(
+                    color: Color(0xFF1ED760),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                _OtpCodeInput(
+                  onChanged: (v) => _code = v,
+                ),
+                const SizedBox(height: 12),
+                Center(
+                  child: TextButton(
+                    onPressed: _resendSeconds == 0 ? _startTimer : null,
+                    child: Text(
+                      _resendSeconds == 0
+                          ? 'Отправить код повторно'
+                          : 'Отправить повторно через $_resendSeconds с',
+                      style: TextStyle(
+                        color: _resendSeconds == 0
+                            ? const Color(0xFF00E5FF)
+                            : Colors.white.withValues(alpha: 0.45),
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _PrimaryAuthButton(
+                  label: 'Подтвердить',
+                  loading: false,
+                  onPressed: _verify,
+                ),
+                if (_statusMessage != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: (_isError
+                              ? const Color(0xFFFF4D6D)
+                              : const Color(0xFF1ED760))
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: (_isError
+                                ? const Color(0xFFFF4D6D)
+                                : const Color(0xFF1ED760))
+                            .withValues(alpha: 0.40),
+                      ),
+                    ),
+                    child: Text(
+                      _statusMessage!,
+                      style: TextStyle(
+                        color: _isError
+                            ? const Color(0xFFFFB3C1)
+                            : const Color(0xFFB5F8CC),
+                        fontSize: 12.5,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OtpCodeInput extends StatefulWidget {
+  final ValueChanged<String> onChanged;
+
+  const _OtpCodeInput({required this.onChanged});
+
+  @override
+  State<_OtpCodeInput> createState() => _OtpCodeInputState();
+}
+
+class _OtpCodeInputState extends State<_OtpCodeInput> {
+  final List<TextEditingController> _controllers =
+      List.generate(6, (_) => TextEditingController());
+  final List<FocusNode> _nodes = List.generate(6, (_) => FocusNode());
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    for (final n in _nodes) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  void _notify() {
+    widget.onChanged(_controllers.map((c) => c.text).join());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: List.generate(6, (i) {
+        return Flexible(
+          child: Container(
+            margin: EdgeInsets.symmetric(horizontal: i == 0 || i == 5 ? 2 : 3),
+            child: TextField(
+              controller: _controllers[i],
+              focusNode: _nodes[i],
+              textAlign: TextAlign.center,
+              keyboardType: TextInputType.number,
+              maxLength: 1,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+              ),
+              decoration: InputDecoration(
+                counterText: '',
+                filled: true,
+                fillColor: const Color(0xFF0A0C15),
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.14),
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(
+                    color: Color(0xFF00E5FF),
+                    width: 1.6,
+                  ),
+                ),
+              ),
+              onChanged: (value) {
+                if (value.isNotEmpty && i < 5) {
+                  _nodes[i + 1].requestFocus();
+                } else if (value.isEmpty && i > 0) {
+                  _nodes[i - 1].requestFocus();
+                }
+                _notify();
+              },
+            ),
+          ),
+        );
+      }),
+    );
+  }
+}
+
+class _AuthAuroraPainter extends CustomPainter {
+  final double t;
+
+  const _AuthAuroraPainter(this.t);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final basePaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF070811), Color(0xFF0C0E1B), Color(0xFF070811)],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, basePaint);
+
+    final angle = t * math.pi * 2;
+
+    void drawOrb(Offset center, double radius, Color color, double alpha) {
+      final paint = Paint()
+        ..shader = RadialGradient(
+          colors: [color.withValues(alpha: alpha), color.withValues(alpha: 0)],
+        ).createShader(Rect.fromCircle(center: center, radius: radius));
+      canvas.drawCircle(center, radius, paint);
+    }
+
+    drawOrb(
+      Offset(
+        size.width * (0.20 + 0.05 * math.sin(angle)),
+        size.height * (0.22 + 0.04 * math.cos(angle)),
+      ),
+      size.shortestSide * 0.48,
+      const Color(0xFF7C4DFF),
+      0.24,
+    );
+    drawOrb(
+      Offset(
+        size.width * (0.82 - 0.05 * math.cos(angle)),
+        size.height * (0.74 + 0.05 * math.sin(angle)),
+      ),
+      size.shortestSide * 0.44,
+      const Color(0xFF00E5FF),
+      0.18,
+    );
+    drawOrb(
+      Offset(
+        size.width * (0.76 + 0.03 * math.sin(angle)),
+        size.height * (0.20 - 0.03 * math.cos(angle)),
+      ),
+      size.shortestSide * 0.34,
+      const Color(0xFF1ED760),
+      0.13,
+    );
+    drawOrb(
+      Offset(
+        size.width * 0.25,
+        size.height * 0.85,
+      ),
+      size.shortestSide * 0.32,
+      const Color(0xFFFF4D9D),
+      0.10,
+    );
+
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.025)
+      ..strokeWidth = 1;
+    const step = 64.0;
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AuthAuroraPainter oldDelegate) =>
+      oldDelegate.t != t;
 }
