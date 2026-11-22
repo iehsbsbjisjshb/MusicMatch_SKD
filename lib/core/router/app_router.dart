@@ -114,10 +114,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/chat/:userId',
-            builder: (context, state) {
+            pageBuilder: (context, state) {
               final userId = state.pathParameters['userId']!;
               final userName = state.uri.queryParameters['name'] ?? 'Unknown';
-              return ChatScreen(userId: userId, userName: userName);
+              return _smoothTabPage(
+                state,
+                ChatScreen(userId: userId, userName: userName),
+              );
             },
           ),
         ],
