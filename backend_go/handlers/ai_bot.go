@@ -797,7 +797,10 @@ func resolveTrackForBot(query string) (models.Track, bool) {
 			return trs[0], true
 		}
 	}
-	tracks, err := searchYouTubeMusic(q, 1)
+	tracks, err := searchVKMusic(q, 1)
+	if err != nil || len(tracks) == 0 {
+		tracks, err = searchYouTubeMusic(q, 1)
+	}
 	if err != nil || len(tracks) == 0 {
 		tracks, err = searchSoundCloud(q, 1)
 	}
@@ -989,11 +992,49 @@ func saveTracksAsPlaylistInDB(userID, name, description string, resolved []model
 	return "::mm_msg::" + string(b), nil
 }
 
+func getUserLikedTracksForBot(userID string, count int) []models.Track {
+	if db.DB == nil || strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	if count <= 0 {
+		count = 25
+	}
+	rows, err := db.DB.Query(
+		`SELECT track_json FROM liked_tracks WHERE user_id = ? ORDER BY created_at DESC LIMIT ?`,
+		userID, count,
+	)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	var out []models.Track
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil {
+			var tr models.Track
+			if json.Unmarshal([]byte(raw), &tr) == nil && tr.ID != "" {
+				out = append(out, tr)
+			}
+		}
+	}
+	return out
+}
+
 func createBulkPlaylistInDB(userID string, spec *aiBulkPlaylistSpec) (string, error) {
 	if spec == nil {
 		return "", fmt.Errorf("empty bulk spec")
 	}
-	resolved := resolveBatchTracksForBot(spec.SourceOrQ, spec.Count)
+	low := strings.ToLower(strings.TrimSpace(spec.SourceOrQ))
+	var resolved []models.Track
+	if low == "liked" || low == "любимые" || low == "избранное" {
+		resolved = getUserLikedTracksForBot(userID, spec.Count)
+	} else {
+		resolved = resolveBatchTracksForBot(spec.SourceOrQ, spec.Count)
+	}
+	if len(resolved) == 0 {
+		return "", fmt.Errorf("не удалось найти треки по запросу «%s»", spec.SourceOrQ)
+	}
 	return saveTracksAsPlaylistInDB(userID, spec.Name, spec.Description, resolved)
 }
 
@@ -1298,8 +1339,32 @@ func buildSmartLocalBotReply(userText string) string {
 				count = n
 			}
 		}
-		return fmt.Sprintf("Собрал для тебя плейлист «%s» (%d треков) из локальной базы и сохранил в Плейлисты!\n[PLAYLIST_BULK: %s | %s | %s | %d]",
-			plTitle, count, plTitle, plDesc, src, count)
+		if src == "all" {
+			stopWords := map[string]bool{
+				"плейлист": true, "собери": true, "сделай": true, "создай": true,
+				"подборку": true, "подборка": true, "треков": true, "песен": true,
+				"музыки": true, "из": true, "для": true, "про": true, "мне": true,
+			}
+			var kept []string
+			for _, w := range strings.Fields(userText) {
+				lw := strings.ToLower(strings.Trim(w, ",.!?\"'«»()"))
+				if lw == "" || stopWords[lw] {
+					continue
+				}
+				if _, err := strconv.Atoi(lw); err == nil {
+					continue
+				}
+				kept = append(kept, w)
+			}
+			customQ := strings.TrimSpace(strings.Join(kept, " "))
+			if len([]rune(customQ)) >= 2 {
+				src = customQ
+				plTitle = customQ
+				plDesc = "Подборка треков по запросу «" + customQ + "»"
+			}
+		}
+		return fmt.Sprintf("Собираю для тебя плейлист «%s»!\n[PLAYLIST_BULK: %s | %s | %s | %d]",
+			plTitle, plTitle, plDesc, src, count)
 	}
 	rows := db.GetCatalogTracksBySource(src, 30)
 
@@ -1372,6 +1437,7 @@ func handleBotMessage(senderID, rawPayload string) {
 			sendBotChatPayload(senderID, "bot_pl", plPayload)
 		} else {
 			log.Printf("[AI Bot] ошибка массового плейлиста для %s: %v", senderID, plErr)
+			sendBotChatPayload(senderID, "bot_err", "Не удалось найти подходящие треки по этому запросу. Попробуйте уточнить название или исполнителя.")
 		}
 	}
 
@@ -1381,6 +1447,7 @@ func handleBotMessage(senderID, rawPayload string) {
 			sendBotChatPayload(senderID, "bot_pl", plPayload)
 		} else {
 			log.Printf("[AI Bot] ошибка создания плейлиста для %s: %v", senderID, plErr)
+			sendBotChatPayload(senderID, "bot_err", "Не удалось найти указанные треки в каталоге. Попробуйте другой запрос.")
 		}
 	}
 
@@ -1408,7 +1475,13 @@ func handleBotMessage(senderID, rawPayload string) {
 
 	// 5. Запуск целой очереди / радио из категории или запроса
 	if directives.PlayQueue != nil {
-		qTracks := resolveBatchTracksForBot(directives.PlayQueue.SourceOrQ, directives.PlayQueue.Count)
+		lowQ := strings.ToLower(strings.TrimSpace(directives.PlayQueue.SourceOrQ))
+		var qTracks []models.Track
+		if lowQ == "liked" || lowQ == "любимые" || lowQ == "избранное" {
+			qTracks = getUserLikedTracksForBot(senderID, directives.PlayQueue.Count)
+		} else {
+			qTracks = resolveBatchTracksForBot(directives.PlayQueue.SourceOrQ, directives.PlayQueue.Count)
+		}
 		if len(qTracks) > 0 {
 			cardMaps := make([]map[string]interface{}, 0, len(qTracks))
 			for _, qt := range qTracks {

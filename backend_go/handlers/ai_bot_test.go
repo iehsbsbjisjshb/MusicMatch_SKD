@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"musicmatch-backend/db"
 	"musicmatch-backend/models"
 )
 
@@ -135,5 +136,50 @@ func TestRequestAIReplyAgainstMockWorker(t *testing.T) {
 	}
 	if !strings.Contains(ans, "Kavinsky - Nightcall") {
 		t.Fatalf("unexpected AI answer: %q", ans)
+	}
+}
+
+func TestBuildSmartLocalBotReplyPreservesCustomPlaylistQuery(t *testing.T) {
+	reply := buildSmartLocalBotReply("Плейлист ШГШ")
+	dirs := parseAIDirectives(reply)
+	if dirs.BulkPlaylist == nil {
+		t.Fatalf("expected BulkPlaylist directive, got reply=%q", reply)
+	}
+	if dirs.BulkPlaylist.SourceOrQ != "ШГШ" || dirs.BulkPlaylist.Name != "ШГШ" {
+		t.Fatalf("expected custom query 'ШГШ', got %+v", dirs.BulkPlaylist)
+	}
+}
+
+func TestCreateBulkPlaylistFromLikedTracksAndEmptyQuery(t *testing.T) {
+	if err := db.InitDB(":memory:"); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	defer db.DB.Close()
+
+	// Insert 2 liked tracks for user u1
+	tr1, _ := json.Marshal(models.Track{ID: "t1", Title: "Song One", Artist: "Artist A", Source: "vk"})
+	tr2, _ := json.Marshal(models.Track{ID: "t2", Title: "Song Two", Artist: "Artist B", Source: "youtube"})
+	_, _ = db.DB.Exec(`INSERT INTO liked_tracks (user_id, track_id, track_json) VALUES ('u1', 't1', ?), ('u1', 't2', ?)`, string(tr1), string(tr2))
+
+	plPayload, err := createBulkPlaylistInDB("u1", &aiBulkPlaylistSpec{
+		Name:        "Мои любимые",
+		Description: "Избранное",
+		SourceOrQ:   "liked",
+		Count:       10,
+	})
+	if err != nil {
+		t.Fatalf("expected liked bulk playlist to succeed, got %v", err)
+	}
+	if !strings.Contains(plPayload, `"track_count":2`) {
+		t.Fatalf("expected 2 tracks in liked playlist payload, got %s", plPayload)
+	}
+
+	// Empty liked list must return error instead of padding random catalog tracks
+	if _, err := createBulkPlaylistInDB("u_empty", &aiBulkPlaylistSpec{
+		Name:      "Пусто",
+		SourceOrQ: "liked",
+		Count:     10,
+	}); err == nil {
+		t.Fatalf("expected error when user has 0 liked tracks")
 	}
 }
