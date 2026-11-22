@@ -96,8 +96,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     final av = _decodeDataUri(user.avatarUrl);
     final bn = _decodeDataUri(user.bannerUrl);
     setState(() {
-      if (av != null) _avatarBytes = av;
-      if (bn != null) _bannerBytes = bn;
+      _avatarBytes = av;
+      _bannerBytes = bn;
       _bannerGradientIndex =
           user.bannerGrad.clamp(0, _bannerGradients.length - 1);
     });
@@ -108,14 +108,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     if (user != null) {
       _applyUserMedia(user);
     }
-    if (!Hive.isBoxOpen('user_prefs')) return;
+    if (!Hive.isBoxOpen('user_prefs') || user == null || user.userId.isEmpty) {
+      return;
+    }
     final box = Hive.box('user_prefs');
-    final avatarB64 = box.get('profile_avatar_b64') as String?;
-    final bannerB64 = box.get('profile_banner_b64') as String?;
-    final gradIdx = box.get('profile_banner_grad', defaultValue: 0) as int;
+    final uid = user.userId;
+    final avatarB64 = box.get('profile_avatar_$uid') as String?;
+    final bannerB64 = box.get('profile_banner_$uid') as String?;
+    final gradIdx = box.get('profile_banner_grad_$uid', defaultValue: 0) as int;
 
     setState(() {
-      if (user == null || user.bannerGrad == 0) {
+      if (user.bannerGrad == 0) {
         _bannerGradientIndex = gradIdx.clamp(0, _bannerGradients.length - 1);
       }
       if (_avatarBytes == null && avatarB64 != null && avatarB64.isNotEmpty) {
@@ -224,12 +227,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
 
       if (Hive.isBoxOpen('user_prefs')) {
         final box = Hive.box('user_prefs');
-        await box.put('profile_banner_grad', _bannerGradientIndex);
+        final uid = user.userId;
+        await box.put('profile_banner_grad_$uid', _bannerGradientIndex);
         if (_pendingAvatarDataUri != null) {
-          await box.put('profile_avatar_b64', _pendingAvatarDataUri);
+          await box.put('profile_avatar_$uid', _pendingAvatarDataUri);
         }
         if (_pendingBannerDataUri != null) {
-          await box.put('profile_banner_b64', _pendingBannerDataUri);
+          await box.put('profile_banner_$uid', _pendingBannerDataUri);
         }
       }
 

@@ -287,6 +287,9 @@ class AuthService {
       'bio',
       'banner_url',
       'banner_grad',
+      'profile_avatar_b64',
+      'profile_banner_b64',
+      'profile_banner_grad',
     ]);
     if (Hive.isBoxOpen('chat_messages')) {
       Hive.box('chat_messages').clear();
