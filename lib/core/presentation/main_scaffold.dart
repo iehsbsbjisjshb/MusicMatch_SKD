@@ -40,9 +40,6 @@ class MainScaffold extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Держим WebSocket чата активным во всем приложении
-    ref.watch(chatProvider);
-
     final launchState = ref.watch(homeLaunchGateProvider);
     final needsOnboarding = ref.watch(needsTasteOnboardingProvider);
     final location = GoRouterState.of(context).uri.toString();
@@ -63,6 +60,11 @@ class MainScaffold extends ConsumerWidget {
     final menuVisible =
         !launchState.gateActive || launchState.revealStarted || launchState.dismissed;
 
+    // Запускаем WebSocket чата после показа меню, чтобы не конкурировать с анимацией старта
+    if (menuVisible) {
+      ref.watch(chatProvider);
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFF080712),
       body: Stack(
@@ -70,19 +72,18 @@ class MainScaffold extends ConsumerWidget {
         children: [
           IgnorePointer(
             ignoring: !menuVisible,
-            child: AnimatedOpacity(
-              opacity: menuVisible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 520),
-              curve: Curves.easeOutCubic,
-              child: AnimatedScale(
-                scale: menuVisible ? 1.0 : 0.965,
-                duration: const Duration(milliseconds: 520),
-                curve: Curves.easeOutCubic,
-                child: AnimatedSlide(
-                  offset: menuVisible ? Offset.zero : const Offset(0, 0.025),
-                  duration: const Duration(milliseconds: 520),
+            child: TickerMode(
+              enabled: menuVisible,
+              child: RepaintBoundary(
+                child: AnimatedOpacity(
+                  opacity: menuVisible ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 420),
                   curve: Curves.easeOutCubic,
-                  child: LiquidBackground(
+                  child: AnimatedScale(
+                    scale: menuVisible ? 1.0 : 0.975,
+                    duration: const Duration(milliseconds: 420),
+                    curve: Curves.easeOutCubic,
+                    child: LiquidBackground(
                     child: Column(
                       children: [
                         Expanded(child: child),
@@ -150,6 +151,7 @@ class MainScaffold extends ConsumerWidget {
                   ),
                 ),
               ),
+            ),
             ),
           ),
           if (launchState.gateActive && !launchState.dismissed)

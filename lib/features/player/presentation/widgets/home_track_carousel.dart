@@ -186,6 +186,8 @@ class _HorizontalTrackList extends ConsumerWidget {
                           imageUrl: track.thumbnailUrl ?? '',
                           width: 108,
                           height: 108,
+                          memCacheWidth: 216,
+                          memCacheHeight: 216,
                           fit: BoxFit.cover,
                           errorWidget: (_, __, ___) => Container(
                             width: 108,
@@ -289,6 +291,8 @@ class _TrackTile extends ConsumerWidget {
           imageUrl: track.thumbnailUrl ?? '',
           width: 40,
           height: 40,
+          memCacheWidth: 80,
+          memCacheHeight: 80,
           fit: BoxFit.cover,
           errorWidget: (_, __, ___) => Container(
             width: 40,

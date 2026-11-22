@@ -185,14 +185,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  Future<List<Track>> _staggered(int delayMs, Future<List<Track>> Function() run) async {
+    if (delayMs > 0) {
+      await Future<void>.delayed(Duration(milliseconds: delayMs));
+      if (!mounted) return const <Track>[];
+    }
+    return run();
+  }
+
   void _loadData() {
     final musicService = ref.read(musicServiceProvider);
     final feedSrc = _selectedSource == 'liked' ? 'all' : _selectedSource;
+    final gate = ref.read(homeLaunchGateProvider);
+    final stagger = gate.gateActive && !gate.dismissed;
+
     _trendingFuture = musicService.getTrending(source: feedSrc);
-    _recommendedFuture = musicService.getRecommendations(source: feedSrc);
-    _soundCloudViralFuture = musicService.getSoundCloudViral();
-    _vkHitsFuture = musicService.getVKHits();
-    _forYouFuture = _fetchForYou();
+    _recommendedFuture = _staggered(
+      stagger ? 90 : 0,
+      () => musicService.getRecommendations(source: feedSrc),
+    );
+    _soundCloudViralFuture = _staggered(
+      stagger ? 180 : 0,
+      () => musicService.getSoundCloudViral(),
+    );
+    _vkHitsFuture = _staggered(
+      stagger ? 270 : 0,
+      () => musicService.getVKHits(),
+    );
+    _forYouFuture = _staggered(
+      stagger ? 360 : 0,
+      _fetchForYou,
+    );
     _trackInitialMenuReadiness([
       _trendingFuture,
       _recommendedFuture,
