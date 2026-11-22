@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -31,6 +35,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   UserMusicPreferences _prefs = const UserMusicPreferences();
   DateTime? _lastStatusRefreshAt;
 
+  Uint8List? _avatarBytes;
+  Uint8List? _bannerBytes;
+  int _bannerGradientIndex = 0;
+
+  static const List<List<Color>> _bannerGradients = [
+    [Color(0xFF6B38FF), Color(0xFF0099CC), Color(0xFF14B866)],
+    [Color(0xFF7C4DFF), Color(0xFFFF4D9D), Color(0xFFFF8A65)],
+    [Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364)],
+    [Color(0xFF1DB954), Color(0xFF00C2FF), Color(0xFF191414)],
+    [Color(0xFF4A00E0), Color(0xFF8E2DE2), Color(0xFF120C2B)],
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -38,7 +54,110 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
       vsync: this,
       duration: const Duration(milliseconds: 520),
     )..forward();
+    _loadMediaFromPrefs();
     _loadMusicPrefs();
+  }
+
+  void _loadMediaFromPrefs() {
+    if (!Hive.isBoxOpen('user_prefs')) return;
+    final box = Hive.box('user_prefs');
+    final avatarB64 = box.get('profile_avatar_b64') as String?;
+    final bannerB64 = box.get('profile_banner_b64') as String?;
+    final gradIdx = box.get('profile_banner_grad', defaultValue: 0) as int;
+
+    setState(() {
+      _bannerGradientIndex = gradIdx.clamp(0, _bannerGradients.length - 1);
+      if (avatarB64 != null && avatarB64.isNotEmpty) {
+        try {
+          _avatarBytes = base64Decode(avatarB64);
+        } catch (_) {}
+      }
+      if (bannerB64 != null && bannerB64.isNotEmpty) {
+        try {
+          _bannerBytes = base64Decode(bannerB64);
+        } catch (_) {}
+      }
+    });
+  }
+
+  Future<void> _pickImage({required bool isBanner}) async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+      final file = result.files.first;
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) return;
+      if (bytes.length > 3 * 1024 * 1024) {
+        if (mounted) {
+          AppToast.show(
+            context,
+            'Выберите изображение размером до 3 МБ',
+            type: AppToastType.info,
+          );
+        }
+        return;
+      }
+
+      final b64 = base64Encode(bytes);
+      if (Hive.isBoxOpen('user_prefs')) {
+        await Hive.box('user_prefs')
+            .put(isBanner ? 'profile_banner_b64' : 'profile_avatar_b64', b64);
+      }
+      if (mounted) {
+        setState(() {
+          if (isBanner) {
+            _bannerBytes = bytes;
+          } else {
+            _avatarBytes = bytes;
+          }
+        });
+        AppToast.success(
+          context,
+          isBanner ? 'Баннер профиля обновлён' : 'Фото профиля обновлено',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          'Не удалось загрузить изображение',
+          type: AppToastType.info,
+        );
+      }
+    }
+  }
+
+  Future<void> _clearImage({required bool isBanner}) async {
+    if (Hive.isBoxOpen('user_prefs')) {
+      await Hive.box('user_prefs')
+          .delete(isBanner ? 'profile_banner_b64' : 'profile_avatar_b64');
+    }
+    if (mounted) {
+      setState(() {
+        if (isBanner) {
+          _bannerBytes = null;
+        } else {
+          _avatarBytes = null;
+        }
+      });
+    }
+  }
+
+  Future<void> _selectBannerGradient(int idx) async {
+    if (Hive.isBoxOpen('user_prefs')) {
+      final box = Hive.box('user_prefs');
+      await box.delete('profile_banner_b64');
+      await box.put('profile_banner_grad', idx);
+    }
+    if (mounted) {
+      setState(() {
+        _bannerBytes = null;
+        _bannerGradientIndex = idx;
+      });
+    }
   }
 
   @override
@@ -128,6 +247,89 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                     fontSize: 17,
                     fontWeight: FontWeight.w700,
                   ),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx, false);
+                        await _pickImage(isBanner: false);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF00E5FF),
+                        side: BorderSide(
+                          color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      icon: const Icon(Icons.account_circle_outlined, size: 16),
+                      label: const Text('Фото профиля', style: TextStyle(fontSize: 12)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx, false);
+                        await _pickImage(isBanner: true);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF1ED760),
+                        side: BorderSide(
+                          color: const Color(0xFF1ED760).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      icon: const Icon(Icons.panorama_outlined, size: 16),
+                      label: const Text('Фото баннера', style: TextStyle(fontSize: 12)),
+                    ),
+                    if (_avatarBytes != null)
+                      TextButton(
+                        onPressed: () async {
+                          Navigator.pop(ctx, false);
+                          await _clearImage(isBanner: false);
+                        },
+                        child: const Text(
+                          'Убрать фото',
+                          style: TextStyle(color: Colors.white54, fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Text(
+                      'Цвет баннера:',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.55),
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    for (int i = 0; i < _bannerGradients.length; i++)
+                      GestureDetector(
+                        onTap: () {
+                          _selectBannerGradient(i);
+                          Navigator.pop(ctx, false);
+                        },
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(colors: _bannerGradients[i]),
+                            border: Border.all(
+                              color: _bannerBytes == null && _bannerGradientIndex == i
+                                  ? Colors.white
+                                  : Colors.white24,
+                              width: _bannerBytes == null && _bannerGradientIndex == i
+                                  ? 2
+                                  : 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 16),
                 TextField(
@@ -399,126 +601,171 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Верхний градиентный баннер + кнопки
-          Container(
-            height: 92,
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFF6B38FF),
-                  Color(0xFF0099CC),
-                  Color(0xFF14B866),
-                ],
-              ),
-            ),
-            child: Align(
-              alignment: Alignment.topRight,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _HeroIconPill(
-                    icon: Icons.edit_outlined,
-                    label: 'Изменить',
-                    onTap: () => _openEditProfileDialog(user),
+          // Верхний баннер (фото или градиент) + кнопки управления
+          SizedBox(
+            height: 124,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_bannerBytes != null)
+                  Image.memory(
+                    _bannerBytes!,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  )
+                else
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: _bannerGradients[_bannerGradientIndex],
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  _HeroIconPill(
-                    icon: Icons.settings_outlined,
-                    tooltip: 'Настройки',
-                    onTap: _openSettings,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.25),
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.35),
+                      ],
+                    ),
                   ),
-                ],
-              ),
+                ),
+                Positioned(
+                  left: 12,
+                  top: 12,
+                  child: _HeroIconPill(
+                    icon: Icons.photo_camera_outlined,
+                    label: 'Баннер',
+                    onTap: () => _pickImage(isBanner: true),
+                  ),
+                ),
+                Positioned(
+                  right: 12,
+                  top: 12,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _HeroIconPill(
+                        icon: Icons.edit_outlined,
+                        label: 'Изменить',
+                        onTap: () => _openEditProfileDialog(user),
+                      ),
+                      const SizedBox(width: 8),
+                      _HeroIconPill(
+                        icon: Icons.settings_outlined,
+                        tooltip: 'Настройки',
+                        onTap: _openSettings,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
 
-          // Контент профиля под баннером
+          // Аватар с аккуратным нахлёстом на баннер + текст строго под баннером
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Transform.translate(
-                  offset: const Offset(0, -32),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                SizedBox(
+                  height: 46,
+                  child: Stack(
+                    clipBehavior: Clip.none,
                     children: [
-                      Stack(
-                        children: [
-                          Container(
-                            width: 72,
-                            height: 72,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: const LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
-                              ),
-                              border: Border.all(
-                                color: const Color(0xFF111322),
-                                width: 4,
-                              ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                initial,
-                                style: const TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            right: 3,
-                            bottom: 3,
-                            child: Container(
-                              width: 15,
-                              height: 15,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isOnline
-                                    ? const Color(0xFF1ED760)
-                                    : Colors.orangeAccent,
-                                border: Border.all(
-                                  color: const Color(0xFF111322),
-                                  width: 2.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                      Positioned(
+                        top: -36,
+                        left: 0,
+                        child: GestureDetector(
+                          onTap: () => _pickImage(isBanner: false),
+                          child: Stack(
+                            clipBehavior: Clip.none,
                             children: [
-                              Text(
-                                displayName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.4,
+                              Container(
+                                width: 76,
+                                height: 76,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: _avatarBytes == null
+                                      ? const LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            Color(0xFF7C4DFF),
+                                            Color(0xFF00E5FF),
+                                          ],
+                                        )
+                                      : null,
+                                  border: Border.all(
+                                    color: const Color(0xFF111322),
+                                    width: 4,
+                                  ),
+                                ),
+                                child: ClipOval(
+                                  child: _avatarBytes != null
+                                      ? Image.memory(
+                                          _avatarBytes!,
+                                          fit: BoxFit.cover,
+                                          width: 76,
+                                          height: 76,
+                                          gaplessPlayback: true,
+                                        )
+                                      : Center(
+                                          child: Text(
+                                            initial,
+                                            style: const TextStyle(
+                                              fontSize: 28,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
                                 ),
                               ),
-                              Text(
-                                '@$username${email.isNotEmpty ? ' · $email' : ''}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.55),
-                                  fontSize: 12.5,
+                              Positioned(
+                                right: -2,
+                                bottom: -2,
+                                child: Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(0xFF1A1E33),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.25),
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.camera_alt_rounded,
+                                    size: 13,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                right: 4,
+                                top: 4,
+                                child: Container(
+                                  width: 13,
+                                  height: 13,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: isOnline
+                                        ? const Color(0xFF1ED760)
+                                        : Colors.orangeAccent,
+                                    border: Border.all(
+                                      color: const Color(0xFF111322),
+                                      width: 2,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
@@ -528,23 +775,42 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                     ],
                   ),
                 ),
+                Text(
+                  displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '@$username${email.isNotEmpty ? ' · $email' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.55),
+                    fontSize: 12.5,
+                  ),
+                ),
+                const SizedBox(height: 8),
                 if (bio.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 0),
-                    child: Text(
-                      bio,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.80),
-                        fontSize: 13.5,
-                        height: 1.35,
-                      ),
+                  Text(
+                    bio,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.82),
+                      fontSize: 13.5,
+                      height: 1.35,
                     ),
                   )
                 else
                   Text(
-                    'Музыкальный профиль MusicMatch',
+                    'Нажмите на аватар или «Баннер», чтобы добавить фото',
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.45),
+                      color: Colors.white.withValues(alpha: 0.42),
                       fontSize: 12.5,
                     ),
                   ),
