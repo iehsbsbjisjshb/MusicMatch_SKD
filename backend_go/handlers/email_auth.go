@@ -37,6 +37,8 @@ const (
 // emailSenderOverride allows unit tests to intercept outgoing emails cleanly.
 var emailSenderOverride func(toEmail, subject, htmlBody string) error
 
+var errResendDomainNotVerified = errors.New("почтовый домен ещё не подтверждён в Resend — сейчас письма отправляются только на тестовый email владельца")
+
 // IsEmailVerificationEnabled returns true when Resend API key (or test override) is configured.
 func IsEmailVerificationEnabled() bool {
 	return emailSenderOverride != nil || strings.TrimSpace(os.Getenv("RESEND_API_KEY")) != ""
@@ -106,7 +108,7 @@ func sendEmailViaResend(toEmail, subject, htmlBody string) error {
 	log.Printf("[EMAIL] Resend error status=%d name=%s msg=%s", resp.StatusCode, errResp.Name, errResp.Message)
 
 	if strings.Contains(strings.ToLower(errResp.Message), "testing emails to your own email") {
-		return errors.New("почтовый домен ещё не подтверждён в Resend — сейчас письма отправляются только на тестовый email владельца")
+		return errResendDomainNotVerified
 	}
 	return errors.New("не удалось отправить письмо с кодом, попробуйте позже")
 }

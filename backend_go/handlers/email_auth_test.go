@@ -139,4 +139,22 @@ func TestEmailVerificationAndPasswordResetFlow(t *testing.T) {
 	if newLoginRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 with new password, got %d: %s", newLoginRec.Code, newLoginRec.Body.String())
 	}
+
+	// 9. Temporary bypass when Resend domain is not verified yet
+	emailSenderOverride = func(toEmail, subject, htmlBody string) error {
+		return errResendDomainNotVerified
+	}
+	bypassReq := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"email":"otheruser@gmail.com","username":"bypassuser","password":"Password123!"}`))
+	bypassRec := httptest.NewRecorder()
+	RegisterHandler(bypassRec, bypassReq)
+	if bypassRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with bypass, got %d: %s", bypassRec.Code, bypassRec.Body.String())
+	}
+	var bypassResp models.AuthResponse
+	if err := json.Unmarshal(bypassRec.Body.Bytes(), &bypassResp); err != nil {
+		t.Fatalf("unmarshal bypassResp: %v", err)
+	}
+	if bypassResp.RequiresVerification || bypassResp.AccessToken == "" {
+		t.Fatalf("expected immediate JWT token when Resend domain is unverified, got %+v", bypassResp)
+	}
 }
