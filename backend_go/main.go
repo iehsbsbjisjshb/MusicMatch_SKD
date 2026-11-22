@@ -155,6 +155,7 @@ func main() {
 	mux.HandleFunc("/chat/users", apiLimiter.Limit(handlers.ChatUsersHandler))
 	mux.HandleFunc("/chat/status", apiLimiter.Limit(handlers.ChatStatusHandler))
 	mux.HandleFunc("/chat/sync", apiLimiter.Limit(handlers.ChatSyncHandler))
+	mux.HandleFunc("/chat/clear", apiLimiter.Limit(handlers.ChatClearHandler))
 	mux.HandleFunc("/chat/upload", apiLimiter.Limit(handlers.ChatUploadHandler))
 	mux.HandleFunc("/chat/files/", apiLimiter.Limit(handlers.ChatFileServeHandler))
 

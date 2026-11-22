@@ -265,6 +265,14 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN banner_grad INTEGER DEFAULT 0")
 	}
 
+	// Миграция: мягкое удаление истории чата для отправителя/получателя
+	var hasDeletedBySender int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='deleted_by_sender'").Scan(&hasDeletedBySender)
+	if hasDeletedBySender == 0 {
+		_, _ = DB.Exec("ALTER TABLE messages ADD COLUMN deleted_by_sender INTEGER DEFAULT 0")
+		_, _ = DB.Exec("ALTER TABLE messages ADD COLUMN deleted_by_recipient INTEGER DEFAULT 0")
+	}
+
 	// Очистка возможных мок-данных из swipes
 	_, _ = DB.Exec("DELETE FROM swipes WHERE target_id LIKE 'mock_%' OR user_id LIKE 'mock_%'")
 

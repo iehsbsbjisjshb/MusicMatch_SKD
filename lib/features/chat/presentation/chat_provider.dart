@@ -398,6 +398,11 @@ class ChatNotifier extends StateNotifier<ChatState> {
               if (fromId != null && fromId.isNotEmpty) {
                 _setTyping(fromId, isTyping);
               }
+            } else if (type == 'chat_cleared') {
+              final fromId = data['from'] as String?;
+              if (fromId != null && fromId.isNotEmpty) {
+                _clearLocalChat(fromId);
+              }
             }
           } catch (_) {}
         },
@@ -787,6 +792,51 @@ class ChatNotifier extends StateNotifier<ChatState> {
         'is_typing': isTyping,
       }));
     } catch (_) {}
+  }
+
+  Future<void> _clearLocalChat(String peerId) async {
+    final updatedMsgs = Map<String, List<ChatMessage>>.from(state.messagesByUserId);
+    updatedMsgs.remove(peerId);
+    final updatedUnread = Map<String, int>.from(state.unreadByUserId);
+    updatedUnread.remove(peerId);
+    state = state.copyWith(
+      messagesByUserId: updatedMsgs,
+      unreadByUserId: updatedUnread,
+    );
+    try {
+      if (!Hive.isBoxOpen('chat_messages')) {
+        await Hive.openBox('chat_messages');
+      }
+      await Hive.box('chat_messages').delete(_hiveKey(peerId));
+    } catch (_) {}
+  }
+
+  /// Очищает историю переписки с собеседником (локально и на сервере).
+  /// Если [forEveryone] == true, удаляет переписку также и у собеседника.
+  Future<bool> clearChatHistory(String peerId, {required bool forEveryone}) async {
+    final token = _getAuthToken();
+    if (token.isNotEmpty && peerId != 'bot') {
+      try {
+        await Dio(BaseOptions(baseUrl: baseUrl)).post(
+          '/chat/clear',
+          data: {
+            'peer_id': peerId,
+            'for_everyone': forEveryone,
+          },
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        );
+      } on DioException catch (e) {
+        final code = e.response?.statusCode;
+        if (code == 401 || code == 403) {
+          _triggerSessionExpired();
+        }
+        return false;
+      } catch (_) {
+        return false;
+      }
+    }
+    await _clearLocalChat(peerId);
+    return true;
   }
 
   Future<void> sendRichMessage({

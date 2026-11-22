@@ -431,12 +431,21 @@ func ChatSyncHandler(w http.ResponseWriter, r *http.Request) {
 
 	if since != "" {
 		rows, err = db.DB.Query(
-			"SELECT id, sender_id, recipient_id, payload, timestamp, is_delivered FROM messages WHERE (sender_id = ? OR recipient_id = ?) AND timestamp > ? ORDER BY timestamp ASC LIMIT 300",
+			`SELECT id, sender_id, recipient_id, payload, timestamp, is_delivered
+			 FROM messages
+			 WHERE ((sender_id = ? AND COALESCE(deleted_by_sender, 0) = 0)
+			     OR (recipient_id = ? AND COALESCE(deleted_by_recipient, 0) = 0))
+			   AND timestamp > ?
+			 ORDER BY timestamp ASC LIMIT 300`,
 			me, me, since,
 		)
 	} else {
 		rows, err = db.DB.Query(
-			"SELECT id, sender_id, recipient_id, payload, timestamp, is_delivered FROM messages WHERE (sender_id = ? OR recipient_id = ?) ORDER BY timestamp ASC LIMIT 300",
+			`SELECT id, sender_id, recipient_id, payload, timestamp, is_delivered
+			 FROM messages
+			 WHERE ((sender_id = ? AND COALESCE(deleted_by_sender, 0) = 0)
+			     OR (recipient_id = ? AND COALESCE(deleted_by_recipient, 0) = 0))
+			 ORDER BY timestamp ASC LIMIT 300`,
 			me, me,
 		)
 	}
@@ -463,6 +472,106 @@ func ChatSyncHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.NewEncoder(w).Encode(list)
+}
+
+type chatClearRequest struct {
+	PeerID      string `json:"peer_id"`
+	ForEveryone bool   `json:"for_everyone"`
+}
+
+// ChatClearHandler очищает историю переписки с указанным собеседником (только для себя или для обоих)
+func ChatClearHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if r.Method != http.MethodPost {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+
+	authHeader := r.Header.Get("Authorization")
+	var tokenStr string
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+	}
+	if tokenStr == "" {
+		sendJSONError(w, "Требуется авторизация (отсутствует токен)", http.StatusUnauthorized)
+		return
+	}
+
+	claims, err := VerifyToken(tokenStr)
+	if err != nil {
+		sendJSONError(w, "Невалидный токен", http.StatusUnauthorized)
+		return
+	}
+
+	callerID, ok := claims["sub"].(string)
+	if !ok || callerID == "" {
+		sendJSONError(w, "Неверный идентификатор пользователя в токене", http.StatusUnauthorized)
+		return
+	}
+
+	var req chatClearRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		sendJSONError(w, "Некорректный JSON", http.StatusBadRequest)
+		return
+	}
+
+	peerID := strings.TrimSpace(req.PeerID)
+	if peerID == "" {
+		sendJSONError(w, "peer_id обязателен", http.StatusBadRequest)
+		return
+	}
+
+	if db.DB != nil {
+		if req.ForEveryone {
+			_, err = db.DB.Exec(
+				`DELETE FROM messages
+				 WHERE (sender_id = ? AND recipient_id = ?)
+				    OR (sender_id = ? AND recipient_id = ?)`,
+				callerID, peerID, peerID, callerID,
+			)
+		} else {
+			_, err = db.DB.Exec(
+				`UPDATE messages SET deleted_by_sender = 1
+				 WHERE sender_id = ? AND recipient_id = ?`,
+				callerID, peerID,
+			)
+			if err == nil {
+				_, err = db.DB.Exec(
+					`UPDATE messages SET deleted_by_recipient = 1
+					 WHERE recipient_id = ? AND sender_id = ?`,
+					callerID, peerID,
+				)
+			}
+			if err == nil {
+				_, _ = db.DB.Exec(
+					`DELETE FROM messages
+					 WHERE COALESCE(deleted_by_sender, 0) = 1
+					   AND COALESCE(deleted_by_recipient, 0) = 1`,
+				)
+			}
+		}
+		if err != nil {
+			log.Printf("[Chat] Ошибка очистки истории (%s <-> %s): %v", callerID, peerID, err)
+			sendJSONError(w, "Ошибка очистки истории", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	// Уведомляем собеседника в реальном времени, если история удалена для обоих
+	if req.ForEveryone && ChatHub != nil && peerID != "bot" {
+		ChatHub.SendToUser(models.WSMessage{
+			Type: "chat_cleared",
+			From: callerID,
+			To:   peerID,
+		})
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":       "cleared",
+		"peer_id":      peerID,
+		"for_everyone": req.ForEveryone,
+	})
 }
 
 func getBotReply(input string) string {

@@ -341,6 +341,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             tooltip: 'Поделиться треком',
             onPressed: () => _shareTrack(context),
           ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert, size: 20),
+            tooltip: 'Ещё',
+            color: const Color(0xFF1A1D29),
+            onSelected: (value) {
+              if (value == 'clear') {
+                _confirmClearHistory(context, isBot: isBot);
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem<String>(
+                value: 'clear',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                    SizedBox(width: 10),
+                    Text(
+                      'Очистить историю',
+                      style: TextStyle(color: Colors.redAccent, fontSize: 13.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       body: Center(
@@ -521,14 +546,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ),
                 ),
 
-              if (isBot && !isPeerTyping)
-                _BotQuickPromptsBar(
-                  onSelect: (prompt) {
-                    _messageController.text = prompt;
-                    _sendMessage();
-                  },
-                ),
-
               // Поле ввода
               _ChatInputBar(
                 controller: _messageController,
@@ -541,6 +558,87 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _confirmClearHistory(BuildContext context, {required bool isBot}) async {
+    bool deleteForEveryone = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF141720),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text(
+            'Очистить историю переписки?',
+            style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Все сообщения в этом чате будут удалены.',
+                style: TextStyle(color: Colors.white70, fontSize: 13.5),
+              ),
+              if (!isBot) ...[
+                const SizedBox(height: 12),
+                InkWell(
+                  onTap: () => setDialogState(() => deleteForEveryone = !deleteForEveryone),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        value: deleteForEveryone,
+                        activeColor: const Color(0xFFFF4D9D),
+                        onChanged: (val) => setDialogState(() => deleteForEveryone = val ?? false),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'Также удалить для ${widget.userName}',
+                          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: const Text('Отмена', style: TextStyle(color: Colors.white60)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: const Text(
+                'Очистить',
+                style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await ref
+        .read(chatProvider.notifier)
+        .clearChatHistory(widget.userId, forEveryone: !isBot && deleteForEveryone);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? ((!isBot && deleteForEveryone)
+                  ? 'История переписки удалена для вас и собеседника'
+                  : 'История переписки очищена')
+              : 'Не удалось очистить историю',
+        ),
+        duration: const Duration(seconds: 2),
       ),
     );
   }
