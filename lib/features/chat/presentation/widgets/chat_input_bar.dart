@@ -1,9 +1,9 @@
 part of '../chat_screen.dart';
 
 // -----------------------------------------------------------
-// Поле ввода с кнопкой отправки
+// Поле ввода в стиле Telegram с вложениями и панелью эмодзи
 // -----------------------------------------------------------
-class _ChatInputBar extends StatelessWidget {
+class _ChatInputBar extends StatefulWidget {
   final TextEditingController controller;
   final bool isConnected;
   final bool isAuthError;
@@ -21,92 +21,168 @@ class _ChatInputBar extends StatelessWidget {
   });
 
   @override
+  State<_ChatInputBar> createState() => _ChatInputBarState();
+}
+
+class _ChatInputBarState extends State<_ChatInputBar> {
+  bool _showEmojiPanel = false;
+
+  static const List<String> _emojis = [
+    '😀', '😂', '🥹', '😍', '🥰', '😎', '🤔', '😭',
+    '🔥', '❤️', '💔', '👍', '👎', '🤝', '🙏', '👏',
+    '🎵', '🎶', '🎧', '🎤', '🎸', '🎹', '✨', '💯',
+    '👀', '💀', '🚀', '🎉', '⚡', '🌙', '☕', '😈',
+  ];
+
+  void _insertEmoji(String emoji) {
+    final text = widget.controller.text;
+    final sel = widget.controller.selection;
+    final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+    final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
+    final nextText = text.replaceRange(start, end, emoji);
+    widget.controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xEE121024),
+        color: const Color(0xFF141824),
         border: Border(
-          top: BorderSide(color: Colors.white.withOpacity(0.12)),
+          top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
         ),
       ),
-      padding: EdgeInsets.fromLTRB(
-        8,
-        8,
-        12,
-        MediaQuery.of(context).viewInsets.bottom + 8,
-      ),
-      child: Row(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            icon: Icon(
-              Icons.attach_file,
-              color: isUploading ? Colors.white30 : const Color(0xFF00E5FF),
-              size: 22,
-            ),
-            tooltip: 'Прикрепить фото, документ, трек или анкету',
-            onPressed: (isConnected && !isUploading) ? onAttach : null,
-          ),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-              enabled: isConnected,
-              decoration: InputDecoration(
-                hintText: isConnected
-                    ? 'Сообщение...'
-                    : (isAuthError
-                        ? 'Сессия истекла — войдите заново'
-                        : 'Подключение к серверу...'),
-                hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
-                filled: true,
-                isDense: true,
-                fillColor: Colors.white.withOpacity(0.06),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  borderSide: const BorderSide(color: Color(0xFF00E5FF), width: 1.2),
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-              ),
-              maxLines: null,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => onSend(),
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: isConnected ? onSend : null,
-            child: Container(
-              width: 40,
-              height: 40,
+          if (_showEmojiPanel)
+            Container(
+              height: 132,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: isConnected
-                      ? [const Color(0xFF7C4DFF), const Color(0xFF00E5FF)]
-                      : [Colors.grey.shade700, Colors.grey.shade800],
+                color: const Color(0xFF10141F),
+                border: Border(
+                  bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
                 ),
-                boxShadow: isConnected
-                    ? [
-                        BoxShadow(
-                          color: const Color(0xFF7C4DFF).withOpacity(0.4),
-                          blurRadius: 12,
-                          offset: const Offset(0, 2),
-                        )
-                      ]
-                    : null,
-                shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.send, color: Colors.white, size: 18),
+              child: GridView.builder(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 42,
+                  mainAxisSpacing: 4,
+                  crossAxisSpacing: 4,
+                ),
+                itemCount: _emojis.length,
+                itemBuilder: (context, index) {
+                  final emoji = _emojis[index];
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _insertEmoji(emoji),
+                    child: Center(
+                      child: Text(emoji, style: const TextStyle(fontSize: 21)),
+                    ),
+                  );
+                },
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  icon: Transform.rotate(
+                    angle: 0.5,
+                    child: Icon(
+                      Icons.attach_file,
+                      color: widget.isUploading
+                          ? Colors.white30
+                          : const Color(0xFF7D8B99),
+                      size: 22,
+                    ),
+                  ),
+                  tooltip: 'Прикрепить фото, документ, трек или анкету',
+                  onPressed:
+                      (widget.isConnected && !widget.isUploading) ? widget.onAttach : null,
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: widget.controller,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    cursorColor: const Color(0xFF00E5FF),
+                    enabled: widget.isConnected,
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => widget.onSend(),
+                    decoration: InputDecoration(
+                      hintText: widget.isConnected
+                          ? 'Сообщение...'
+                          : (widget.isAuthError
+                              ? 'Сессия истекла — войдите заново'
+                              : 'Подключение к серверу...'),
+                      hintStyle: const TextStyle(
+                        color: Color(0xFF6C7883),
+                        fontSize: 14,
+                      ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      filled: false,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 11,
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    _showEmojiPanel
+                        ? Icons.keyboard_alt_outlined
+                        : Icons.sentiment_satisfied_outlined,
+                    color: _showEmojiPanel
+                        ? const Color(0xFF00E5FF)
+                        : const Color(0xFF7D8B99),
+                    size: 22,
+                  ),
+                  tooltip: 'Эмодзи',
+                  onPressed: widget.isConnected
+                      ? () => setState(() => _showEmojiPanel = !_showEmojiPanel)
+                      : null,
+                ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: widget.controller,
+                  builder: (context, value, _) {
+                    final hasText = value.text.trim().isNotEmpty;
+                    return IconButton(
+                      icon: Icon(
+                        Icons.send_rounded,
+                        color: (widget.isConnected && hasText)
+                            ? const Color(0xFF00E5FF)
+                            : const Color(0xFF6C7883),
+                        size: 22,
+                      ),
+                      tooltip: 'Отправить',
+                      onPressed: (widget.isConnected && hasText)
+                          ? () {
+                              if (_showEmojiPanel) {
+                                setState(() => _showEmojiPanel = false);
+                              }
+                              widget.onSend();
+                            }
+                          : null,
+                    );
+                  },
+                ),
+              ],
             ),
           ),
         ],
