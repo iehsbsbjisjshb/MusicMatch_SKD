@@ -52,22 +52,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Timer? _typingTimer;
   bool _isTypingSent = false;
   StreamSubscription<ChatRichPayload>? _botEventSub;
+  late final ChatNotifier _chatNotifier;
 
   @override
   void initState() {
     super.initState();
+    _chatNotifier = ref.read(chatProvider.notifier);
     _messageController.addListener(_handleTypingChanged);
     if (widget.userId == 'bot') {
-      _botEventSub = ref.read(chatProvider.notifier).botEvents.listen(_handleBotEvent);
+      _botEventSub = _chatNotifier.botEvents.listen(_handleBotEvent);
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final myUserId = ref.read(myUserIdProvider);
       if (myUserId.isNotEmpty) {
-        ref.read(chatProvider.notifier).syncMessages(myUserId);
+        _chatNotifier.syncMessages(myUserId);
       }
-      if (mounted) {
-        ref.read(chatProvider.notifier).setActiveChatPeer(widget.userId);
-      }
+      _chatNotifier.setActiveChatPeer(widget.userId);
     });
   }
 
@@ -138,12 +139,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
-    final chatNotifier = ref.read(chatProvider.notifier);
-    Future.microtask(() => chatNotifier.setActiveChatPeer(null));
+    Future.microtask(() => _chatNotifier.setActiveChatPeer(null));
     _botEventSub?.cancel();
     _typingTimer?.cancel();
     if (_isTypingSent && widget.userId != 'bot') {
-      ref.read(chatProvider.notifier).sendTyping(widget.userId, false);
+      _chatNotifier.sendTyping(widget.userId, false);
     }
     _messageController.removeListener(_handleTypingChanged);
     _messageController.dispose();

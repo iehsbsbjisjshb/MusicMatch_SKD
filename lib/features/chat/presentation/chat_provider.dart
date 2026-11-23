@@ -35,7 +35,7 @@ String sanitizeMessageContent(String input) {
 
 ImageProvider? resolveChatAvatarProvider(String raw) {
   final trimmed = raw.trim();
-  if (trimmed.isEmpty) return null;
+  if (trimmed.isEmpty || trimmed.startsWith('file:')) return null;
   if (trimmed.startsWith('data:image')) {
     final comma = trimmed.indexOf(',');
     if (comma != -1) {
