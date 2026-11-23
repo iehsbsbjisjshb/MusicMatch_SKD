@@ -39,7 +39,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   static const String _releasesUrl =
       'https://github.com/gribocek/MusicMatch/releases/latest';
-  static const String _tgBotUrl = 'https://t.me/Tich23123_bot';
+  static const String _tgBotUrl = 'https://t.me/Tech23123_bot';
 
   @override
   void initState() {
@@ -1124,7 +1124,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              'Привяжите @Tich23123_bot: отправляйте треки с сайта и выгружайте целые плейлисты одним ZIP-архивом с живыми статусами.',
+              'Привяжите @Tech23123_bot: отправляйте треки с сайта и выгружайте целые плейлисты одним ZIP-архивом с живыми статусами.',
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.68),
                 fontSize: 13.5,
@@ -1310,7 +1310,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
         icon: Icons.telegram_rounded,
         accent: const Color(0xFF7C4DFF),
         style: RevealStyle.flip3D,
-        btnLabel: 'Открыть @Tich23123_bot',
+        btnLabel: 'Открыть @Tech23123_bot',
         onTap: () => _openExternalUrl(_tgBotUrl),
       ),
     ];
@@ -1706,7 +1706,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   static const List<(String, String)> _privacySections = [
     (
       '1. Общие положения',
-      'Настоящая Политика конфиденциальности регулирует порядок обработки и защиты данных пользователей веб-платформы MusicMatch, мобильных приложений для Android и iOS, а также официального Telegram-бота @Tich23123_bot. Регистристрируясь в сервисе, вы подтверждаете согласие с данными условиями.',
+      'Настоящая Политика конфиденциальности регулирует порядок обработки и защиты данных пользователей веб-платформы MusicMatch, мобильных приложений для Android и iOS, а также официального Telegram-бота @Tech23123_bot. Регистрируясь в сервисе, вы подтверждаете согласие с данными условиями.',
     ),
     (
       '2. Какие данные мы собираем',
