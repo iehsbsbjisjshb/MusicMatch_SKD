@@ -168,8 +168,8 @@ func loadBotChatHistory(userID string, limit int) []aiHistoryItem {
 	}
 	rows, err := db.DB.Query(
 		`SELECT sender_id, payload FROM messages
-		 WHERE (sender_id = ? AND recipient_id = 'bot')
-		    OR (sender_id = 'bot' AND recipient_id = ?)
+		 WHERE ((sender_id = ? AND recipient_id = 'bot' AND COALESCE(deleted_by_sender, 0) = 0)
+		    OR (sender_id = 'bot' AND recipient_id = ? AND COALESCE(deleted_by_recipient, 0) = 0))
 		 ORDER BY timestamp DESC LIMIT ?`,
 		userID, userID, limit+1,
 	)

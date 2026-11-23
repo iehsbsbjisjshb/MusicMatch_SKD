@@ -815,7 +815,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
   /// Если [forEveryone] == true, удаляет переписку также и у собеседника.
   Future<bool> clearChatHistory(String peerId, {required bool forEveryone}) async {
     final token = _getAuthToken();
-    if (token.isNotEmpty && peerId != 'bot') {
+    if (token.isNotEmpty) {
       try {
         await Dio(BaseOptions(baseUrl: baseUrl)).post(
           '/chat/clear',

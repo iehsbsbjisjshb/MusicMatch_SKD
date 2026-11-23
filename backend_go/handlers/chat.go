@@ -523,7 +523,7 @@ func ChatClearHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if db.DB != nil {
-		if req.ForEveryone {
+		if req.ForEveryone || peerID == "bot" {
 			_, err = db.DB.Exec(
 				`DELETE FROM messages
 				 WHERE (sender_id = ? AND recipient_id = ?)

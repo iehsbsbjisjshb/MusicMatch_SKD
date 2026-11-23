@@ -90,4 +90,26 @@ func TestChatClearHandler_SelfOnlyAndForEveryone(t *testing.T) {
 	if got := len(syncMessagesForUser(t, "u1")); got != 0 {
 		t.Fatalf("expected 0 messages for u1 after for_everyone clear, got %d", got)
 	}
+
+	// 3. Clearing bot chat wipes bot memory (loadBotChatHistory) even if for_everyone=false
+	_, err = db.DB.Exec(
+		`INSERT INTO messages (id, sender_id, recipient_id, payload, timestamp, is_delivered) VALUES
+		 ('mb1', 'u1', 'bot', 'remember me', ?, 1),
+		 ('mb2', 'bot', 'u1', 'sure thing', ?, 1)`,
+		now, now,
+	)
+	if err != nil {
+		t.Fatalf("insert bot messages failed: %v", err)
+	}
+	bodyBot, _ := json.Marshal(map[string]interface{}{"peer_id": "bot", "for_everyone": false})
+	reqBot := httptest.NewRequest(http.MethodPost, "/chat/clear", bytes.NewReader(bodyBot))
+	reqBot.Header.Set("Authorization", "Bearer "+makeTestJWT(t, "u1"))
+	rrBot := httptest.NewRecorder()
+	ChatClearHandler(rrBot, reqBot)
+	if rrBot.Code != http.StatusOK {
+		t.Fatalf("clear bot returned %d: %s", rrBot.Code, rrBot.Body.String())
+	}
+	if hist := loadBotChatHistory("u1", 8); len(hist) != 0 {
+		t.Fatalf("expected empty bot history after clear, got %d items", len(hist))
+	}
 }
