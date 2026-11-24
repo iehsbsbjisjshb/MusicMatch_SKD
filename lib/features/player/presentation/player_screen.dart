@@ -2,6 +2,7 @@
 // ПОЛНОЭКРАННЫЙ ПЛЕЕР (Apple Music / Spotify / Tidal style)
 // ============================================================
 
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -30,9 +31,22 @@ class PlayerScreen extends ConsumerStatefulWidget {
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
 }
 
+enum _BackdropStyle {
+  livingCover('Обложка'),
+  aurora('Сияние'),
+  combo('Комбо');
+
+  final String label;
+  const _BackdropStyle(this.label);
+
+  _BackdropStyle get next =>
+      _BackdropStyle.values[(index + 1) % _BackdropStyle.values.length];
+}
+
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double? _dragProgress;
   bool _vinylMode = false;
+  _BackdropStyle _backdropStyle = _BackdropStyle.combo;
 
   @override
   Widget build(BuildContext context) {
@@ -101,6 +115,48 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             ],
           ),
           actions: [
+            // Переключатель стиля фоновой анимации (Живой фон / Сияние / Комбо)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: InkWell(
+                onTap: () => setState(() {
+                  _backdropStyle = _backdropStyle.next;
+                }),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.16),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 13,
+                        color: Color(0xFF00E5FF),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        _backdropStyle.label,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             IconButton(
               icon: const Icon(Icons.more_horiz_rounded, color: Colors.white),
               tooltip: 'Ещё',
@@ -112,8 +168,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // 1. Динамический ambient-фон из обложки трека (как в Apple Music)
-            _AmbientArtworkBackdrop(imageUrl: track.thumbnailUrl),
+            // 1. Живой анимированный фон (Apple Music + Aurora Glow)
+            _PlayerAnimatedBackdrop(
+              imageUrl: track.thumbnailUrl,
+              isPlaying: state.isPlaying,
+              style: _backdropStyle,
+            ),
 
             // 2. Основной контент (на десктопе — 2 колонки с живой очередью справа)
             SafeArea(
@@ -616,52 +676,200 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 }
 
-/// Мягкий размытый фон из обложки трека с плавным кроссфейдом (Apple Music style).
-class _AmbientArtworkBackdrop extends StatelessWidget {
+/// Анимированный фон плеера:
+/// - livingCover: плавно плывущая и «дышащая» размытая обложка (Apple Music)
+/// - aurora: переливающиеся световые волны северного сияния
+/// - combo: оба эффекта вместе
+/// Размытый слой изолирован в RepaintBoundary, чтобы GPU трансформировал его в 60 FPS.
+class _PlayerAnimatedBackdrop extends StatefulWidget {
   final String? imageUrl;
+  final bool isPlaying;
+  final _BackdropStyle style;
 
-  const _AmbientArtworkBackdrop({required this.imageUrl});
+  const _PlayerAnimatedBackdrop({
+    required this.imageUrl,
+    required this.isPlaying,
+    required this.style,
+  });
+
+  @override
+  State<_PlayerAnimatedBackdrop> createState() =>
+      _PlayerAnimatedBackdropState();
+}
+
+class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 26),
+    );
+    if (widget.isPlaying) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _PlayerAnimatedBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPlaying != oldWidget.isPlaying) {
+      if (widget.isPlaying) {
+        if (!_controller.isAnimating) {
+          _controller.repeat();
+        }
+      } else {
+        if (_controller.isAnimating) {
+          _controller.stop(canceled: false);
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final showCover = widget.style == _BackdropStyle.livingCover ||
+        widget.style == _BackdropStyle.combo;
+    final showAurora = widget.style == _BackdropStyle.aurora ||
+        widget.style == _BackdropStyle.combo;
+
+    final blurredArtworkChild =
+        (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
+            ? RepaintBoundary(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 650),
+                  child: SizedBox.expand(
+                    key: ValueKey(widget.imageUrl),
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: kIsWeb ? 34 : 52,
+                        sigmaY: kIsWeb ? 34 : 52,
+                      ),
+                      child: Opacity(
+                        opacity:
+                            widget.style == _BackdropStyle.combo ? 0.42 : 0.50,
+                        child: CachedNetworkImage(
+                          imageUrl: widget.imageUrl!,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null;
+
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
         children: [
+          // Глубокая ночная подложка
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  Color(0xFF16112E),
-                  Color(0xFF0C0A19),
-                  Color(0xFF07060F),
+                  Color(0xFF140F2B),
+                  Color(0xFF0B0917),
+                  Color(0xFF06050D),
                 ],
               ),
             ),
           ),
-          if (imageUrl != null && imageUrl!.isNotEmpty)
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 600),
-              child: SizedBox.expand(
-                key: ValueKey(imageUrl),
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(
-                    sigmaX: kIsWeb ? 36 : 54,
-                    sigmaY: kIsWeb ? 36 : 54,
-                  ),
-                  child: Opacity(
-                    opacity: 0.42,
-                    child: CachedNetworkImage(
-                      imageUrl: imageUrl!,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, __, ___) => const SizedBox.shrink(),
+
+          // Вариант 1: «Живая обложка» (медленное дыхание, дрейф и лёгкое вращение)
+          if (showCover && blurredArtworkChild != null)
+            ClipRect(
+              child: AnimatedBuilder(
+                animation: _controller,
+                child: blurredArtworkChild,
+                builder: (context, child) {
+                  final t = _controller.value * 2 * math.pi;
+                  final scale = 1.24 + 0.08 * math.sin(t);
+                  final angle = 0.09 * math.sin(t * 0.5);
+                  final dx = 22.0 * math.cos(t);
+                  final dy = 18.0 * math.sin(t * 2);
+                  return Transform.translate(
+                    offset: Offset(dx, dy),
+                    child: Transform.rotate(
+                      angle: angle,
+                      child: Transform.scale(
+                        scale: scale,
+                        child: child,
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
+
+          // Вариант 2: Северное сияние (плавно переливающиеся световые волны)
+          if (showAurora)
+            ClipRect(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  final h = constraints.maxHeight;
+                  final orbIntensity =
+                      widget.style == _BackdropStyle.aurora ? 1.0 : 0.72;
+
+                  return AnimatedBuilder(
+                    animation: _controller,
+                    builder: (context, _) {
+                      final t = _controller.value * 2 * math.pi;
+                      final p1 = Offset(
+                        w * (0.25 + 0.22 * math.cos(t)),
+                        h * (0.24 + 0.14 * math.sin(t)),
+                      );
+                      final p2 = Offset(
+                        w * (0.76 + 0.18 * math.sin(t + 1.4)),
+                        h * (0.68 + 0.16 * math.cos(t + 0.8)),
+                      );
+                      final p3 = Offset(
+                        w * (0.50 + 0.24 * math.cos(t * 2 + 2.2)),
+                        h * (0.46 + 0.18 * math.sin(t + 2.6)),
+                      );
+                      final pulse = 0.92 + 0.12 * math.sin(t * 2);
+
+                      return Stack(
+                        children: [
+                          _AuroraOrb(
+                            center: p1,
+                            radius: (w * 0.58).clamp(240.0, 520.0) * pulse,
+                            color: const Color(0xFF7C4DFF)
+                                .withValues(alpha: 0.34 * orbIntensity),
+                          ),
+                          _AuroraOrb(
+                            center: p2,
+                            radius: (w * 0.54).clamp(220.0, 480.0) * pulse,
+                            color: const Color(0xFF00E5FF)
+                                .withValues(alpha: 0.24 * orbIntensity),
+                          ),
+                          _AuroraOrb(
+                            center: p3,
+                            radius: (w * 0.44).clamp(180.0, 400.0),
+                            color: const Color(0xFFE040FB)
+                                .withValues(alpha: 0.20 * orbIntensity),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+
           // Тёмный градиентный scrim для идеальной читаемости текста и контролов
           DecoratedBox(
             decoration: BoxDecoration(
@@ -669,15 +877,52 @@ class _AmbientArtworkBackdrop extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  const Color(0xFF090714).withValues(alpha: 0.42),
-                  const Color(0xFF090714).withValues(alpha: 0.62),
-                  const Color(0xFF080712).withValues(alpha: 0.92),
+                  const Color(0xFF090714).withValues(alpha: 0.36),
+                  const Color(0xFF090714).withValues(alpha: 0.54),
+                  const Color(0xFF080712).withValues(alpha: 0.88),
                 ],
                 stops: const [0.0, 0.52, 1.0],
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AuroraOrb extends StatelessWidget {
+  final Offset center;
+  final double radius;
+  final Color color;
+
+  const _AuroraOrb({
+    required this.center,
+    required this.radius,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: center.dx - radius,
+      top: center.dy - radius,
+      child: IgnorePointer(
+        child: Container(
+          width: radius * 2,
+          height: radius * 2,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(
+              colors: [
+                color,
+                color.withValues(alpha: color.a * 0.35),
+                Colors.transparent,
+              ],
+              stops: const [0.0, 0.48, 1.0],
+            ),
+          ),
+        ),
       ),
     );
   }
