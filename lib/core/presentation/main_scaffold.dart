@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../features/auth/screens/music_preferences_screen.dart';
 import '../../features/player/presentation/mini_player_bar.dart';
@@ -41,6 +41,7 @@ class MainScaffold extends ConsumerWidget {
     final needsOnboarding = ref.watch(needsTasteOnboardingProvider);
     final location = GoRouterState.of(context).uri.toString();
     final currentIndex = _locationToIndex(location);
+    final isDesktop = MediaQuery.sizeOf(context).width >= 900;
 
     if (launchState.gateActive && !launchState.dismissed) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -54,110 +55,449 @@ class MainScaffold extends ConsumerWidget {
       });
     }
 
-    final menuVisible =
-        !launchState.gateActive || launchState.revealStarted || launchState.dismissed;
+    final menuVisible = !launchState.gateActive ||
+        launchState.revealStarted ||
+        launchState.dismissed;
 
     return PlayerKeyboardHandler(
       child: Scaffold(
-      backgroundColor: const Color(0xFF080712),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          IgnorePointer(
-            ignoring: !menuVisible,
-            child: TickerMode(
-              enabled: menuVisible,
-              child: RepaintBoundary(
-                child: AnimatedOpacity(
-                  opacity: menuVisible ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedScale(
-                    scale: menuVisible ? 1.0 : 0.975,
+        backgroundColor: const Color(0xFF080712),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(
+              ignoring: !menuVisible,
+              child: TickerMode(
+                enabled: menuVisible,
+                child: RepaintBoundary(
+                  child: AnimatedOpacity(
+                    opacity: menuVisible ? 1.0 : 0.0,
                     duration: const Duration(milliseconds: 420),
                     curve: Curves.easeOutCubic,
-                    child: LiquidBackground(
-                    child: Column(
-                      children: [
-                        Expanded(child: child),
-                        const RepaintBoundary(child: MiniPlayerBar()),
-                        SafeArea(
-                          top: false,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-                            child: Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 480),
-                                child: LiquidGlassContainer(
-                                  height: 56,
-                                  borderRadius: 24,
-                                  blur: 24,
-                                  opacity: 0.82,
-                                  tintColor: const Color(0xFF131124),
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                                  child: Row(
-                                    children: [
-                                      _NavItem(
-                                        icon: Icons.home_outlined,
-                                        selectedIcon: Icons.home,
-                                        label: 'Главная',
-                                        isSelected: currentIndex == 0,
-                                        onTap: () => _onNavigate(context, 0),
-                                      ),
-                                      _NavItem(
-                                        icon: Icons.library_music_outlined,
-                                        selectedIcon: Icons.library_music,
-                                        label: 'Плейлисты',
-                                        isSelected: currentIndex == 1,
-                                        onTap: () => _onNavigate(context, 1),
-                                      ),
-                                      _NavItem(
-                                        icon: Icons.favorite_outline,
-                                        selectedIcon: Icons.favorite,
-                                        label: 'Знакомства',
-                                        isSelected: currentIndex == 2,
-                                        onTap: () => _onNavigate(context, 2),
-                                      ),
-                                      _NavItem(
-                                        icon: Icons.person_outline,
-                                        selectedIcon: Icons.person,
-                                        label: 'Профиль',
-                                        isSelected: currentIndex == 3,
-                                        onTap: () => _onNavigate(context, 3),
-                                      ),
-                                    ],
+                    child: AnimatedScale(
+                      scale: menuVisible ? 1.0 : 0.975,
+                      duration: const Duration(milliseconds: 420),
+                      curve: Curves.easeOutCubic,
+                      child: LiquidBackground(
+                        child: isDesktop
+                            ? Column(
+                                children: [
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        _DesktopSidebar(
+                                          currentIndex: currentIndex,
+                                          onNavigate: (i) =>
+                                              _onNavigate(context, i),
+                                        ),
+                                        Expanded(child: child),
+                                      ],
+                                    ),
                                   ),
-                                ),
+                                  const RepaintBoundary(
+                                    child: MiniPlayerBar(desktopDock: true),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                children: [
+                                  Expanded(child: child),
+                                  const RepaintBoundary(
+                                    child: MiniPlayerBar(),
+                                  ),
+                                  SafeArea(
+                                    top: false,
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        2,
+                                        16,
+                                        10,
+                                      ),
+                                      child: Center(
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 480,
+                                          ),
+                                          child: LiquidGlassContainer(
+                                            height: 56,
+                                            borderRadius: 24,
+                                            blur: 24,
+                                            opacity: 0.82,
+                                            tintColor: const Color(0xFF131124),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                              vertical: 3,
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                _NavItem(
+                                                  icon: Icons.home_outlined,
+                                                  selectedIcon: Icons.home,
+                                                  label: 'Главная',
+                                                  isSelected: currentIndex == 0,
+                                                  onTap: () =>
+                                                      _onNavigate(context, 0),
+                                                ),
+                                                _NavItem(
+                                                  icon: Icons
+                                                      .library_music_outlined,
+                                                  selectedIcon:
+                                                      Icons.library_music,
+                                                  label: 'Плейлисты',
+                                                  isSelected: currentIndex == 1,
+                                                  onTap: () =>
+                                                      _onNavigate(context, 1),
+                                                ),
+                                                _NavItem(
+                                                  icon: Icons.favorite_outline,
+                                                  selectedIcon: Icons.favorite,
+                                                  label: 'Знакомства',
+                                                  isSelected: currentIndex == 2,
+                                                  onTap: () =>
+                                                      _onNavigate(context, 2),
+                                                ),
+                                                _NavItem(
+                                                  icon: Icons.person_outline,
+                                                  selectedIcon: Icons.person,
+                                                  label: 'Профиль',
+                                                  isSelected: currentIndex == 3,
+                                                  onTap: () =>
+                                                      _onNavigate(context, 3),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
+            if (launchState.gateActive && !launchState.dismissed)
+              HomeLaunchOverlay(
+                revealStarted: launchState.revealStarted,
+                onExitComplete: () {
+                  ref.read(homeLaunchGateProvider.notifier).markDismissed();
+                },
+              ),
+            if (launchState.dismissed &&
+                needsOnboarding &&
+                location.startsWith('/home'))
+              const MusicPreferencesScreen(
+                key: ValueKey('post-home-taste-onboarding'),
+                isOnboarding: true,
+                asOverlayCard: true,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopSidebar extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onNavigate;
+
+  const _DesktopSidebar({
+    required this.currentIndex,
+    required this.onNavigate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 228,
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E0C1D).withValues(alpha: 0.90),
+        border: Border(
+          right: BorderSide(
+            color: Colors.white.withValues(alpha: 0.08),
+            width: 1,
+          ),
+        ),
+      ),
+      child: SafeArea(
+        right: false,
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 20, 14, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Бренд-заголовок
+              InkWell(
+                onTap: () => onNavigate(0),
+                borderRadius: BorderRadius.circular(14),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF7C4DFF)
+                                  .withValues(alpha: 0.35),
+                              blurRadius: 12,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.graphic_eq_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'MusicMatch',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 22),
+
+              const Padding(
+                padding: EdgeInsets.only(left: 10, bottom: 8),
+                child: Text(
+                  'МЕНЮ',
+                  style: TextStyle(
+                    color: Colors.white38,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+              ),
+
+              _SidebarNavItem(
+                icon: Icons.home_outlined,
+                selectedIcon: Icons.home_rounded,
+                label: 'Главная',
+                isSelected: currentIndex == 0,
+                onTap: () => onNavigate(0),
+              ),
+              const SizedBox(height: 4),
+              _SidebarNavItem(
+                icon: Icons.library_music_outlined,
+                selectedIcon: Icons.library_music_rounded,
+                label: 'Плейлисты',
+                isSelected: currentIndex == 1,
+                onTap: () => onNavigate(1),
+              ),
+              const SizedBox(height: 4),
+              _SidebarNavItem(
+                icon: Icons.favorite_outline_rounded,
+                selectedIcon: Icons.favorite_rounded,
+                label: 'Знакомства',
+                isSelected: currentIndex == 2,
+                onTap: () => onNavigate(2),
+              ),
+              const SizedBox(height: 4),
+              _SidebarNavItem(
+                icon: Icons.person_outline_rounded,
+                selectedIcon: Icons.person_rounded,
+                label: 'Профиль',
+                isSelected: currentIndex == 3,
+                onTap: () => onNavigate(3),
+              ),
+
+              const Spacer(),
+
+              // Подсказка горячих клавиш для десктопа
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.07),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.keyboard_rounded,
+                          size: 13,
+                          color: Colors.white.withValues(alpha: 0.55),
+                        ),
+                        const SizedBox(width: 6),
+                        const Text(
+                          'Клавиши плеера',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const _ShortcutRow(keys: 'Space', label: 'Пауза / пуск'),
+                    const SizedBox(height: 4),
+                    const _ShortcutRow(keys: '← / →', label: 'Перемотка ±5с'),
+                    const SizedBox(height: 4),
+                    const _ShortcutRow(keys: 'M', label: 'Звук вкл/выкл'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarNavItem extends StatelessWidget {
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _SidebarNavItem({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        hoverColor: Colors.white.withValues(alpha: 0.06),
+        splashColor: const Color(0xFF7C4DFF).withValues(alpha: 0.18),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            gradient: isSelected
+                ? LinearGradient(
+                    colors: [
+                      const Color(0xFF7C4DFF).withValues(alpha: 0.34),
+                      const Color(0xFF00E5FF).withValues(alpha: 0.14),
+                    ],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(14),
+            border: isSelected
+                ? Border.all(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    width: 1,
+                  )
+                : null,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isSelected ? selectedIcon : icon,
+                size: 20,
+                color: isSelected ? const Color(0xFF00E5FF) : Colors.white60,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: isSelected ? Colors.white : Colors.white70,
+                    fontSize: 13.5,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (isSelected)
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF00E5FF),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShortcutRow extends StatelessWidget {
+  final String keys;
+  final String label;
+
+  const _ShortcutRow({required this.keys, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white54, fontSize: 10.5),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            keys,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          if (launchState.gateActive && !launchState.dismissed)
-            HomeLaunchOverlay(
-              revealStarted: launchState.revealStarted,
-              onExitComplete: () {
-                ref.read(homeLaunchGateProvider.notifier).markDismissed();
-              },
-            ),
-          if (launchState.dismissed &&
-              needsOnboarding &&
-              location.startsWith('/home'))
-            const MusicPreferencesScreen(
-              key: ValueKey('post-home-taste-onboarding'),
-              isOnboarding: true,
-              asOverlayCard: true,
-            ),
-        ],
-      ),
-      ),
+        ),
+      ],
     );
   }
 }
@@ -167,7 +507,6 @@ class _NavItem extends StatelessWidget {
   final IconData selectedIcon;
   final String label;
   final bool isSelected;
-  final int badgeCount;
   final VoidCallback onTap;
 
   const _NavItem({
@@ -175,7 +514,6 @@ class _NavItem extends StatelessWidget {
     required this.selectedIcon,
     required this.label,
     required this.isSelected,
-    this.badgeCount = 0,
     required this.onTap,
   });
 
@@ -185,8 +523,8 @@ class _NavItem extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
-        splashColor: const Color(0xFF7C4DFF).withOpacity(0.2),
-        highlightColor: const Color(0xFF7C4DFF).withOpacity(0.1),
+        splashColor: const Color(0xFF7C4DFF).withValues(alpha: 0.2),
+        highlightColor: const Color(0xFF7C4DFF).withValues(alpha: 0.1),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
           child: Column(
@@ -201,8 +539,8 @@ class _NavItem extends StatelessWidget {
                   gradient: isSelected
                       ? LinearGradient(
                           colors: [
-                            const Color(0xFF7C4DFF).withOpacity(0.40),
-                            const Color(0xFF00E5FF).withOpacity(0.20),
+                            const Color(0xFF7C4DFF).withValues(alpha: 0.40),
+                            const Color(0xFF00E5FF).withValues(alpha: 0.20),
                           ],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
@@ -210,55 +548,26 @@ class _NavItem extends StatelessWidget {
                       : null,
                   borderRadius: BorderRadius.circular(12),
                   border: isSelected
-                      ? Border.all(color: Colors.white.withOpacity(0.25), width: 1.0)
+                      ? Border.all(
+                          color: Colors.white.withValues(alpha: 0.25),
+                          width: 1.0,
+                        )
                       : null,
                   boxShadow: isSelected
                       ? [
                           BoxShadow(
-                            color: const Color(0xFF7C4DFF).withOpacity(0.35),
+                            color:
+                                const Color(0xFF7C4DFF).withValues(alpha: 0.35),
                             blurRadius: 12,
                             spreadRadius: 1,
                           ),
                         ]
                       : null,
                 ),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Icon(
-                      isSelected ? selectedIcon : icon,
-                      size: 18,
-                      color: isSelected ? Colors.white : Colors.white60,
-                    ),
-                    if (badgeCount > 0)
-                      Positioned(
-                        right: -9,
-                        top: -5,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4.5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFF4D9D),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: const Color(0xFF131124),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Text(
-                            badgeCount > 9 ? '9+' : '$badgeCount',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              height: 1.1,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+                child: Icon(
+                  isSelected ? selectedIcon : icon,
+                  size: 18,
+                  color: isSelected ? Colors.white : Colors.white60,
                 ),
               ),
               const SizedBox(height: 2),
