@@ -805,10 +805,32 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
     super.dispose();
   }
 
+  // Статичные предсозданные сферы сияния (0 аллокаций Gradient/Shader на кадр —
+  // чтобы процесс GPU в Firefox не раздувался в WebGL).
+  static final Widget _orbViolet = RepaintBoundary(
+    child: _StaticGlowOrb(
+      size: 620,
+      color: const Color(0xFF7C4DFF).withValues(alpha: 0.28),
+    ),
+  );
+  static final Widget _orbCyan = RepaintBoundary(
+    child: _StaticGlowOrb(
+      size: 560,
+      color: const Color(0xFF00E5FF).withValues(alpha: 0.20),
+    ),
+  );
+  static final Widget _orbMagenta = RepaintBoundary(
+    child: _StaticGlowOrb(
+      size: 460,
+      color: const Color(0xFFE040FB).withValues(alpha: 0.16),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    // Шелковистое размытие Apple Music поверх компактной текстуры 160×160 (в RepaintBoundary).
-    final blurredArtworkChild =
+    // Статичный шелковистый блюр обложки: растеризуется ОДИН РАЗ при смене трека
+    // (НЕ трансформируется каждый кадр, поэтому WebGL не плодит FBO-текстуры в памяти GPU).
+    final staticBlurredArtwork =
         (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
             ? RepaintBoundary(
                 child: AnimatedSwitcher(
@@ -817,11 +839,11 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
                     key: ValueKey(widget.imageUrl),
                     child: ImageFiltered(
                       imageFilter: ui.ImageFilter.blur(
-                        sigmaX: 30,
-                        sigmaY: 30,
+                        sigmaX: 32,
+                        sigmaY: 32,
                       ),
                       child: Opacity(
-                        opacity: 0.42,
+                        opacity: 0.44,
                         child: CachedNetworkImage(
                           imageUrl: widget.imageUrl!,
                           memCacheWidth: 160,
@@ -840,7 +862,7 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Глубокая ночная подложка
+          // 1. Глубокая ночная подложка
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -855,41 +877,57 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
             ),
           ),
 
-          // «Живая обложка» (медленное дыхание, дрейф и лёгкое вращение)
-          if (blurredArtworkChild != null)
-            ClipRect(
+          // 2. Шелковистый размытый фон обложки (статичный слой — 0 утечек GPU)
+          if (staticBlurredArtwork != null)
+            ClipRect(child: staticBlurredArtwork),
+
+          // 3. Мягкие световые волны сияния (только Transform.translate статичных текстур — 0 аллокаций)
+          ClipRect(
+            child: IgnorePointer(
               child: AnimatedBuilder(
                 animation: _controller,
-                child: blurredArtworkChild,
-                builder: (context, child) {
+                builder: (context, _) {
                   final t = _controller.value * 2 * math.pi;
-                  final scale = 1.24 + 0.08 * math.sin(t);
-                  final angle = 0.09 * math.sin(t * 0.5);
-                  final dx = 22.0 * math.cos(t);
-                  final dy = 18.0 * math.sin(t * 2);
-                  return Transform.translate(
-                    offset: Offset(dx, dy),
-                    child: Transform.rotate(
-                      angle: angle,
-                      child: Transform.scale(
-                        scale: scale,
-                        child: child,
+                  return Stack(
+                    children: [
+                      Align(
+                        alignment: Alignment.topLeft,
+                        child: Transform.translate(
+                          offset: Offset(
+                            -120 + 90 * math.cos(t),
+                            -120 + 60 * math.sin(t),
+                          ),
+                          child: _orbViolet,
+                        ),
                       ),
-                    ),
+                      Align(
+                        alignment: Alignment.bottomRight,
+                        child: Transform.translate(
+                          offset: Offset(
+                            120 + 80 * math.sin(t + 1.4),
+                            120 + 60 * math.cos(t + 0.8),
+                          ),
+                          child: _orbCyan,
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.center,
+                        child: Transform.translate(
+                          offset: Offset(
+                            100 * math.cos(t * 2 + 2.2),
+                            70 * math.sin(t + 2.6),
+                          ),
+                          child: _orbMagenta,
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
             ),
-
-          // Мягкие световые волны северного сияния (1 CustomPainter без пересоздания виджетов)
-          IgnorePointer(
-            child: CustomPaint(
-              painter: _AuroraBackdropPainter(animation: _controller),
-              size: Size.infinite,
-            ),
           ),
 
-          // Тёмный градиентный scrim для идеальной читаемости текста и контролов
+          // 4. Тёмный градиентный scrim для идеальной читаемости текста и контролов
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -910,63 +948,30 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
   }
 }
 
-class _AuroraBackdropPainter extends CustomPainter {
-  final Animation<double> animation;
+class _StaticGlowOrb extends StatelessWidget {
+  final double size;
+  final Color color;
 
-  _AuroraBackdropPainter({required this.animation}) : super(repaint: animation);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    if (w <= 0 || h <= 0) return;
-
-    final t = animation.value * 2 * math.pi;
-    final pulse = 0.92 + 0.12 * math.sin(t * 2);
-
-    _drawOrb(
-      canvas,
-      Offset(w * (0.25 + 0.22 * math.cos(t)), h * (0.24 + 0.14 * math.sin(t))),
-      (w * 0.58).clamp(220.0, 500.0) * pulse,
-      const Color(0xFF7C4DFF).withValues(alpha: 0.25),
-    );
-    _drawOrb(
-      canvas,
-      Offset(
-        w * (0.76 + 0.18 * math.sin(t + 1.4)),
-        h * (0.68 + 0.16 * math.cos(t + 0.8)),
-      ),
-      (w * 0.54).clamp(200.0, 460.0) * pulse,
-      const Color(0xFF00E5FF).withValues(alpha: 0.18),
-    );
-    _drawOrb(
-      canvas,
-      Offset(
-        w * (0.50 + 0.24 * math.cos(t * 2 + 2.2)),
-        h * (0.46 + 0.18 * math.sin(t + 2.6)),
-      ),
-      (w * 0.44).clamp(180.0, 380.0),
-      const Color(0xFFE040FB).withValues(alpha: 0.15),
-    );
-  }
-
-  void _drawOrb(Canvas canvas, Offset center, double radius, Color color) {
-    final paint = Paint()
-      ..shader = ui.Gradient.radial(
-        center,
-        radius,
-        [
-          color,
-          color.withValues(alpha: color.a * 0.35),
-          Colors.transparent,
-        ],
-        const [0.0, 0.48, 1.0],
-      );
-    canvas.drawCircle(center, radius, paint);
-  }
+  const _StaticGlowOrb({required this.size, required this.color});
 
   @override
-  bool shouldRepaint(covariant _AuroraBackdropPainter oldDelegate) => false;
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            color,
+            color.withValues(alpha: color.a * 0.35),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.48, 1.0],
+        ),
+      ),
+    );
+  }
 }
 
 class _HeroArtworkCard extends StatelessWidget {

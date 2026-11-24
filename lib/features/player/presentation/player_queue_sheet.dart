@@ -510,12 +510,6 @@ class _AnimatedEqualizerBarsState extends State<_AnimatedEqualizerBars>
               decoration: BoxDecoration(
                 color: const Color(0xFF00E5FF),
                 borderRadius: BorderRadius.circular(2),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
-                    blurRadius: 4,
-                  ),
-                ],
               ),
             );
           }),
