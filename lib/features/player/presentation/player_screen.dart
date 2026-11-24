@@ -3,10 +3,9 @@
 // ============================================================
 
 import 'dart:math' as math;
-import 'dart:ui';
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart' show LoopMode;
@@ -707,25 +706,24 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
 
   @override
   Widget build(BuildContext context) {
-    final blurredArtworkChild =
+    // Микро-обложка 48×48 с билинейным GPU-растяжением (FilterQuality.medium)
+    // даёт мягкий размытый Apple Music фон БЕЗ тяжёлого ImageFilter.blur в WebGL (~9 КБ вместо десятков МБ).
+    final softArtworkChild =
         (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
             ? RepaintBoundary(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 650),
                   child: SizedBox.expand(
                     key: ValueKey(widget.imageUrl),
-                    child: ImageFiltered(
-                      imageFilter: ImageFilter.blur(
-                        sigmaX: kIsWeb ? 34 : 52,
-                        sigmaY: kIsWeb ? 34 : 52,
-                      ),
-                      child: Opacity(
-                        opacity: 0.42,
-                        child: CachedNetworkImage(
-                          imageUrl: widget.imageUrl!,
-                          fit: BoxFit.cover,
-                          errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                        ),
+                    child: Opacity(
+                      opacity: 0.44,
+                      child: CachedNetworkImage(
+                        imageUrl: widget.imageUrl!,
+                        memCacheWidth: 48,
+                        memCacheHeight: 48,
+                        filterQuality: FilterQuality.medium,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, __, ___) => const SizedBox.shrink(),
                       ),
                     ),
                   ),
@@ -753,11 +751,11 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
           ),
 
           // «Живая обложка» (медленное дыхание, дрейф и лёгкое вращение)
-          if (blurredArtworkChild != null)
+          if (softArtworkChild != null)
             ClipRect(
               child: AnimatedBuilder(
                 animation: _controller,
-                child: blurredArtworkChild,
+                child: softArtworkChild,
                 builder: (context, child) {
                   final t = _controller.value * 2 * math.pi;
                   final scale = 1.24 + 0.08 * math.sin(t);
@@ -778,57 +776,11 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
               ),
             ),
 
-          // Мягкие световые волны северного сияния
-          ClipRect(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final w = constraints.maxWidth;
-                final h = constraints.maxHeight;
-                const orbIntensity = 0.72;
-
-                return AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, _) {
-                    final t = _controller.value * 2 * math.pi;
-                    final p1 = Offset(
-                      w * (0.25 + 0.22 * math.cos(t)),
-                      h * (0.24 + 0.14 * math.sin(t)),
-                    );
-                    final p2 = Offset(
-                      w * (0.76 + 0.18 * math.sin(t + 1.4)),
-                      h * (0.68 + 0.16 * math.cos(t + 0.8)),
-                    );
-                    final p3 = Offset(
-                      w * (0.50 + 0.24 * math.cos(t * 2 + 2.2)),
-                      h * (0.46 + 0.18 * math.sin(t + 2.6)),
-                    );
-                    final pulse = 0.92 + 0.12 * math.sin(t * 2);
-
-                    return Stack(
-                      children: [
-                        _AuroraOrb(
-                          center: p1,
-                          radius: (w * 0.58).clamp(240.0, 520.0) * pulse,
-                          color: const Color(0xFF7C4DFF)
-                              .withValues(alpha: 0.34 * orbIntensity),
-                        ),
-                        _AuroraOrb(
-                          center: p2,
-                          radius: (w * 0.54).clamp(220.0, 480.0) * pulse,
-                          color: const Color(0xFF00E5FF)
-                              .withValues(alpha: 0.24 * orbIntensity),
-                        ),
-                        _AuroraOrb(
-                          center: p3,
-                          radius: (w * 0.44).clamp(180.0, 400.0),
-                          color: const Color(0xFFE040FB)
-                              .withValues(alpha: 0.20 * orbIntensity),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
+          // Мягкие световые волны северного сияния (1 CustomPainter без пересоздания виджетов)
+          IgnorePointer(
+            child: CustomPaint(
+              painter: _AuroraBackdropPainter(animation: _controller),
+              size: Size.infinite,
             ),
           ),
 
@@ -853,41 +805,63 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
   }
 }
 
-class _AuroraOrb extends StatelessWidget {
-  final Offset center;
-  final double radius;
-  final Color color;
+class _AuroraBackdropPainter extends CustomPainter {
+  final Animation<double> animation;
 
-  const _AuroraOrb({
-    required this.center,
-    required this.radius,
-    required this.color,
-  });
+  _AuroraBackdropPainter({required this.animation}) : super(repaint: animation);
 
   @override
-  Widget build(BuildContext context) {
-    return Positioned(
-      left: center.dx - radius,
-      top: center.dy - radius,
-      child: IgnorePointer(
-        child: Container(
-          width: radius * 2,
-          height: radius * 2,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [
-                color,
-                color.withValues(alpha: color.a * 0.35),
-                Colors.transparent,
-              ],
-              stops: const [0.0, 0.48, 1.0],
-            ),
-          ),
-        ),
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    if (w <= 0 || h <= 0) return;
+
+    final t = animation.value * 2 * math.pi;
+    final pulse = 0.92 + 0.12 * math.sin(t * 2);
+
+    _drawOrb(
+      canvas,
+      Offset(w * (0.25 + 0.22 * math.cos(t)), h * (0.24 + 0.14 * math.sin(t))),
+      (w * 0.58).clamp(220.0, 500.0) * pulse,
+      const Color(0xFF7C4DFF).withValues(alpha: 0.25),
+    );
+    _drawOrb(
+      canvas,
+      Offset(
+        w * (0.76 + 0.18 * math.sin(t + 1.4)),
+        h * (0.68 + 0.16 * math.cos(t + 0.8)),
       ),
+      (w * 0.54).clamp(200.0, 460.0) * pulse,
+      const Color(0xFF00E5FF).withValues(alpha: 0.18),
+    );
+    _drawOrb(
+      canvas,
+      Offset(
+        w * (0.50 + 0.24 * math.cos(t * 2 + 2.2)),
+        h * (0.46 + 0.18 * math.sin(t + 2.6)),
+      ),
+      (w * 0.44).clamp(180.0, 380.0),
+      const Color(0xFFE040FB).withValues(alpha: 0.15),
     );
   }
+
+  void _drawOrb(Canvas canvas, Offset center, double radius, Color color) {
+    final paint = Paint()
+      ..shader = ui.Gradient.radial(
+        center,
+        radius,
+        [
+          color,
+          color.withValues(alpha: color.a * 0.35),
+          Colors.transparent,
+        ],
+        const [0.0, 0.48, 1.0],
+      );
+    canvas.drawCircle(center, radius, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AuroraBackdropPainter oldDelegate) => false;
 }
 
 class _HeroArtworkCard extends StatelessWidget {
