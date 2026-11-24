@@ -72,10 +72,11 @@ class Track {
         ? (thumbs.last['url'] as String?)
         : null;
     final rawThumb = lastThumb ?? json['thumbnailUrl'] as String?;
-    final cleanThumb = (rawThumb != null &&
-            rawThumb.trim().isNotEmpty &&
-            !rawThumb.contains('default_avatar'))
-        ? rawThumb
+    final trimmedThumb = rawThumb?.trim() ?? '';
+    final isHttpThumb = trimmedThumb.startsWith('https://') ||
+        trimmedThumb.startsWith('http://');
+    final cleanThumb = (isHttpThumb && !trimmedThumb.contains('default_avatar'))
+        ? trimmedThumb
         : null;
     final albumRaw = json['album'];
     final albumName = albumRaw is Map

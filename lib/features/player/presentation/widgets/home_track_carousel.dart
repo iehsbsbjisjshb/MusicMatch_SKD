@@ -182,20 +182,29 @@ class _HorizontalTrackList extends ConsumerWidget {
                     borderRadius: BorderRadius.circular(8),
                     child: Stack(
                       children: [
-                        CachedNetworkImage(
-                          imageUrl: track.thumbnailUrl ?? '',
-                          width: 108,
-                          height: 108,
-                          memCacheWidth: 216,
-                          memCacheHeight: 216,
-                          fit: BoxFit.cover,
-                          errorWidget: (_, __, ___) => Container(
-                            width: 108,
-                            height: 108,
-                            color: const Color(0xFF1E1E2E),
-                            child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
-                          ),
-                        ),
+                        (track.thumbnailUrl != null &&
+                                (track.thumbnailUrl!.startsWith('https://') ||
+                                    track.thumbnailUrl!.startsWith('http://')))
+                            ? CachedNetworkImage(
+                                imageUrl: track.thumbnailUrl!,
+                                width: 108,
+                                height: 108,
+                                memCacheWidth: 216,
+                                memCacheHeight: 216,
+                                fit: BoxFit.cover,
+                                errorWidget: (_, __, ___) => Container(
+                                  width: 108,
+                                  height: 108,
+                                  color: const Color(0xFF1E1E2E),
+                                  child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
+                                ),
+                              )
+                            : Container(
+                                width: 108,
+                                height: 108,
+                                color: const Color(0xFF1E1E2E),
+                                child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
+                              ),
                         if (track.isPreview)
                           Positioned(
                             left: 4,
@@ -315,20 +324,29 @@ class _TrackTile extends ConsumerWidget {
       ),
       leading: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: CachedNetworkImage(
-          imageUrl: track.thumbnailUrl ?? '',
-          width: 40,
-          height: 40,
-          memCacheWidth: 80,
-          memCacheHeight: 80,
-          fit: BoxFit.cover,
-          errorWidget: (_, __, ___) => Container(
-            width: 40,
-            height: 40,
-            color: Colors.white.withOpacity(0.08),
-            child: const Icon(Icons.music_note, color: Colors.white38, size: 18),
-          ),
-        ),
+        child: (track.thumbnailUrl != null &&
+                (track.thumbnailUrl!.startsWith('https://') ||
+                    track.thumbnailUrl!.startsWith('http://')))
+            ? CachedNetworkImage(
+                imageUrl: track.thumbnailUrl!,
+                width: 40,
+                height: 40,
+                memCacheWidth: 80,
+                memCacheHeight: 80,
+                fit: BoxFit.cover,
+                errorWidget: (_, __, ___) => Container(
+                  width: 40,
+                  height: 40,
+                  color: Colors.white.withValues(alpha: 0.08),
+                  child: const Icon(Icons.music_note, color: Colors.white38, size: 18),
+                ),
+              )
+            : Container(
+                width: 40,
+                height: 40,
+                color: Colors.white.withValues(alpha: 0.08),
+                child: const Icon(Icons.music_note, color: Colors.white38, size: 18),
+              ),
       ),
       title: Text(
         track.title,

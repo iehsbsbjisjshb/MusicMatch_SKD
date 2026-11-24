@@ -321,7 +321,9 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: coverThumb != null && coverThumb.isNotEmpty
+                              child: coverThumb != null &&
+                                      (coverThumb.startsWith('https://') ||
+                                          coverThumb.startsWith('http://'))
                                   ? CachedNetworkImage(
                                       imageUrl: coverThumb,
                                       width: 54,
@@ -483,7 +485,9 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
 
 Widget _trackArt(Track track) => ClipRRect(
       borderRadius: BorderRadius.circular(6),
-      child: track.thumbnailUrl != null && track.thumbnailUrl!.isNotEmpty
+      child: track.thumbnailUrl != null &&
+              (track.thumbnailUrl!.startsWith('https://') ||
+                  track.thumbnailUrl!.startsWith('http://'))
           ? CachedNetworkImage(
               imageUrl: track.thumbnailUrl!,
               width: 40,

@@ -110,31 +110,42 @@ class _VinylDiscWidgetState extends State<VinylDiscWidget>
                 child: SizedBox(
                   width: size * (isCompact ? 0.65 : 0.54),
                   height: size * (isCompact ? 0.65 : 0.54),
-                  child: CachedNetworkImage(
-                    imageUrl: widget.imageUrl ?? '',
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      color: const Color(0xFF1E1E2E),
-                      child: const Center(
-                        child: SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Color(0xFF7C4DFF),
+                  child: (widget.imageUrl != null &&
+                          (widget.imageUrl!.startsWith('https://') ||
+                              widget.imageUrl!.startsWith('http://')))
+                      ? CachedNetworkImage(
+                          imageUrl: widget.imageUrl!,
+                          fit: BoxFit.cover,
+                          placeholder: (_, __) => Container(
+                            color: const Color(0xFF1E1E2E),
+                            child: const Center(
+                              child: SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Color(0xFF7C4DFF),
+                                ),
+                              ),
+                            ),
+                          ),
+                          errorWidget: (_, __, ___) => Container(
+                            color: const Color(0xFF1E1E2E),
+                            child: Icon(
+                              Icons.music_note,
+                              size: size * 0.25,
+                              color: Colors.white30,
+                            ),
+                          ),
+                        )
+                      : Container(
+                          color: const Color(0xFF1E1E2E),
+                          child: Icon(
+                            Icons.music_note,
+                            size: size * 0.25,
+                            color: Colors.white30,
                           ),
                         ),
-                      ),
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      color: const Color(0xFF1E1E2E),
-                      child: Icon(
-                        Icons.music_note,
-                        size: size * 0.25,
-                        color: Colors.white30,
-                      ),
-                    ),
-                  ),
                 ),
               ),
 
