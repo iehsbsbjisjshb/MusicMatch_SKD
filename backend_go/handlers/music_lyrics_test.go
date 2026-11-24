@@ -82,3 +82,15 @@ func TestLyricsRecordMatches(t *testing.T) {
 		t.Error("expected >30s duration mismatch to be rejected")
 	}
 }
+
+func TestExtractPrimaryArtist(t *testing.T) {
+	if got := extractPrimaryArtist("Miyagi & Эндшпиль"); got != "Miyagi" {
+		t.Errorf("got %q, want Miyagi", got)
+	}
+	if got := extractPrimaryArtist("АКА, ШГШ"); got != "АКА" {
+		t.Errorf("got %q, want АКА", got)
+	}
+	if got := extractPrimaryArtist("Kavinsky"); got != "Kavinsky" {
+		t.Errorf("got %q, want Kavinsky", got)
+	}
+}

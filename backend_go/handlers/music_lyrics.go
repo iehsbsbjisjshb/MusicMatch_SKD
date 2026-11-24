@@ -261,14 +261,33 @@ func lyricsRecordMatches(rec lrcLibRecord, wantTitle, wantArtist string, wantDur
 	return true
 }
 
+var multiArtistSplitRe = regexp.MustCompile(`(?i)\s*(?:,|&|×|\bx\b|\band\b|\bи\b)\s*`)
+
+func extractPrimaryArtist(artist string) string {
+	parts := multiArtistSplitRe.Split(strings.TrimSpace(artist), -1)
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			return trimmed
+		}
+	}
+	return strings.TrimSpace(artist)
+}
+
 func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSec int) LyricsResponse {
-	client := &http.Client{Timeout: 7 * time.Second}
+	client := &http.Client{Timeout: 6 * time.Second}
 	ua := "MusicMatch/1.0 (https://musicmatch.app)"
 
-	// 1. Точный запрос /api/get (если есть и название, и артист)
+	primaryArtist := extractPrimaryArtist(artist)
+
+	// 1. Точный запрос /api/get (сначала полный артист, затем основной при коллабе "A, B")
 	if title != "" && !isGenericArtist(artist) {
 		if res, ok := queryLRCLIBGet(ctx, client, ua, title, artist, durationSec); ok {
 			return res
+		}
+		if primaryArtist != "" && !strings.EqualFold(primaryArtist, artist) {
+			if res, ok := queryLRCLIBGet(ctx, client, ua, title, primaryArtist, durationSec); ok {
+				return res
+			}
 		}
 	}
 
@@ -277,13 +296,76 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 		if res, ok := queryLRCLIBSearch(ctx, client, ua, artist+" "+title, title, artist, durationSec); ok {
 			return res
 		}
+		if primaryArtist != "" && !strings.EqualFold(primaryArtist, artist) {
+			if res, ok := queryLRCLIBSearch(ctx, client, ua, primaryArtist+" "+title, title, primaryArtist, durationSec); ok {
+				return res
+			}
+		}
 	} else if title != "" {
 		if res, ok := queryLRCLIBSearch(ctx, client, ua, title, title, artist, durationSec); ok {
 			return res
 		}
 	}
 
+	// 3. Второй бесплатный источник без ключей — lyrics.ovh (огромная база обычных текстов)
+	if title != "" && !isGenericArtist(primaryArtist) {
+		if res, ok := queryLyricsOVH(ctx, client, ua, primaryArtist, title); ok {
+			return res
+		}
+	}
+
 	return LyricsResponse{Found: false}
+}
+
+func queryLyricsOVH(ctx context.Context, client *http.Client, ua, artist, title string) (LyricsResponse, bool) {
+	ovhCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	endpoint := fmt.Sprintf(
+		"https://api.lyrics.ovh/v1/%s/%s",
+		url.PathEscape(artist),
+		url.PathEscape(title),
+	)
+	req, err := http.NewRequestWithContext(ovhCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	req.Header.Set("User-Agent", ua)
+	resp, err := client.Do(req)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return LyricsResponse{}, false
+	}
+	var payload struct {
+		Lyrics string `json:"lyrics"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return LyricsResponse{}, false
+	}
+	plain := strings.TrimSpace(payload.Lyrics)
+	if plain == "" {
+		return LyricsResponse{}, false
+	}
+	// lyrics.ovh иногда добавляет первую строку "Paroles de la chanson X par Y"
+	if strings.HasPrefix(plain, "Paroles de la chanson") {
+		if nl := strings.IndexByte(plain, '\n'); nl >= 0 {
+			plain = strings.TrimSpace(plain[nl+1:])
+		}
+	}
+	if plain == "" {
+		return LyricsResponse{}, false
+	}
+	return LyricsResponse{
+		Found:         true,
+		Synced:        false,
+		Plain:         plain,
+		Source:        "lyrics.ovh",
+		MatchedTitle:  title,
+		MatchedArtist: artist,
+	}, true
 }
 
 func queryLRCLIBGet(ctx context.Context, client *http.Client, ua, title, artist string, durationSec int) (LyricsResponse, bool) {
