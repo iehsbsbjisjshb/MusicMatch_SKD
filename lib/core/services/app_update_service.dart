@@ -9,6 +9,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api_config.dart';
@@ -227,7 +228,13 @@ Future<void> showAppUpdateDialog(
       actions: [
         if (!info.isMandatory)
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () {
+              if (Hive.isBoxOpen('user_prefs')) {
+                Hive.box('user_prefs')
+                    .put('dismissed_update_version', info.latestVersion);
+              }
+              Navigator.of(ctx).pop();
+            },
             child: const Text(
               'Позже',
               style: TextStyle(color: Colors.white54),
@@ -250,4 +257,33 @@ Future<void> showAppUpdateDialog(
       ],
     ),
   );
+}
+
+bool _startupUpdateCheckStarted = false;
+
+/// Автоматическая фоновая проверка обновлений при запуске на телефоне (1 раз за сессию).
+/// На Web не запускается (там свежая версия всегда приходит с Cloudflare Workers).
+Future<void> checkAndPromptStartupUpdate(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  if (kIsWeb || _startupUpdateCheckStarted) return;
+  _startupUpdateCheckStarted = true;
+
+  try {
+    final service = ref.read(appUpdateServiceProvider);
+    final info = await service.checkForUpdate();
+    if (!info.hasUpdate) return;
+
+    if (!info.isMandatory && Hive.isBoxOpen('user_prefs')) {
+      final dismissed =
+          Hive.box('user_prefs').get('dismissed_update_version') as String?;
+      if (dismissed == info.latestVersion) return;
+    }
+
+    if (!context.mounted) return;
+    await showAppUpdateDialog(context, service, info);
+  } catch (_) {
+    // Тихо игнорируем сетевые ошибки при фоновой проверке
+  }
 }

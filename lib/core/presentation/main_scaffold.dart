@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/screens/music_preferences_screen.dart';
 import '../../features/player/presentation/mini_player_bar.dart';
 import '../../features/player/presentation/player_keyboard_handler.dart';
+import '../services/app_update_service.dart';
 import '../services/music_preferences_service.dart';
 import 'home_launch_gate.dart';
 import 'liquid_glass.dart';
@@ -58,6 +59,14 @@ class MainScaffold extends ConsumerWidget {
     final menuVisible = !launchState.gateActive ||
         launchState.revealStarted ||
         launchState.dismissed;
+
+    if ((!launchState.gateActive || launchState.dismissed) && !needsOnboarding) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) {
+          checkAndPromptStartupUpdate(context, ref);
+        }
+      });
+    }
 
     return PlayerKeyboardHandler(
       child: Scaffold(
