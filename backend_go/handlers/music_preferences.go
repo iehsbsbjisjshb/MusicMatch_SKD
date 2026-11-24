@@ -201,6 +201,42 @@ func loadRecentLikedArtists(userID string, limit int) []string {
 	return artists
 }
 
+const (
+	recMinDurationSec = 45  // отсекаем 30с превью и короткие джинглы из ленты рекомендаций
+	recMaxDurationSec = 600 // отсекаем часовые DJ-миксы, подкасты и полные альбомы (> 10 мин)
+)
+
+var recBlockedTitleKeywords = []string{
+	"1 hour", "2 hour", "3 hour", "10 hour",
+	"1 час", "2 часа", "3 часа",
+	"full album", "полный альбом",
+	"dj set", "live set", "boiler room",
+	"podcast", "подкаст", "interview", "интервью",
+	"reaction", "реакция",
+	"megamix", "мегамикс", "сборник", "compilation",
+	"nonstop", "non-stop", "playlist", "плейлист",
+}
+
+// isEligibleForRecommendation фильтрует длинные миксы, подкасты и 30с превью из ленты «Для вас».
+func isEligibleForRecommendation(t models.Track) bool {
+	if t.IsPreview {
+		return false
+	}
+	if t.DurationSeconds > recMaxDurationSec {
+		return false
+	}
+	if t.DurationSeconds > 0 && t.DurationSeconds < recMinDurationSec {
+		return false
+	}
+	lowerTitle := strings.ToLower(strings.TrimSpace(t.Title))
+	for _, kw := range recBlockedTitleKeywords {
+		if strings.Contains(lowerTitle, kw) {
+			return false
+		}
+	}
+	return true
+}
+
 func forYouCacheKey(userID string, queries []string) string {
 	h := sha256.Sum256([]byte(strings.Join(queries, "|")))
 	return "foryou:" + userID + ":" + hex.EncodeToString(h[:8])
@@ -267,8 +303,14 @@ func MusicForYouHandler(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func(idx int, query string) {
 			defer wg.Done()
-			if tracks, err := searchMusicWithSource(query, "all", 8); err == nil {
-				buckets[idx] = tracks
+			if tracks, err := searchMusicWithSource(query, "all", 12); err == nil {
+				filtered := make([]models.Track, 0, len(tracks))
+				for _, t := range tracks {
+					if isEligibleForRecommendation(t) {
+						filtered = append(filtered, t)
+					}
+				}
+				buckets[idx] = filtered
 			}
 		}(i, q)
 	}

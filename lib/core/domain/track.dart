@@ -15,6 +15,7 @@ class Track {
   final List<String> genres;
   final bool isLiked;
   final String source; // 'youtube' или 'soundcloud'
+  final bool isPreview; // 30-секундное превью (например, SoundCloud GO+)
 
   const Track({
     required this.id,
@@ -28,6 +29,7 @@ class Track {
     this.genres = const [],
     this.isLiked = false,
     this.source = 'youtube',
+    this.isPreview = false,
   });
 
   Track copyWith({
@@ -42,6 +44,7 @@ class Track {
     List<String>? genres,
     bool? isLiked,
     String? source,
+    bool? isPreview,
   }) {
     return Track(
       id: id ?? this.id,
@@ -55,6 +58,7 @@ class Track {
       genres: genres ?? this.genres,
       isLiked: isLiked ?? this.isLiked,
       source: source ?? this.source,
+      isPreview: isPreview ?? this.isPreview,
     );
   }
 
@@ -78,6 +82,15 @@ class Track {
         ? albumRaw['name'] as String?
         : (albumRaw is String ? albumRaw : null);
 
+    final durSeconds = int.tryParse(
+          (json['duration_seconds'] ?? json['duration'])?.toString() ?? '0',
+        ) ??
+        0;
+    final explicitPreview =
+        json['is_preview'] == true || json['isPreview'] == true;
+    final isPreview = explicitPreview ||
+        (source == 'soundcloud' && durSeconds >= 28 && durSeconds <= 31);
+
     return Track(
       id: rawId,
       title: json['title'] as String? ?? 'Unknown Track',
@@ -88,14 +101,13 @@ class Track {
           'Unknown Artist',
       album: albumName,
       thumbnailUrl: cleanThumb,
-      duration: Duration(
-        seconds: int.tryParse((json['duration_seconds'] ?? json['duration'])?.toString() ?? '0') ?? 0,
-      ),
+      duration: Duration(seconds: durSeconds),
       youtubeId: (json['videoId'] ?? json['youtubeId']) as String? ?? rawId,
       musicBrainzId: (json['mbid'] ?? json['musicBrainzId']) as String?,
       genres: (json['genres'] as List?)?.cast<String>() ?? [],
       isLiked: (json['isLiked'] ?? json['is_liked']) == true,
       source: source,
+      isPreview: isPreview,
     );
   }
 
@@ -111,6 +123,7 @@ class Track {
         'genres': genres,
         'isLiked': isLiked,
         'source': source,
+        'isPreview': isPreview,
       };
 
   @override

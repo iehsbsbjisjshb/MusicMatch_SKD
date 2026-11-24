@@ -352,12 +352,15 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var item struct {
-			ID         interface{} `json:"id"`
-			Title      string      `json:"title"`
-			Uploader   string      `json:"uploader"`
-			Artist     string      `json:"artist"`
-			Duration   float64     `json:"duration"`
-			Thumbnails []struct {
+			ID           interface{} `json:"id"`
+			Title        string      `json:"title"`
+			Uploader     string      `json:"uploader"`
+			Artist       string      `json:"artist"`
+			Duration     float64     `json:"duration"`
+			Availability string      `json:"availability"`
+			Policy       string      `json:"policy"`
+			Snipped      bool        `json:"snipped"`
+			Thumbnails   []struct {
 				URL    string `json:"url"`
 				Width  int    `json:"width"`
 				Height int    `json:"height"`
@@ -401,6 +404,7 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 			thumbURL = thumbs[len(thumbs)-1].URL
 		}
 
+		durSec := int(item.Duration)
 		tracks = append(tracks, models.Track{
 			ID:              trackID,
 			VideoID:         trackID,
@@ -409,14 +413,31 @@ func searchSoundCloud(query string, limit int) ([]models.Track, error) {
 			Artists:         []models.TrackArtist{{Name: artist}},
 			Thumbnails:      thumbs,
 			ThumbnailURL:    thumbURL,
-			DurationSeconds: int(item.Duration),
+			DurationSeconds: durSec,
 			Genres:          []string{},
 			Source:          "soundcloud",
+			IsPreview:       isSoundCloudPreview(durSec, item.Availability, item.Policy, item.Snipped),
 		})
 	}
 
 	_ = cmd.Wait()
 	return tracks, nil
+}
+
+// isSoundCloudPreview определяет 30-секундные превью SoundCloud GO+.
+func isSoundCloudPreview(durationSec int, availability, policy string, snipped bool) bool {
+	if snipped {
+		return true
+	}
+	pol := strings.ToUpper(strings.TrimSpace(policy))
+	if pol == "SNIP" || pol == "PREVIEW" {
+		return true
+	}
+	avail := strings.ToLower(strings.TrimSpace(availability))
+	if avail == "subscriber_only" || avail == "needs_auth" || avail == "premium_only" {
+		return true
+	}
+	return durationSec >= 28 && durationSec <= 31
 }
 
 func normalizeSearchSource(source string) string {

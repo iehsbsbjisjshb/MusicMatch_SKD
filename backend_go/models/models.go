@@ -103,7 +103,8 @@ type Track struct {
 	VideoID         string           `json:"videoId"`
 	DurationSeconds int              `json:"duration_seconds"`
 	Genres          []string         `json:"genres"`
-	Source          string           `json:"source,omitempty"` // "youtube" или "soundcloud"
+	Source          string           `json:"source,omitempty"`     // "youtube" или "soundcloud"
+	IsPreview       bool             `json:"is_preview,omitempty"` // true для 30-секундных превью SoundCloud GO+
 }
 
 // Модели матчинга

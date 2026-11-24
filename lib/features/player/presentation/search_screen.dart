@@ -288,6 +288,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         deleteIconColor: Colors.white70,
                         onDeleted: () =>
                             _applyFilterUpdate(_filters.copyWith(sort: 'relevance')),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -407,6 +409,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             ),
                           ),
                         ],
+                        if (track.isPreview)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFB74D).withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: const Color(0xFFFFB74D).withValues(alpha: 0.6),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: const Text(
+                              '30с превью',
+                              style: TextStyle(
+                                color: Color(0xFFFFCA6A),
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
                         Expanded(
                           child: Text(
                             track.artist,

@@ -146,3 +146,40 @@ func TestMusicForYouUsesCachedPersonalizedFeed(t *testing.T) {
 		t.Fatalf("unexpected /music/for-you response: %+v", resp)
 	}
 }
+
+func TestIsEligibleForRecommendation(t *testing.T) {
+	cases := []struct {
+		name  string
+		track models.Track
+		want  bool
+	}{
+		{"normal song", models.Track{Title: "Nightcall", DurationSeconds: 258}, true},
+		{"unknown duration normal title", models.Track{Title: "Blinding Lights", DurationSeconds: 0}, true},
+		{"hour-long mix", models.Track{Title: "Deep House Chill", DurationSeconds: 3600}, false},
+		{"title 1 hour", models.Track{Title: "Phonk 1 Hour Loop", DurationSeconds: 300}, false},
+		{"title dj set", models.Track{Title: "Techno DJ Set Berlin", DurationSeconds: 300}, false},
+		{"title podcast", models.Track{Title: "Музыкальный подкаст #12", DurationSeconds: 240}, false},
+		{"soundcloud preview flag", models.Track{Title: "Hit Track", DurationSeconds: 180, IsPreview: true}, false},
+		{"30s snippet duration", models.Track{Title: "Hit Track", DurationSeconds: 30}, false},
+	}
+	for _, tc := range cases {
+		if got := isEligibleForRecommendation(tc.track); got != tc.want {
+			t.Errorf("%s: isEligibleForRecommendation() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIsSoundCloudPreview(t *testing.T) {
+	if !isSoundCloudPreview(30, "", "", false) {
+		t.Error("expected 30s SoundCloud track to be detected as preview")
+	}
+	if !isSoundCloudPreview(210, "subscriber_only", "", false) {
+		t.Error("expected subscriber_only to be detected as preview")
+	}
+	if !isSoundCloudPreview(210, "", "SNIP", false) {
+		t.Error("expected SNIP policy to be detected as preview")
+	}
+	if isSoundCloudPreview(210, "public", "ALLOW", false) {
+		t.Error("expected normal 210s public track NOT to be preview")
+	}
+}

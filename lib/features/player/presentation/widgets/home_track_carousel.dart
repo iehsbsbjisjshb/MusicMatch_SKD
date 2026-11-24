@@ -196,6 +196,34 @@ class _HorizontalTrackList extends ConsumerWidget {
                             child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
                           ),
                         ),
+                        if (track.isPreview)
+                          Positioned(
+                            left: 4,
+                            bottom: 4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.78),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(
+                                  color: const Color(0xFFFFB74D)
+                                      .withValues(alpha: 0.7),
+                                  width: 0.7,
+                                ),
+                              ),
+                              child: const Text(
+                                '30с превью',
+                                style: TextStyle(
+                                  color: Color(0xFFFFCA6A),
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
                         Positioned(
                           top: 4,
                           left: 4,

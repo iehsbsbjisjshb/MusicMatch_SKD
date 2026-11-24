@@ -98,7 +98,38 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 ),
               ),
               const SizedBox(height: 3),
-              _SourceBadge(source: track.source),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _SourceBadge(source: track.source),
+                  if (track.isPreview) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFB74D).withValues(alpha: 0.20),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color:
+                              const Color(0xFFFFB74D).withValues(alpha: 0.65),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: const Text(
+                        '30с превью',
+                        style: TextStyle(
+                          color: Color(0xFFFFCA6A),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
           actions: [
