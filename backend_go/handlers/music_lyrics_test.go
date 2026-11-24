@@ -60,3 +60,25 @@ func TestFilterRadioTracks(t *testing.T) {
 		t.Fatalf("unexpected radio tracks: %+v", got)
 	}
 }
+
+func TestLyricsRecordMatches(t *testing.T) {
+	good := lrcLibRecord{TrackName: "Nightcall", ArtistName: "Kavinsky", Duration: 258}
+	if !lyricsRecordMatches(good, "Nightcall", "Kavinsky", 256) {
+		t.Error("expected exact song to match")
+	}
+
+	wrongArtist := lrcLibRecord{TrackName: "Полина", ArtistName: "Совершенно Другой Артист", Duration: 180}
+	if lyricsRecordMatches(wrongArtist, "Полина", "АКА, ШГШ", 180) {
+		t.Error("expected different artist with same title to be rejected")
+	}
+
+	wrongTitle := lrcLibRecord{TrackName: "Completely Different Song", ArtistName: "Kavinsky", Duration: 258}
+	if lyricsRecordMatches(wrongTitle, "Nightcall", "Kavinsky", 258) {
+		t.Error("expected different title by same artist to be rejected")
+	}
+
+	wrongDuration := lrcLibRecord{TrackName: "Nightcall", ArtistName: "Kavinsky", Duration: 400}
+	if lyricsRecordMatches(wrongDuration, "Nightcall", "Kavinsky", 258) {
+		t.Error("expected >30s duration mismatch to be rejected")
+	}
+}

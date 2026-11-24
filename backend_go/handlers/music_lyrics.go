@@ -20,11 +20,13 @@ type LyricsLine struct {
 }
 
 type LyricsResponse struct {
-	Found  bool         `json:"found"`
-	Synced bool         `json:"synced"`
-	Lines  []LyricsLine `json:"lines,omitempty"`
-	Plain  string       `json:"plain,omitempty"`
-	Source string       `json:"source,omitempty"`
+	Found         bool         `json:"found"`
+	Synced        bool         `json:"synced"`
+	Lines         []LyricsLine `json:"lines,omitempty"`
+	Plain         string       `json:"plain,omitempty"`
+	Source        string       `json:"source,omitempty"`
+	MatchedTitle  string       `json:"matched_title,omitempty"`
+	MatchedArtist string       `json:"matched_artist,omitempty"`
 }
 
 type lyricsCacheItem struct {
@@ -145,22 +147,118 @@ func recordToLyricsResponse(rec lrcLibRecord) (LyricsResponse, bool) {
 	}
 	if lines := parseSyncedLRC(rec.SyncedLyrics); len(lines) > 0 {
 		return LyricsResponse{
-			Found:  true,
-			Synced: true,
-			Lines:  lines,
-			Plain:  strings.TrimSpace(rec.PlainLyrics),
-			Source: "lrclib",
+			Found:         true,
+			Synced:        true,
+			Lines:         lines,
+			Plain:         strings.TrimSpace(rec.PlainLyrics),
+			Source:        "lrclib",
+			MatchedTitle:  rec.TrackName,
+			MatchedArtist: rec.ArtistName,
 		}, true
 	}
 	if plain := strings.TrimSpace(rec.PlainLyrics); plain != "" {
 		return LyricsResponse{
-			Found:  true,
-			Synced: false,
-			Plain:  plain,
-			Source: "lrclib",
+			Found:         true,
+			Synced:        false,
+			Plain:         plain,
+			Source:        "lrclib",
+			MatchedTitle:  rec.TrackName,
+			MatchedArtist: rec.ArtistName,
 		}, true
 	}
 	return LyricsResponse{Found: false}, false
+}
+
+var nonAlphaNumRe = regexp.MustCompile(`[^\p{L}\p{N}]+`)
+
+func normalizeMatchTokens(s string) []string {
+	cleaned := strings.ToLower(nonAlphaNumRe.ReplaceAllString(cleanLyricsQueryPart(s), " "))
+	parts := strings.Fields(cleaned)
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if len([]rune(p)) >= 2 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func tokenOverlapRatio(a, b []string) float64 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	setB := make(map[string]struct{}, len(b))
+	for _, t := range b {
+		setB[t] = struct{}{}
+	}
+	matches := 0
+	for _, t := range a {
+		if _, ok := setB[t]; ok {
+			matches++
+		}
+	}
+	denom := len(a)
+	if len(b) < denom {
+		denom = len(b)
+	}
+	return float64(matches) / float64(denom)
+}
+
+func isGenericArtist(artist string) bool {
+	low := strings.ToLower(strings.TrimSpace(artist))
+	return low == "" ||
+		low == "soundcloud" ||
+		low == "unknown" ||
+		low == "unknown artist" ||
+		low == "various artists"
+}
+
+// lyricsRecordMatches строго проверяет, что найденная запись LRCLIB действительно
+// относится к запрашиваемому треку (название + артист + длительность),
+// чтобы не показывать текст совершенно другой песни.
+func lyricsRecordMatches(rec lrcLibRecord, wantTitle, wantArtist string, wantDurationSec int) bool {
+	normWantTitle := strings.Join(normalizeMatchTokens(wantTitle), " ")
+	normRecTitle := strings.Join(normalizeMatchTokens(rec.TrackName), " ")
+	if normWantTitle == "" || normRecTitle == "" {
+		return false
+	}
+
+	titleMatch := normWantTitle == normRecTitle ||
+		strings.Contains(normRecTitle, normWantTitle) ||
+		strings.Contains(normWantTitle, normRecTitle) ||
+		tokenOverlapRatio(normalizeMatchTokens(wantTitle), normalizeMatchTokens(rec.TrackName)) >= 0.7
+
+	if !titleMatch {
+		return false
+	}
+
+	// Если артист известен — требуем совпадения артиста (подстрока или общий токен)
+	if !isGenericArtist(wantArtist) {
+		normWantArtist := strings.Join(normalizeMatchTokens(wantArtist), " ")
+		normRecArtist := strings.Join(normalizeMatchTokens(rec.ArtistName), " ")
+		if normWantArtist != "" && normRecArtist != "" {
+			artistMatch := normWantArtist == normRecArtist ||
+				strings.Contains(normRecArtist, normWantArtist) ||
+				strings.Contains(normWantArtist, normRecArtist) ||
+				tokenOverlapRatio(normalizeMatchTokens(wantArtist), normalizeMatchTokens(rec.ArtistName)) >= 0.5
+			if !artistMatch {
+				return false
+			}
+		}
+	}
+
+	// Проверяем длительность: если разница > 30 сек, это скорее всего другой трек/ремикс
+	if wantDurationSec > 0 && rec.Duration > 0 {
+		diff := int(rec.Duration) - wantDurationSec
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 30 {
+			return false
+		}
+	}
+
+	return true
 }
 
 func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSec int) LyricsResponse {
@@ -168,23 +266,19 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 	ua := "MusicMatch/1.0 (https://musicmatch.app)"
 
 	// 1. Точный запрос /api/get (если есть и название, и артист)
-	if title != "" && artist != "" {
+	if title != "" && !isGenericArtist(artist) {
 		if res, ok := queryLRCLIBGet(ctx, client, ua, title, artist, durationSec); ok {
 			return res
 		}
 	}
 
-	// 2. Поисковый fallback /api/search
-	queries := []string{}
-	if artist != "" && title != "" {
-		queries = append(queries, artist+" "+title)
-	}
-	if title != "" {
-		queries = append(queries, title)
-	}
-
-	for _, q := range queries {
-		if res, ok := queryLRCLIBSearch(ctx, client, ua, q, durationSec); ok {
+	// 2. Поисковый fallback /api/search со строгой валидацией названия и артиста
+	if !isGenericArtist(artist) && title != "" {
+		if res, ok := queryLRCLIBSearch(ctx, client, ua, artist+" "+title, title, artist, durationSec); ok {
+			return res
+		}
+	} else if title != "" {
+		if res, ok := queryLRCLIBSearch(ctx, client, ua, title, title, artist, durationSec); ok {
 			return res
 		}
 	}
@@ -219,7 +313,7 @@ func queryLRCLIBGet(ctx context.Context, client *http.Client, ua, title, artist 
 	return recordToLyricsResponse(rec)
 }
 
-func queryLRCLIBSearch(ctx context.Context, client *http.Client, ua, q string, durationSec int) (LyricsResponse, bool) {
+func queryLRCLIBSearch(ctx context.Context, client *http.Client, ua, q, wantTitle, wantArtist string, durationSec int) (LyricsResponse, bool) {
 	params := url.Values{}
 	params.Set("q", q)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://lrclib.net/api/search?"+params.Encode(), nil)
@@ -240,21 +334,15 @@ func queryLRCLIBSearch(ctx context.Context, client *http.Client, ua, q string, d
 		return LyricsResponse{}, false
 	}
 
-	// Предпочитаем запись с синхронизированным текстом и близкой длительностью
+	// Предпочитаем запись с синхронизированным текстом, прошедшую строгую проверку совпадения
 	var bestPlain *LyricsResponse
 	for _, rec := range records {
+		if !lyricsRecordMatches(rec, wantTitle, wantArtist, durationSec) {
+			continue
+		}
 		parsed, ok := recordToLyricsResponse(rec)
 		if !ok {
 			continue
-		}
-		if durationSec > 0 && rec.Duration > 0 {
-			diff := int(rec.Duration) - durationSec
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff > 45 {
-				continue
-			}
 		}
 		if parsed.Synced {
 			return parsed, true
