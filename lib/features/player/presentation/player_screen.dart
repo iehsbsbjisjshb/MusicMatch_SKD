@@ -706,24 +706,28 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
 
   @override
   Widget build(BuildContext context) {
-    // Микро-обложка 48×48 с билинейным GPU-растяжением (FilterQuality.medium)
-    // даёт мягкий размытый Apple Music фон БЕЗ тяжёлого ImageFilter.blur в WebGL (~9 КБ вместо десятков МБ).
-    final softArtworkChild =
+    // Шелковистое размытие Apple Music поверх компактной текстуры 160×160 (в RepaintBoundary).
+    final blurredArtworkChild =
         (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
             ? RepaintBoundary(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 650),
                   child: SizedBox.expand(
                     key: ValueKey(widget.imageUrl),
-                    child: Opacity(
-                      opacity: 0.44,
-                      child: CachedNetworkImage(
-                        imageUrl: widget.imageUrl!,
-                        memCacheWidth: 48,
-                        memCacheHeight: 48,
-                        filterQuality: FilterQuality.medium,
-                        fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                    child: ImageFiltered(
+                      imageFilter: ui.ImageFilter.blur(
+                        sigmaX: 30,
+                        sigmaY: 30,
+                      ),
+                      child: Opacity(
+                        opacity: 0.42,
+                        child: CachedNetworkImage(
+                          imageUrl: widget.imageUrl!,
+                          memCacheWidth: 160,
+                          memCacheHeight: 160,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                        ),
                       ),
                     ),
                   ),
@@ -751,11 +755,11 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
           ),
 
           // «Живая обложка» (медленное дыхание, дрейф и лёгкое вращение)
-          if (softArtworkChild != null)
+          if (blurredArtworkChild != null)
             ClipRect(
               child: AnimatedBuilder(
                 animation: _controller,
-                child: softArtworkChild,
+                child: blurredArtworkChild,
                 builder: (context, child) {
                   final t = _controller.value * 2 * math.pi;
                   final scale = 1.24 + 0.08 * math.sin(t);
