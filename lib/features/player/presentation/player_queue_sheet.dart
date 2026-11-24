@@ -78,16 +78,9 @@ class PlayerQueuePanel extends ConsumerWidget {
         ? -1
         : queue.indexWhere((t) => t.id == currentTrack.id);
 
-    final upNextIndices = <int>[];
-    if (currentIdx >= 0) {
-      for (var i = currentIdx + 1; i < queue.length; i++) {
-        upNextIndices.add(i);
-      }
-    } else {
-      for (var i = 0; i < queue.length; i++) {
-        upNextIndices.add(i);
-      }
-    }
+    final hasUpNext = currentIdx >= 0 && currentIdx < queue.length - 1;
+    final effectiveQueue =
+        queue.isEmpty && currentTrack != null ? [currentTrack] : queue;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -119,7 +112,7 @@ class PlayerQueuePanel extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  '${queue.length}',
+                  '${effectiveQueue.length}',
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11,
@@ -156,7 +149,7 @@ class PlayerQueuePanel extends ConsumerWidget {
                 onPressed: () =>
                     ref.read(playerProvider.notifier).cycleLoopMode(),
               ),
-              if (upNextIndices.isNotEmpty)
+              if (hasUpNext)
                 TextButton(
                   onPressed: () =>
                       ref.read(playerProvider.notifier).clearUpNext(),
@@ -177,103 +170,49 @@ class PlayerQueuePanel extends ConsumerWidget {
         Divider(height: 1, color: Colors.white.withValues(alpha: 0.07)),
 
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
-            children: [
-              if (currentTrack != null) ...[
-                const Padding(
-                  padding: EdgeInsets.only(left: 6, bottom: 8),
+          child: effectiveQueue.isEmpty
+              ? const Center(
                   child: Text(
-                    'СЕЙЧАС ИГРАЕТ',
-                    style: TextStyle(
-                      color: Colors.white38,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                ),
-                _QueueTrackTile(
-                  track: currentTrack,
-                  isCurrent: true,
-                  isPlaying: state.isPlaying,
-                  onTap: () =>
-                      ref.read(playerProvider.notifier).togglePlayPause(),
-                ),
-                const SizedBox(height: 16),
-              ],
-
-              Padding(
-                padding: const EdgeInsets.only(left: 6, bottom: 8),
-                child: Text(
-                  upNextIndices.isEmpty
-                      ? 'ДАЛЕЕ В ОЧЕРЕДИ'
-                      : 'ДАЛЕЕ В ОЧЕРЕДИ (${upNextIndices.length})',
-                  style: const TextStyle(
-                    color: Colors.white38,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.1,
-                  ),
-                ),
-              ),
-
-              if (upNextIndices.isEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 28,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.03),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.06),
-                    ),
-                  ),
-                  child: const Column(
-                    children: [
-                      Icon(
-                        Icons.playlist_play_rounded,
-                        color: Colors.white24,
-                        size: 32,
-                      ),
-                      SizedBox(height: 8),
-                      Text(
-                        'Дальше в очереди пусто',
-                        style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Добавляйте треки через меню «⋮» → «В очередь»',
-                        style: TextStyle(color: Colors.white38, fontSize: 11),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
+                    'Очередь пуста',
+                    style: TextStyle(color: Colors.white54, fontSize: 13),
                   ),
                 )
-              else
-                ...upNextIndices.map((idx) {
-                  final track = queue[idx];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: _QueueTrackTile(
-                      track: track,
-                      isCurrent: false,
-                      isPlaying: false,
-                      onTap: () =>
-                          ref.read(playerProvider.notifier).playFromQueue(idx),
-                      onRemove: () =>
-                          ref.read(playerProvider.notifier).removeFromQueue(idx),
-                    ),
-                  );
-                }),
-            ],
-          ),
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
+                  itemCount: effectiveQueue.length,
+                  itemBuilder: (context, idx) {
+                    final track = effectiveQueue[idx];
+                    final isCurrent = currentTrack?.id == track.id;
+                    final isPlayed = currentIdx >= 0 && idx < currentIdx;
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _QueueTrackTile(
+                        index: idx + 1,
+                        track: track,
+                        isCurrent: isCurrent,
+                        isPlayed: isPlayed,
+                        isPlaying: state.isPlaying,
+                        onTap: () {
+                          if (isCurrent) {
+                            ref
+                                .read(playerProvider.notifier)
+                                .togglePlayPause();
+                          } else {
+                            ref
+                                .read(playerProvider.notifier)
+                                .playFromQueue(idx);
+                          }
+                        },
+                        onRemove: (!isCurrent && queue.length > 1)
+                            ? () => ref
+                                .read(playerProvider.notifier)
+                                .removeFromQueue(idx)
+                            : null,
+                      ),
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -281,15 +220,19 @@ class PlayerQueuePanel extends ConsumerWidget {
 }
 
 class _QueueTrackTile extends StatelessWidget {
+  final int index;
   final Track track;
   final bool isCurrent;
+  final bool isPlayed;
   final bool isPlaying;
   final VoidCallback onTap;
   final VoidCallback? onRemove;
 
   const _QueueTrackTile({
+    required this.index,
     required this.track,
     required this.isCurrent,
+    required this.isPlayed,
     required this.isPlaying,
     required this.onTap,
     this.onRemove,
@@ -318,6 +261,26 @@ class _QueueTrackTile extends StatelessWidget {
               : null,
           child: Row(
             children: [
+              // Номер трека в очереди
+              SizedBox(
+                width: 22,
+                child: Text(
+                  '$index',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: isCurrent
+                        ? const Color(0xFF00E5FF)
+                        : isPlayed
+                            ? Colors.white30
+                            : Colors.white54,
+                    fontSize: 11.5,
+                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+
               // Обложка
               ClipRRect(
                 borderRadius: BorderRadius.circular(9),
@@ -363,7 +326,9 @@ class _QueueTrackTile extends StatelessWidget {
                       style: TextStyle(
                         color: isCurrent
                             ? const Color(0xFF00E5FF)
-                            : Colors.white,
+                            : isPlayed
+                                ? Colors.white.withValues(alpha: 0.72)
+                                : Colors.white,
                         fontSize: 13.5,
                         fontWeight:
                             isCurrent ? FontWeight.w700 : FontWeight.w500,
@@ -374,8 +339,8 @@ class _QueueTrackTile extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       track.artist,
-                      style: const TextStyle(
-                        color: Colors.white54,
+                      style: TextStyle(
+                        color: isPlayed ? Colors.white38 : Colors.white54,
                         fontSize: 11.5,
                       ),
                       maxLines: 1,

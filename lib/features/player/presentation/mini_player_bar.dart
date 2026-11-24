@@ -45,7 +45,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
           )
         : playerState.position;
 
-    final upNextCount = _computeUpNextCount(playerState);
+    final queueCount = playerState.queue.length;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(isWide ? 24 : 12, 0, isWide ? 24 : 12, 8),
@@ -251,7 +251,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
 
                         // Кнопка очереди воспроизведения
                         _QueueIconButton(
-                          upNextCount: upNextCount,
+                          queueCount: queueCount,
                           onTap: () => showPlayerQueueSheet(context),
                         ),
 
@@ -338,14 +338,6 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
         ),
       ),
     );
-  }
-
-  int _computeUpNextCount(PlayerState state) {
-    final current = state.currentTrack;
-    if (current == null || state.queue.isEmpty) return 0;
-    final idx = state.queue.indexWhere((t) => t.id == current.id);
-    if (idx < 0) return state.queue.length;
-    return (state.queue.length - idx - 1).clamp(0, state.queue.length);
   }
 
   String _formatDuration(Duration d) {
@@ -621,11 +613,11 @@ class _PlayPausePillButton extends StatelessWidget {
 }
 
 class _QueueIconButton extends StatelessWidget {
-  final int upNextCount;
+  final int queueCount;
   final VoidCallback onTap;
 
   const _QueueIconButton({
-    required this.upNextCount,
+    required this.queueCount,
     required this.onTap,
   });
 
@@ -635,7 +627,7 @@ class _QueueIconButton extends StatelessWidget {
       iconSize: 20,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-      tooltip: upNextCount > 0 ? 'Очередь ($upNextCount далее)' : 'Очередь',
+      tooltip: queueCount > 1 ? 'Очередь ($queueCount)' : 'Очередь',
       onPressed: onTap,
       icon: Stack(
         clipBehavior: Clip.none,
@@ -644,7 +636,7 @@ class _QueueIconButton extends StatelessWidget {
             Icons.queue_music_rounded,
             color: Colors.white70,
           ),
-          if (upNextCount > 0)
+          if (queueCount > 1)
             Positioned(
               right: -5,
               top: -4,
@@ -655,7 +647,7 @@ class _QueueIconButton extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  upNextCount > 9 ? '9+' : '$upNextCount',
+                  queueCount > 9 ? '9+' : '$queueCount',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 8.5,

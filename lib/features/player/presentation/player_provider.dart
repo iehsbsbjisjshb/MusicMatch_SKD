@@ -267,7 +267,12 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       state = state.copyWith(queue: const []);
       return;
     }
-    state = state.copyWith(queue: [current]);
+    final idx = _currentQueueIndex();
+    if (idx < 0) {
+      state = state.copyWith(queue: [current]);
+      return;
+    }
+    state = state.copyWith(queue: state.queue.sublist(0, idx + 1));
   }
 
   // -----------------------------------------------------------
