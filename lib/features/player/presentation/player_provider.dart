@@ -22,6 +22,8 @@ class PlayerState {
   final double volume;
   final LoopMode loopMode;
   final bool isShuffled;
+  final bool autoRadio;
+  final bool isFetchingRadio;
 
   const PlayerState({
     this.currentTrack,
@@ -33,6 +35,8 @@ class PlayerState {
     this.volume = 1.0,
     this.loopMode = LoopMode.off,
     this.isShuffled = false,
+    this.autoRadio = true,
+    this.isFetchingRadio = false,
   });
 
   bool get hasTrack => currentTrack != null;
@@ -53,6 +57,8 @@ class PlayerState {
     double? volume,
     LoopMode? loopMode,
     bool? isShuffled,
+    bool? autoRadio,
+    bool? isFetchingRadio,
   }) {
     return PlayerState(
       currentTrack: clearTrack ? null : (currentTrack ?? this.currentTrack),
@@ -64,6 +70,8 @@ class PlayerState {
       volume: volume ?? this.volume,
       loopMode: loopMode ?? this.loopMode,
       isShuffled: isShuffled ?? this.isShuffled,
+      autoRadio: autoRadio ?? this.autoRadio,
+      isFetchingRadio: isFetchingRadio ?? this.isFetchingRadio,
     );
   }
 }
@@ -76,7 +84,14 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   final MusicService _musicService;
   final AudioPlayer _player = AudioPlayer();
 
-  PlayerNotifier(this._musicService) : super(const PlayerState()) {
+  PlayerNotifier(this._musicService)
+      : super(
+          PlayerState(
+            autoRadio: Hive.isBoxOpen('user_prefs')
+                ? (Hive.box('user_prefs').get('pref_auto_radio', defaultValue: true) as bool)
+                : true,
+          ),
+        ) {
     _initListeners();
   }
 
@@ -131,12 +146,20 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     final prewarmNext = Hive.isBoxOpen('user_prefs')
         ? (Hive.box('user_prefs').get('pref_prewarm_next', defaultValue: true) as bool)
         : true;
-    final currentIndex = effectiveQueue.indexOf(track);
+    final currentIndex = effectiveQueue.indexWhere((t) => t.id == track.id);
     if (prewarmNext && currentIndex >= 0 && currentIndex < effectiveQueue.length - 1) {
       final nextTrack = effectiveQueue[currentIndex + 1];
       if (nextTrack.youtubeId != null && nextTrack.youtubeId!.isNotEmpty) {
         _musicService.prewarm(nextTrack.youtubeId!);
       }
+    }
+
+    // Если это последний трек в очереди и включено «Радио по треку» — заранее подкидываем похожие
+    if (state.autoRadio &&
+        state.loopMode == LoopMode.off &&
+        currentIndex >= 0 &&
+        currentIndex >= effectiveQueue.length - 1) {
+      _appendRadioTracks(track);
     }
 
     try {
@@ -210,6 +233,59 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       await play(queue[currentIndex + 1], queue: queue);
     } else if (state.loopMode == LoopMode.all && queue.isNotEmpty) {
       await play(queue.first, queue: queue);
+    } else if (state.autoRadio && state.currentTrack != null) {
+      final added = await _appendRadioTracks(state.currentTrack!);
+      if (added.isNotEmpty) {
+        await play(added.first, queue: state.queue);
+      }
+    }
+  }
+
+  /// Включает / выключает бесконечное автопродолжение («Радио по треку»).
+  void toggleAutoRadio() {
+    final next = !state.autoRadio;
+    state = state.copyWith(autoRadio: next);
+    if (Hive.isBoxOpen('user_prefs')) {
+      Hive.box('user_prefs').put('pref_auto_radio', next);
+    }
+    if (next && state.currentTrack != null) {
+      final idx = _currentQueueIndex();
+      if (idx >= 0 && idx >= state.queue.length - 1) {
+        _appendRadioTracks(state.currentTrack!);
+      }
+    }
+  }
+
+  Future<List<Track>> _appendRadioTracks(Track seed) async {
+    if (state.isFetchingRadio) return const [];
+    state = state.copyWith(isFetchingRadio: true);
+    try {
+      final existingIds = state.queue.map((t) => t.id).toSet();
+      existingIds.add(seed.id);
+      final radioTracks = await _musicService.getRadioTracks(
+        seed,
+        excludeIds: existingIds.toList(),
+        limit: 5,
+      );
+      if (radioTracks.isEmpty) {
+        state = state.copyWith(isFetchingRadio: false);
+        return const [];
+      }
+      final currentQueueIds = state.queue.map((t) => t.id).toSet();
+      final fresh =
+          radioTracks.where((t) => !currentQueueIds.contains(t.id)).toList();
+      if (fresh.isNotEmpty) {
+        state = state.copyWith(
+          queue: [...state.queue, ...fresh],
+          isFetchingRadio: false,
+        );
+      } else {
+        state = state.copyWith(isFetchingRadio: false);
+      }
+      return fresh;
+    } catch (_) {
+      state = state.copyWith(isFetchingRadio: false);
+      return const [];
     }
   }
 

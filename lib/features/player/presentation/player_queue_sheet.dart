@@ -123,6 +123,59 @@ class PlayerQueuePanel extends ConsumerWidget {
                 ),
               ),
               const Spacer(),
+              // Переключатель бесконечного автопродолжения («Радио по треку»)
+              Tooltip(
+                message: state.autoRadio
+                    ? 'Радио по треку вкл. — в конце очереди подберутся похожие'
+                    : 'Включить автопродолжение очереди («Радио»)',
+                child: InkWell(
+                  onTap: () =>
+                      ref.read(playerProvider.notifier).toggleAutoRadio(),
+                  borderRadius: BorderRadius.circular(999),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: state.autoRadio
+                          ? const Color(0xFF00E5FF).withValues(alpha: 0.16)
+                          : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: state.autoRadio
+                            ? const Color(0xFF00E5FF).withValues(alpha: 0.55)
+                            : Colors.white.withValues(alpha: 0.10),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.all_inclusive_rounded,
+                          size: 14,
+                          color: state.autoRadio
+                              ? const Color(0xFF00E5FF)
+                              : Colors.white54,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Радио',
+                          style: TextStyle(
+                            color: state.autoRadio
+                                ? const Color(0xFF00E5FF)
+                                : Colors.white54,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
               IconButton(
                 tooltip: 'Перемешать',
                 visualDensity: VisualDensity.compact,
@@ -181,8 +234,35 @@ class PlayerQueuePanel extends ConsumerWidget {
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
-                  itemCount: effectiveQueue.length,
+                  itemCount:
+                      effectiveQueue.length + (state.isFetchingRadio ? 1 : 0),
                   itemBuilder: (context, idx) {
+                    if (idx >= effectiveQueue.length) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFF00E5FF),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Радио подбирает похожие треки…',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.55),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
                     final track = effectiveQueue[idx];
                     final isCurrent = currentTrack?.id == track.id;
                     final isPlayed = currentIdx >= 0 && idx < currentIdx;

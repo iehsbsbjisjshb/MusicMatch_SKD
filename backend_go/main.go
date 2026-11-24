@@ -198,6 +198,8 @@ func main() {
 	mux.HandleFunc("/music/prewarm", apiLimiter.Limit(handlers.MusicPrewarmHandler))
 	mux.HandleFunc("/music/recommendations", apiLimiter.Limit(handlers.MusicRecommendationsHandler))
 	mux.HandleFunc("/music/for-you", apiLimiter.Limit(handlers.MusicForYouHandler))
+	mux.HandleFunc("/music/lyrics", apiLimiter.Limit(handlers.MusicLyricsHandler))
+	mux.HandleFunc("/music/radio", apiLimiter.Limit(handlers.MusicRadioHandler))
 	mux.HandleFunc("/music/preferences", apiLimiter.Limit(handlers.MusicPreferencesHandler))
 	mux.HandleFunc("/music/trending", apiLimiter.Limit(handlers.MusicTrendingHandler))
 	mux.HandleFunc("/music/soundcloud-viral", apiLimiter.Limit(handlers.MusicSoundCloudViralHandler))

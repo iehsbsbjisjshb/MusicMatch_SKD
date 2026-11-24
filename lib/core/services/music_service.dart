@@ -455,6 +455,98 @@ class MusicService {
         )
         .catchError((_) => Response(requestOptions: RequestOptions(path: '')));
   }
+
+  // -----------------------------------------------------------
+  // Текст песни (LRCLIB через Go-бэкенд)
+  // -----------------------------------------------------------
+  Future<TrackLyrics> getLyrics(Track track) async {
+    try {
+      final response = await _dio.get(
+        '/music/lyrics',
+        queryParameters: {
+          'title': track.title,
+          'artist': track.artist,
+          if (track.duration.inSeconds > 0)
+            'duration': track.duration.inSeconds,
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 10)),
+      );
+      final data = _parseMap(response.data);
+      final found = data['found'] == true;
+      final synced = data['synced'] == true;
+      final rawLines = data['lines'] as List? ?? const [];
+      final lines = rawLines
+          .whereType<Map>()
+          .map(
+            (m) => LyricsLine(
+              timeMs: (m['time_ms'] as num?)?.toInt() ?? 0,
+              text: (m['text'] as String?) ?? '',
+            ),
+          )
+          .where((l) => l.text.isNotEmpty)
+          .toList();
+      final plain = (data['plain'] as String?) ?? '';
+      return TrackLyrics(
+        found: found && (lines.isNotEmpty || plain.isNotEmpty),
+        synced: synced && lines.isNotEmpty,
+        lines: lines,
+        plain: plain,
+      );
+    } catch (_) {
+      return const TrackLyrics(found: false);
+    }
+  }
+
+  // -----------------------------------------------------------
+  // Похожие треки для «Радио по треку» / автопродолжения очереди
+  // -----------------------------------------------------------
+  Future<List<Track>> getRadioTracks(
+    Track seed, {
+    List<String> excludeIds = const [],
+    int limit = 6,
+  }) async {
+    try {
+      final response = await _dio.get(
+        '/music/radio',
+        queryParameters: {
+          'artist': seed.artist,
+          'title': seed.title,
+          if (excludeIds.isNotEmpty) 'exclude': excludeIds.take(40).join(','),
+          'limit': limit,
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 12)),
+      );
+      final data = _parseMap(response.data);
+      final rawTracks = data['tracks'] as List? ?? const [];
+      return rawTracks
+          .whereType<Map>()
+          .map((m) => Track.fromBackendJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+}
+
+class LyricsLine {
+  final int timeMs;
+  final String text;
+
+  const LyricsLine({required this.timeMs, required this.text});
+}
+
+class TrackLyrics {
+  final bool found;
+  final bool synced;
+  final List<LyricsLine> lines;
+  final String plain;
+
+  const TrackLyrics({
+    required this.found,
+    this.synced = false,
+    this.lines = const [],
+    this.plain = '',
+  });
 }
 
 // Источник аудио для just_audio

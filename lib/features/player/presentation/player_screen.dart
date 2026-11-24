@@ -18,6 +18,7 @@ import '../../../core/services/discord_service.dart';
 import '../../../core/services/telegram_service.dart';
 import 'liked_tracks_provider.dart';
 import 'player_keyboard_handler.dart';
+import 'player_lyrics_panel.dart';
 import 'player_provider.dart';
 import 'player_queue_sheet.dart';
 import 'track_actions_sheet.dart';
@@ -33,6 +34,7 @@ class PlayerScreen extends ConsumerStatefulWidget {
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double? _dragProgress;
   bool _vinylMode = false;
+  int _desktopSideTab = 0; // 0 = Очередь, 1 = Текст песни
 
   @override
   Widget build(BuildContext context) {
@@ -187,10 +189,61 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                           Colors.white.withValues(alpha: 0.10),
                                     ),
                                   ),
-                                  child: const ClipRRect(
-                                    borderRadius:
-                                        BorderRadius.all(Radius.circular(24)),
-                                    child: PlayerQueuePanel(),
+                                  child: ClipRRect(
+                                    borderRadius: const BorderRadius.all(
+                                      Radius.circular(24),
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            14,
+                                            12,
+                                            14,
+                                            6,
+                                          ),
+                                          child: Container(
+                                            padding: const EdgeInsets.all(3),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.06),
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                _buildSideTabButton(
+                                                  index: 0,
+                                                  icon: Icons
+                                                      .queue_music_rounded,
+                                                  label: 'Очередь',
+                                                ),
+                                                _buildSideTabButton(
+                                                  index: 1,
+                                                  icon: Icons.lyrics_rounded,
+                                                  label: 'Текст песни',
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: AnimatedSwitcher(
+                                            duration: const Duration(
+                                              milliseconds: 220,
+                                            ),
+                                            child: _desktopSideTab == 0
+                                                ? const PlayerQueuePanel(
+                                                    key: ValueKey('side-queue'),
+                                                  )
+                                                : const PlayerLyricsPanel(
+                                                    key:
+                                                        ValueKey('side-lyrics'),
+                                                  ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -543,12 +596,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            if (showQueueButton)
+            if (showQueueButton) ...[
               _QuickActionPill(
                 icon: Icons.queue_music_rounded,
                 label: 'Очередь',
                 onTap: () => showPlayerQueueSheet(context),
               ),
+              _QuickActionPill(
+                icon: Icons.lyrics_rounded,
+                label: 'Текст',
+                onTap: () => showPlayerLyricsSheet(context),
+              ),
+            ],
             Consumer(
               builder: (ctx, tRef, _) {
                 final videoId = track.youtubeId ?? track.id;
@@ -640,6 +699,48 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildSideTabButton({
+    required int index,
+    required IconData icon,
+    required String label,
+  }) {
+    final selected = _desktopSideTab == index;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _desktopSideTab = index),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.white.withValues(alpha: 0.14)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: selected ? const Color(0xFF00E5FF) : Colors.white54,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected ? Colors.white : Colors.white60,
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

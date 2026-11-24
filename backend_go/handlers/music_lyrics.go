@@ -1,0 +1,323 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type LyricsLine struct {
+	TimeMs int    `json:"time_ms"`
+	Text   string `json:"text"`
+}
+
+type LyricsResponse struct {
+	Found  bool         `json:"found"`
+	Synced bool         `json:"synced"`
+	Lines  []LyricsLine `json:"lines,omitempty"`
+	Plain  string       `json:"plain,omitempty"`
+	Source string       `json:"source,omitempty"`
+}
+
+type lyricsCacheItem struct {
+	resp      LyricsResponse
+	expiresAt time.Time
+}
+
+var (
+	lyricsCache   = make(map[string]lyricsCacheItem)
+	lyricsCacheMu sync.RWMutex
+
+	lrcTimestampRe = regexp.MustCompile(`\[(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?\]`)
+	bracketNoiseRe = regexp.MustCompile(`(?i)[\(\[\{][^)\]\}]*(official|video|audio|lyric|lyrics|mv|hd|4k|hq|remaster|slowed|reverb|sped up|nightcore|кавер|cover|remix|клип|live|version|explicit|clean|prod\.)[^)\]\}]*[\)\]\}]`)
+	featNoiseRe    = regexp.MustCompile(`(?i)\b(feat\.?|ft\.?|featuring)\b.*$`)
+	multiSpaceRe   = regexp.MustCompile(`\s+`)
+)
+
+func cleanLyricsQueryPart(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = bracketNoiseRe.ReplaceAllString(s, " ")
+	s = featNoiseRe.ReplaceAllString(s, " ")
+	s = strings.ReplaceAll(s, "—", "-")
+	s = strings.ReplaceAll(s, "–", "-")
+	s = multiSpaceRe.ReplaceAllString(s, " ")
+	return strings.Trim(s, " -_|•")
+}
+
+// splitCombinedTitleArtist разделяет строки вида "Artist - Track Title" если artist общий/пустой.
+func splitCombinedTitleArtist(title, artist string) (string, string) {
+	cleanTitle := cleanLyricsQueryPart(title)
+	cleanArtist := cleanLyricsQueryPart(artist)
+
+	if strings.Contains(cleanTitle, " - ") {
+		parts := strings.SplitN(cleanTitle, " - ", 2)
+		left := strings.TrimSpace(parts[0])
+		right := strings.TrimSpace(parts[1])
+		if right != "" {
+			if cleanArtist == "" ||
+				strings.EqualFold(cleanArtist, "SoundCloud") ||
+				strings.EqualFold(cleanArtist, "Unknown Artist") ||
+				strings.Contains(strings.ToLower(cleanArtist), "fan music") ||
+				strings.Contains(strings.ToLower(cleanArtist), "topic") {
+				cleanArtist = left
+			}
+			cleanTitle = right
+		}
+	}
+	// Убираем суффикс "- Topic" от YouTube Music
+	cleanArtist = strings.TrimSpace(strings.TrimSuffix(cleanArtist, "- Topic"))
+	cleanArtist = strings.TrimSpace(strings.TrimSuffix(cleanArtist, "Topic"))
+	return cleanTitle, cleanArtist
+}
+
+// parseSyncedLRC разбирает LRC-формат "[01:23.45] Текст строки" в отсортированный список строк.
+func parseSyncedLRC(raw string) []LyricsLine {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	rawLines := strings.Split(raw, "\n")
+	var out []LyricsLine
+
+	for _, line := range rawLines {
+		matches := lrcTimestampRe.FindAllStringSubmatch(line, -1)
+		if len(matches) == 0 {
+			continue
+		}
+		text := strings.TrimSpace(lrcTimestampRe.ReplaceAllString(line, ""))
+		if text == "" {
+			continue
+		}
+		for _, m := range matches {
+			mins, _ := strconv.Atoi(m[1])
+			secs, _ := strconv.Atoi(m[2])
+			ms := 0
+			if len(m) > 3 && m[3] != "" {
+				frac := m[3]
+				switch len(frac) {
+				case 1:
+					val, _ := strconv.Atoi(frac)
+					ms = val * 100
+				case 2:
+					val, _ := strconv.Atoi(frac)
+					ms = val * 10
+				default:
+					val, _ := strconv.Atoi(frac[:3])
+					ms = val
+				}
+			}
+			totalMs := (mins*60+secs)*1000 + ms
+			out = append(out, LyricsLine{
+				TimeMs: totalMs,
+				Text:   text,
+			})
+		}
+	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].TimeMs < out[j].TimeMs
+	})
+	return out
+}
+
+type lrcLibRecord struct {
+	TrackName    string  `json:"trackName"`
+	ArtistName   string  `json:"artistName"`
+	Duration     float64 `json:"duration"`
+	Instrumental bool    `json:"instrumental"`
+	PlainLyrics  string  `json:"plainLyrics"`
+	SyncedLyrics string  `json:"syncedLyrics"`
+}
+
+func recordToLyricsResponse(rec lrcLibRecord) (LyricsResponse, bool) {
+	if rec.Instrumental {
+		return LyricsResponse{Found: false, Source: "lrclib"}, false
+	}
+	if lines := parseSyncedLRC(rec.SyncedLyrics); len(lines) > 0 {
+		return LyricsResponse{
+			Found:  true,
+			Synced: true,
+			Lines:  lines,
+			Plain:  strings.TrimSpace(rec.PlainLyrics),
+			Source: "lrclib",
+		}, true
+	}
+	if plain := strings.TrimSpace(rec.PlainLyrics); plain != "" {
+		return LyricsResponse{
+			Found:  true,
+			Synced: false,
+			Plain:  plain,
+			Source: "lrclib",
+		}, true
+	}
+	return LyricsResponse{Found: false}, false
+}
+
+func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSec int) LyricsResponse {
+	client := &http.Client{Timeout: 7 * time.Second}
+	ua := "MusicMatch/1.0 (https://musicmatch.app)"
+
+	// 1. Точный запрос /api/get (если есть и название, и артист)
+	if title != "" && artist != "" {
+		if res, ok := queryLRCLIBGet(ctx, client, ua, title, artist, durationSec); ok {
+			return res
+		}
+	}
+
+	// 2. Поисковый fallback /api/search
+	queries := []string{}
+	if artist != "" && title != "" {
+		queries = append(queries, artist+" "+title)
+	}
+	if title != "" {
+		queries = append(queries, title)
+	}
+
+	for _, q := range queries {
+		if res, ok := queryLRCLIBSearch(ctx, client, ua, q, durationSec); ok {
+			return res
+		}
+	}
+
+	return LyricsResponse{Found: false}
+}
+
+func queryLRCLIBGet(ctx context.Context, client *http.Client, ua, title, artist string, durationSec int) (LyricsResponse, bool) {
+	params := url.Values{}
+	params.Set("track_name", title)
+	params.Set("artist_name", artist)
+	if durationSec > 0 {
+		params.Set("duration", strconv.Itoa(durationSec))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://lrclib.net/api/get?"+params.Encode(), nil)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	req.Header.Set("User-Agent", ua)
+	resp, err := client.Do(req)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return LyricsResponse{}, false
+	}
+	var rec lrcLibRecord
+	if err := json.NewDecoder(resp.Body).Decode(&rec); err != nil {
+		return LyricsResponse{}, false
+	}
+	return recordToLyricsResponse(rec)
+}
+
+func queryLRCLIBSearch(ctx context.Context, client *http.Client, ua, q string, durationSec int) (LyricsResponse, bool) {
+	params := url.Values{}
+	params.Set("q", q)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://lrclib.net/api/search?"+params.Encode(), nil)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	req.Header.Set("User-Agent", ua)
+	resp, err := client.Do(req)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return LyricsResponse{}, false
+	}
+	var records []lrcLibRecord
+	if err := json.NewDecoder(resp.Body).Decode(&records); err != nil || len(records) == 0 {
+		return LyricsResponse{}, false
+	}
+
+	// Предпочитаем запись с синхронизированным текстом и близкой длительностью
+	var bestPlain *LyricsResponse
+	for _, rec := range records {
+		parsed, ok := recordToLyricsResponse(rec)
+		if !ok {
+			continue
+		}
+		if durationSec > 0 && rec.Duration > 0 {
+			diff := int(rec.Duration) - durationSec
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 45 {
+				continue
+			}
+		}
+		if parsed.Synced {
+			return parsed, true
+		}
+		if bestPlain == nil {
+			cp := parsed
+			bestPlain = &cp
+		}
+	}
+	if bestPlain != nil {
+		return *bestPlain, true
+	}
+	return LyricsResponse{}, false
+}
+
+// GET /music/lyrics?title=...&artist=...&duration=215
+func MusicLyricsHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		sendJSONError(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
+
+	rawTitle := strings.TrimSpace(r.URL.Query().Get("title"))
+	rawArtist := strings.TrimSpace(r.URL.Query().Get("artist"))
+	durationSec, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("duration")))
+
+	title, artist := splitCombinedTitleArtist(rawTitle, rawArtist)
+	if title == "" {
+		json.NewEncoder(w).Encode(LyricsResponse{Found: false})
+		return
+	}
+
+	cacheKey := strings.ToLower(fmt.Sprintf("%s|%s", artist, title))
+	lyricsCacheMu.RLock()
+	if item, ok := lyricsCache[cacheKey]; ok && time.Now().Before(item.expiresAt) {
+		lyricsCacheMu.RUnlock()
+		json.NewEncoder(w).Encode(item.resp)
+		return
+	}
+	lyricsCacheMu.RUnlock()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	result := fetchLyricsFromLRCLIB(ctx, title, artist, durationSec)
+
+	ttl := 12 * time.Hour
+	if !result.Found {
+		ttl = 20 * time.Minute
+	}
+	lyricsCacheMu.Lock()
+	if len(lyricsCache) > 600 {
+		// Простая очистка при разрастании кэша
+		now := time.Now()
+		for k, v := range lyricsCache {
+			if now.After(v.expiresAt) {
+				delete(lyricsCache, k)
+			}
+		}
+	}
+	lyricsCache[cacheKey] = lyricsCacheItem{resp: result, expiresAt: time.Now().Add(ttl)}
+	lyricsCacheMu.Unlock()
+
+	json.NewEncoder(w).Encode(result)
+}
