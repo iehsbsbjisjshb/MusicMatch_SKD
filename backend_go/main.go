@@ -212,6 +212,10 @@ func main() {
 	mux.HandleFunc("/music/likes", apiLimiter.Limit(handlers.MusicLikesHandler))
 	mux.HandleFunc("/music/download/", apiLimiter.Limit(handlers.MusicStreamProxyHandler))
 
+	// Центр обновлений и постоянная точка скачивания APK
+	mux.HandleFunc("/app/version", apiLimiter.Limit(handlers.AppVersionHandler))
+	mux.HandleFunc("/app/download/latest", apiLimiter.Limit(handlers.AppDownloadLatestHandler))
+
 	// Админ-панель владельца (защищена JWT + ADMIN_USER_IDS / ADMIN_EMAILS / ADMIN_ACCESS_KEY из Railway)
 	mux.HandleFunc("/admin/me", apiLimiter.Limit(handlers.AdminMeHandler))
 	mux.HandleFunc("/admin/verify", authLimiter.Limit(handlers.AdminVerifyHandler))

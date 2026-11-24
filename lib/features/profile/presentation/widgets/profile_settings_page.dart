@@ -9,6 +9,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/presentation/app_toast.dart';
 import '../../../../core/presentation/server_settings_dialog.dart';
 import '../../../../core/services/api_config.dart';
+import '../../../../core/services/app_update_service.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/e2e_service.dart';
 import '../../../../core/services/music_preferences_service.dart';
@@ -441,6 +442,10 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
                 ],
               ),
               const SizedBox(height: 20),
+              const _SettingsGroupTitle('Центр обновлений'),
+              const SizedBox(height: 8),
+              const _UpdateCenterCard(),
+              const SizedBox(height: 20),
               _SettingsCard(
                 children: [
                   ListTile(
@@ -457,7 +462,7 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
                       ),
                     ),
                     subtitle: const Text(
-                      'MusicMatch v1.1.0',
+                      'MusicMatch v$kAppVersion',
                       style: TextStyle(color: Colors.white38, fontSize: 12),
                     ),
                     trailing: Icon(
@@ -645,6 +650,210 @@ class _SettingsSwitch extends StatelessWidget {
       value: value,
       activeTrackColor: const Color(0xFF7C4DFF),
       onChanged: onChanged,
+    );
+  }
+}
+
+class _UpdateCenterCard extends ConsumerStatefulWidget {
+  const _UpdateCenterCard();
+
+  @override
+  ConsumerState<_UpdateCenterCard> createState() => _UpdateCenterCardState();
+}
+
+class _UpdateCenterCardState extends ConsumerState<_UpdateCenterCard> {
+  bool _checking = false;
+  AppUpdateInfo? _info;
+  String? _error;
+
+  Future<void> _checkUpdates() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final service = ref.read(appUpdateServiceProvider);
+      final info = await service.checkForUpdate();
+      if (!mounted) return;
+      setState(() {
+        _info = info;
+        _checking = false;
+      });
+      if (info.hasUpdate && mounted) {
+        await showAppUpdateDialog(context, service, info);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _checking = false;
+        _error = 'Не удалось связаться с сервером обновлений';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final service = ref.watch(appUpdateServiceProvider);
+    final info = _info;
+    final hasUpdate = info?.hasUpdate == true;
+
+    String statusText;
+    Color statusColor;
+    if (_checking) {
+      statusText = 'Проверяем наличие новой версии…';
+      statusColor = const Color(0xFF00E5FF);
+    } else if (_error != null) {
+      statusText = _error!;
+      statusColor = Colors.orangeAccent;
+    } else if (hasUpdate) {
+      statusText = 'Доступна новая версия v${info!.latestVersion}';
+      statusColor = const Color(0xFF10B981);
+    } else if (info != null) {
+      statusText = 'Установлена актуальная версия (v${info.currentVersion})';
+      statusColor = const Color(0xFF10B981);
+    } else {
+      statusText = 'Текущая версия: v$kAppVersion · Нажмите для проверки';
+      statusColor = Colors.white54;
+    }
+
+    return _SettingsCard(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: const Icon(
+                      Icons.system_update_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Обновления MusicMatch',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          statusText,
+                          style: TextStyle(
+                            color: statusColor,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (info != null && info.changelog.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    info.changelog,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+                    maxLines: 5,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _checking ? null : _checkUpdates,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.18),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      icon: _checking
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFF00E5FF),
+                              ),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 17),
+                      label: const Text(
+                        'Проверить',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => service.openDownload(
+                        info?.downloadUrl ?? service.permanentDownloadUrl,
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: hasUpdate
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFF7C4DFF),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: Text(
+                        hasUpdate ? 'Обновить' : 'Скачать APK',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
