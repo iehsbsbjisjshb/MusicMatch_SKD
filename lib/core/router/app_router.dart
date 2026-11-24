@@ -7,8 +7,6 @@ import '../../features/player/presentation/home_screen.dart';
 import '../../features/player/presentation/player_screen.dart';
 import '../../features/playlists/presentation/playlists_screen.dart';
 import '../../features/discover/presentation/discover_screen.dart';
-import '../../features/chat/presentation/chats_list_screen.dart';
-import '../../features/chat/presentation/chat_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/admin/presentation/admin_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
@@ -106,7 +104,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/chats',
-            pageBuilder: (context, state) => _smoothTabPage(state, const ChatsListScreen()),
+            redirect: (_, __) => '/home',
           ),
           GoRoute(
             path: '/profile',
@@ -114,14 +112,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/chat/:userId',
-            pageBuilder: (context, state) {
-              final userId = state.pathParameters['userId']!;
-              final userName = state.uri.queryParameters['name'] ?? 'Unknown';
-              return _smoothTabPage(
-                state,
-                ChatScreen(userId: userId, userName: userName),
-              );
-            },
+            redirect: (_, __) => '/home',
           ),
         ],
       ),

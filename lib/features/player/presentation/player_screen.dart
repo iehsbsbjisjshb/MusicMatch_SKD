@@ -116,8 +116,8 @@ class PlayerScreen extends ConsumerWidget {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.send_rounded),
-            tooltip: 'Поделиться в чате',
+            icon: const Icon(Icons.share_rounded),
+            tooltip: 'Поделиться треком',
             onPressed: () => showShareTrackSheet(context, ref, track),
           ),
           IconButton(

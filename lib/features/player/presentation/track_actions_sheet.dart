@@ -2,17 +2,13 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../core/domain/track.dart';
 import '../../../core/presentation/app_toast.dart';
-import '../../../core/presentation/user_provider.dart';
 import '../../../core/services/discord_service.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/telegram_service.dart';
 import '../../../core/utils/web_actions.dart';
-import '../../chat/domain/chat_rich_payload.dart';
-import '../../chat/presentation/chat_provider.dart';
 import '../../playlists/presentation/playlists_screen.dart';
 import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
@@ -58,11 +54,6 @@ Future<void> showShareTrackSheet(
   WidgetRef ref,
   Track track,
 ) async {
-  final myId = ref.read(myUserIdProvider);
-  if (myId.isNotEmpty && ref.read(chatProvider).availableUsers.isEmpty) {
-    ref.read(chatProvider.notifier).fetchUsers(myId);
-  }
-
   await showModalBottomSheet(
     context: context,
     backgroundColor: const Color(0xFF1A1A26),
@@ -172,7 +163,7 @@ Future<void> showTrackOptionsSheet(
                     color: Color(0xFF00E5FF),
                   ),
                   title: const Text(
-                    'Отправить в чат / Поделиться',
+                    'Поделиться треком',
                     style: TextStyle(color: Colors.white),
                   ),
                   onTap: () {
@@ -354,9 +345,6 @@ class _ShareTrackSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final chatState = ref.watch(chatProvider);
-    final users = chatState.availableUsers;
-
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -577,97 +565,6 @@ class _ShareTrackSheet extends ConsumerWidget {
                 );
               },
             ),
-            const SizedBox(height: 14),
-            const Text(
-              'Отправить в чат',
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 8),
-            if (chatState.isLoadingUsers && users.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Center(
-                  child: CircularProgressIndicator(color: Color(0xFF7C4DFF)),
-                ),
-              )
-            else if (users.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  'Нет доступных диалогов. Откройте раздел Чаты или используйте копирование ссылки выше.',
-                  style: TextStyle(color: Colors.white54, fontSize: 13),
-                ),
-              )
-            else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 280),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: users.length,
-                  itemBuilder: (_, idx) {
-                    final peer = users[idx];
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(
-                        backgroundColor:
-                            const Color(0xFF7C4DFF).withOpacity(0.25),
-                        child: Text(
-                          peer.username.isNotEmpty
-                              ? peer.username[0].toUpperCase()
-                              : '?',
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
-                      title: Text(
-                        peer.username,
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                      subtitle: Text(
-                        peer.isOnline ? 'в сети' : 'не в сети',
-                        style: TextStyle(
-                          color:
-                              peer.isOnline ? Colors.greenAccent : Colors.white38,
-                          fontSize: 12,
-                        ),
-                      ),
-                      trailing: FilledButton.tonal(
-                        style: FilledButton.styleFrom(
-                          backgroundColor:
-                              const Color(0xFF7C4DFF).withOpacity(0.25),
-                          foregroundColor: const Color(0xFF00E5FF),
-                        ),
-                        onPressed: () async {
-                          await ref.read(chatProvider.notifier).sendRichMessage(
-                                toUserId: peer.id,
-                                payload: ChatRichPayload(
-                                  kind: 'track',
-                                  track: trackToChatCardMap(track),
-                                ),
-                              );
-                          if (context.mounted) {
-                            final router = GoRouter.of(context);
-                            AppToast.show(
-                              context,
-                              'Трек отправлен пользователю ${peer.username}',
-                              type: AppToastType.success,
-                              actionLabel: 'Открыть чат',
-                              onAction: () => router.push(
-                                '/chat/${peer.id}?name=${Uri.encodeComponent(peer.username)}',
-                              ),
-                            );
-                            Navigator.pop(context);
-                          }
-                        },
-                        child: const Text('Отправить'),
-                      ),
-                    );
-                  },
-                ),
-              ),
           ],
         ),
       ),

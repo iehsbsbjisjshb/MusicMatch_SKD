@@ -14,7 +14,6 @@ import '../../../core/services/discord_service.dart';
 import '../../../core/services/music_preferences_service.dart';
 import '../../../core/services/telegram_service.dart';
 import '../../auth/screens/music_preferences_screen.dart';
-import '../../chat/presentation/chat_provider.dart';
 import '../../player/presentation/liked_tracks_provider.dart';
 import '../../playlists/presentation/playlists_provider.dart';
 import 'widgets/profile_settings_page.dart';
@@ -546,7 +545,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider);
-    final chatState = ref.watch(chatProvider);
     final likedState = ref.watch(likedTracksProvider);
     final playlistsState = ref.watch(playlistsProvider);
 
@@ -576,7 +574,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                     username: username,
                     bio: bio,
                     email: email,
-                    isOnline: chatState.isConnected,
+                    isOnline: user != null,
                   ),
                 ),
 

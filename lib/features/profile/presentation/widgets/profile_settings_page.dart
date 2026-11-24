@@ -12,7 +12,6 @@ import '../../../../core/services/api_config.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/e2e_service.dart';
 import '../../../../core/services/music_preferences_service.dart';
-import '../../../chat/presentation/chat_provider.dart';
 
 /// Отдельная страница «Настройки», открываемая по шестерёнке из Профиля.
 class ProfileSettingsPage extends ConsumerStatefulWidget {
@@ -259,7 +258,6 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
   Widget build(BuildContext context) {
     final user = ref.watch(authUserProvider);
     final baseUrl = ref.watch(apiBaseUrlProvider);
-    final chatState = ref.watch(chatProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFF070811),
@@ -363,24 +361,14 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
                 ],
               ),
               const SizedBox(height: 20),
-              const _SettingsGroupTitle('Чат и интерфейс'),
+              const _SettingsGroupTitle('Интерфейс'),
               const SizedBox(height: 8),
               _SettingsCard(
                 children: [
                   _SettingsSwitch(
-                    icon: Icons.notifications_none_rounded,
-                    title: 'Фоновые уведомления',
-                    subtitle: 'Поддерживать соединение для новых сообщений',
-                    value: _bgSync,
-                    onChanged: (v) {
-                      setState(() => _bgSync = v);
-                      _setPref('pref_bg_sync', v);
-                    },
-                  ),
-                  _SettingsSwitch(
                     icon: Icons.music_note_outlined,
                     title: 'Звуки интерфейса',
-                    subtitle: 'Мягкий отклик при сообщениях',
+                    subtitle: 'Мягкий отклик при действиях',
                     value: _soundEnabled,
                     onChanged: (v) {
                       setState(() => _soundEnabled = v);
@@ -388,33 +376,13 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
                     },
                   ),
                   _SettingsSwitch(
-                    icon: Icons.more_horiz_rounded,
-                    title: 'Статус «печатает...»',
-                    subtitle: 'Показывать собеседнику набор сообщения',
-                    value: _sendTyping,
-                    onChanged: (v) {
-                      setState(() => _sendTyping = v);
-                      _setPref('pref_send_typing', v);
-                    },
-                  ),
-                  _SettingsSwitch(
                     icon: Icons.image_outlined,
-                    title: 'Автозагрузка картинок',
-                    subtitle: 'Показывать обложки и фото в чате сразу',
+                    title: 'Автозагрузка обложек',
+                    subtitle: 'Показывать обложки треков и плейлистов сразу',
                     value: _autoLoadImages,
                     onChanged: (v) {
                       setState(() => _autoLoadImages = v);
                       _setPref('pref_autoload_images', v);
-                    },
-                  ),
-                  _SettingsSwitch(
-                    icon: Icons.keyboard_return_rounded,
-                    title: 'Отправка по Enter',
-                    subtitle: 'Enter отправляет сообщение',
-                    value: _sendOnEnter,
-                    onChanged: (v) {
-                      setState(() => _sendOnEnter = v);
-                      _setPref('pref_send_on_enter', v);
                     },
                   ),
                   _SettingsSwitch(
@@ -457,18 +425,6 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
                       style: TextStyle(color: Colors.white, fontSize: 14),
                     ),
                     onTap: _clearImageCache,
-                  ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.delete_sweep_outlined,
-                      color: Colors.white70,
-                      size: 20,
-                    ),
-                    title: const Text(
-                      'Очистить локальный кэш чата',
-                      style: TextStyle(color: Colors.white, fontSize: 14),
-                    ),
-                    onTap: _clearLocalChatHistory,
                   ),
                   ListTile(
                     leading: const Icon(
@@ -561,30 +517,7 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
                                   style: TextStyle(fontSize: 12),
                                 ),
                               ),
-                              if (_myPublicKey.isNotEmpty)
-                                OutlinedButton.icon(
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(text: _myPublicKey),
-                                    );
-                                    AppToast.show(context, 'Ключ скопирован');
-                                  },
-                                  icon:
-                                      const Icon(Icons.key_outlined, size: 15),
-                                  label: const Text(
-                                    'Ключ чата',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
                             ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Статус соединения: ${chatState.isConnected ? 'подключено' : 'ожидание'}',
-                            style: const TextStyle(
-                              color: Colors.white38,
-                              fontSize: 11,
-                            ),
                           ),
                         ],
                       ),

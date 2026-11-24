@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/screens/music_preferences_screen.dart';
 import '../../features/player/presentation/mini_player_bar.dart';
-import '../../features/chat/presentation/chat_provider.dart';
 import '../services/music_preferences_service.dart';
 import 'home_launch_gate.dart';
 import 'liquid_glass.dart';
@@ -18,8 +17,7 @@ class MainScaffold extends ConsumerWidget {
     if (location.startsWith('/home') || location.startsWith('/search')) return 0;
     if (location.startsWith('/playlists')) return 1;
     if (location.startsWith('/discover')) return 2;
-    if (location.startsWith('/chats') || location.startsWith('/chat/')) return 3;
-    if (location.startsWith('/profile')) return 4;
+    if (location.startsWith('/profile')) return 3;
     return 0;
   }
 
@@ -32,8 +30,6 @@ class MainScaffold extends ConsumerWidget {
       case 2:
         context.go('/discover');
       case 3:
-        context.go('/chats');
-      case 4:
         context.go('/profile');
     }
   }
@@ -59,12 +55,6 @@ class MainScaffold extends ConsumerWidget {
 
     final menuVisible =
         !launchState.gateActive || launchState.revealStarted || launchState.dismissed;
-
-    // Запускаем WebSocket чата после показа меню, чтобы не конкурировать с анимацией старта
-    int totalUnread = 0;
-    if (menuVisible) {
-      totalUnread = ref.watch(chatProvider.select((s) => s.totalUnread));
-    }
 
     return Scaffold(
       backgroundColor: const Color(0xFF080712),
@@ -127,19 +117,11 @@ class MainScaffold extends ConsumerWidget {
                                         onTap: () => _onNavigate(context, 2),
                                       ),
                                       _NavItem(
-                                        icon: Icons.chat_bubble_outline,
-                                        selectedIcon: Icons.chat_bubble,
-                                        label: 'Чаты',
-                                        isSelected: currentIndex == 3,
-                                        badgeCount: totalUnread,
-                                        onTap: () => _onNavigate(context, 3),
-                                      ),
-                                      _NavItem(
                                         icon: Icons.person_outline,
                                         selectedIcon: Icons.person,
                                         label: 'Профиль',
-                                        isSelected: currentIndex == 4,
-                                        onTap: () => _onNavigate(context, 4),
+                                        isSelected: currentIndex == 3,
+                                        onTap: () => _onNavigate(context, 3),
                                       ),
                                     ],
                                   ),
