@@ -31,22 +31,9 @@ class PlayerScreen extends ConsumerStatefulWidget {
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-enum _BackdropStyle {
-  livingCover('Обложка'),
-  aurora('Сияние'),
-  combo('Комбо');
-
-  final String label;
-  const _BackdropStyle(this.label);
-
-  _BackdropStyle get next =>
-      _BackdropStyle.values[(index + 1) % _BackdropStyle.values.length];
-}
-
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double? _dragProgress;
   bool _vinylMode = false;
-  _BackdropStyle _backdropStyle = _BackdropStyle.combo;
 
   @override
   Widget build(BuildContext context) {
@@ -115,48 +102,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             ],
           ),
           actions: [
-            // Переключатель стиля фоновой анимации (Живой фон / Сияние / Комбо)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: InkWell(
-                onTap: () => setState(() {
-                  _backdropStyle = _backdropStyle.next;
-                }),
-                borderRadius: BorderRadius.circular(999),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.16),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 13,
-                        color: Color(0xFF00E5FF),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        _backdropStyle.label,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
             IconButton(
               icon: const Icon(Icons.more_horiz_rounded, color: Colors.white),
               tooltip: 'Ещё',
@@ -168,11 +113,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // 1. Живой анимированный фон (Apple Music + Aurora Glow)
+            // 1. Живой анимированный фон (живая обложка + сияние)
             _PlayerAnimatedBackdrop(
               imageUrl: track.thumbnailUrl,
               isPlaying: state.isPlaying,
-              style: _backdropStyle,
             ),
 
             // 2. Основной контент (на десктопе — 2 колонки с живой очередью справа)
@@ -676,20 +620,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 }
 
-/// Анимированный фон плеера:
-/// - livingCover: плавно плывущая и «дышащая» размытая обложка (Apple Music)
-/// - aurora: переливающиеся световые волны северного сияния
-/// - combo: оба эффекта вместе
+/// Анимированный фон плеера (Комбо: «живая» обложка + мягкое северное сияние).
 /// Размытый слой изолирован в RepaintBoundary, чтобы GPU трансформировал его в 60 FPS.
 class _PlayerAnimatedBackdrop extends StatefulWidget {
   final String? imageUrl;
   final bool isPlaying;
-  final _BackdropStyle style;
 
   const _PlayerAnimatedBackdrop({
     required this.imageUrl,
     required this.isPlaying,
-    required this.style,
   });
 
   @override
@@ -737,11 +676,6 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
 
   @override
   Widget build(BuildContext context) {
-    final showCover = widget.style == _BackdropStyle.livingCover ||
-        widget.style == _BackdropStyle.combo;
-    final showAurora = widget.style == _BackdropStyle.aurora ||
-        widget.style == _BackdropStyle.combo;
-
     final blurredArtworkChild =
         (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
             ? RepaintBoundary(
@@ -755,8 +689,7 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
                         sigmaY: kIsWeb ? 34 : 52,
                       ),
                       child: Opacity(
-                        opacity:
-                            widget.style == _BackdropStyle.combo ? 0.42 : 0.50,
+                        opacity: 0.42,
                         child: CachedNetworkImage(
                           imageUrl: widget.imageUrl!,
                           fit: BoxFit.cover,
@@ -788,8 +721,8 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
             ),
           ),
 
-          // Вариант 1: «Живая обложка» (медленное дыхание, дрейф и лёгкое вращение)
-          if (showCover && blurredArtworkChild != null)
+          // «Живая обложка» (медленное дыхание, дрейф и лёгкое вращение)
+          if (blurredArtworkChild != null)
             ClipRect(
               child: AnimatedBuilder(
                 animation: _controller,
@@ -814,61 +747,59 @@ class _PlayerAnimatedBackdropState extends State<_PlayerAnimatedBackdrop>
               ),
             ),
 
-          // Вариант 2: Северное сияние (плавно переливающиеся световые волны)
-          if (showAurora)
-            ClipRect(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final w = constraints.maxWidth;
-                  final h = constraints.maxHeight;
-                  final orbIntensity =
-                      widget.style == _BackdropStyle.aurora ? 1.0 : 0.72;
+          // Мягкие световые волны северного сияния
+          ClipRect(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final w = constraints.maxWidth;
+                final h = constraints.maxHeight;
+                const orbIntensity = 0.72;
 
-                  return AnimatedBuilder(
-                    animation: _controller,
-                    builder: (context, _) {
-                      final t = _controller.value * 2 * math.pi;
-                      final p1 = Offset(
-                        w * (0.25 + 0.22 * math.cos(t)),
-                        h * (0.24 + 0.14 * math.sin(t)),
-                      );
-                      final p2 = Offset(
-                        w * (0.76 + 0.18 * math.sin(t + 1.4)),
-                        h * (0.68 + 0.16 * math.cos(t + 0.8)),
-                      );
-                      final p3 = Offset(
-                        w * (0.50 + 0.24 * math.cos(t * 2 + 2.2)),
-                        h * (0.46 + 0.18 * math.sin(t + 2.6)),
-                      );
-                      final pulse = 0.92 + 0.12 * math.sin(t * 2);
+                return AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, _) {
+                    final t = _controller.value * 2 * math.pi;
+                    final p1 = Offset(
+                      w * (0.25 + 0.22 * math.cos(t)),
+                      h * (0.24 + 0.14 * math.sin(t)),
+                    );
+                    final p2 = Offset(
+                      w * (0.76 + 0.18 * math.sin(t + 1.4)),
+                      h * (0.68 + 0.16 * math.cos(t + 0.8)),
+                    );
+                    final p3 = Offset(
+                      w * (0.50 + 0.24 * math.cos(t * 2 + 2.2)),
+                      h * (0.46 + 0.18 * math.sin(t + 2.6)),
+                    );
+                    final pulse = 0.92 + 0.12 * math.sin(t * 2);
 
-                      return Stack(
-                        children: [
-                          _AuroraOrb(
-                            center: p1,
-                            radius: (w * 0.58).clamp(240.0, 520.0) * pulse,
-                            color: const Color(0xFF7C4DFF)
-                                .withValues(alpha: 0.34 * orbIntensity),
-                          ),
-                          _AuroraOrb(
-                            center: p2,
-                            radius: (w * 0.54).clamp(220.0, 480.0) * pulse,
-                            color: const Color(0xFF00E5FF)
-                                .withValues(alpha: 0.24 * orbIntensity),
-                          ),
-                          _AuroraOrb(
-                            center: p3,
-                            radius: (w * 0.44).clamp(180.0, 400.0),
-                            color: const Color(0xFFE040FB)
-                                .withValues(alpha: 0.20 * orbIntensity),
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
-              ),
+                    return Stack(
+                      children: [
+                        _AuroraOrb(
+                          center: p1,
+                          radius: (w * 0.58).clamp(240.0, 520.0) * pulse,
+                          color: const Color(0xFF7C4DFF)
+                              .withValues(alpha: 0.34 * orbIntensity),
+                        ),
+                        _AuroraOrb(
+                          center: p2,
+                          radius: (w * 0.54).clamp(220.0, 480.0) * pulse,
+                          color: const Color(0xFF00E5FF)
+                              .withValues(alpha: 0.24 * orbIntensity),
+                        ),
+                        _AuroraOrb(
+                          center: p3,
+                          radius: (w * 0.44).clamp(180.0, 400.0),
+                          color: const Color(0xFFE040FB)
+                              .withValues(alpha: 0.20 * orbIntensity),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
             ),
+          ),
 
           // Тёмный градиентный scrim для идеальной читаемости текста и контролов
           DecoratedBox(
