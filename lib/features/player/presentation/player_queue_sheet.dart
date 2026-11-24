@@ -2,6 +2,8 @@
 // ОЧЕРЕДЬ ВОСПРОИЗВЕДЕНИЯ (Bottom Sheet + Desktop Panel)
 // ============================================================
 
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -301,13 +303,15 @@ class _QueueTrackTile extends StatelessWidget {
                         _coverFallback(),
                       if (isCurrent)
                         Container(
-                          color: Colors.black.withValues(alpha: 0.42),
-                          child: Icon(
-                            isPlaying
-                                ? Icons.graphic_eq_rounded
-                                : Icons.pause_rounded,
-                            color: const Color(0xFF00E5FF),
-                            size: 20,
+                          color: Colors.black.withValues(alpha: 0.48),
+                          child: Center(
+                            child: isPlaying
+                                ? const _AnimatedEqualizerBars()
+                                : const Icon(
+                                    Icons.pause_rounded,
+                                    color: Color(0xFF00E5FF),
+                                    size: 20,
+                                  ),
                           ),
                         ),
                     ],
@@ -372,6 +376,71 @@ class _QueueTrackTile extends StatelessWidget {
     return Container(
       color: const Color(0xFF1F1D36),
       child: const Icon(Icons.music_note_rounded, color: Colors.white30, size: 20),
+    );
+  }
+}
+
+/// Плавная медленная анимация полосок эквалайзера поверх обложки активного трека.
+class _AnimatedEqualizerBars extends StatefulWidget {
+  const _AnimatedEqualizerBars();
+
+  @override
+  State<_AnimatedEqualizerBars> createState() => _AnimatedEqualizerBarsState();
+}
+
+class _AnimatedEqualizerBarsState extends State<_AnimatedEqualizerBars>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1700),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const phases = [0.0, 1.5, 3.1, 4.6];
+    const minH = 4.0;
+    const maxH = 17.0;
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = _controller.value * 2 * math.pi;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: List.generate(phases.length, (i) {
+            final wave = 0.5 + 0.5 * math.sin(t + phases[i]);
+            final height = minH + (maxH - minH) * wave;
+            return Container(
+              width: 2.8,
+              height: height,
+              margin: const EdgeInsets.symmetric(horizontal: 1.4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF00E5FF),
+                borderRadius: BorderRadius.circular(2),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
+                    blurRadius: 4,
+                  ),
+                ],
+              ),
+            );
+          }),
+        );
+      },
     );
   }
 }
