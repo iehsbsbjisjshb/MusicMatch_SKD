@@ -767,6 +767,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 child: FutureBuilder<List<Track>>(
                   future: _forYouFuture,
                   builder: (context, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) {
+                      return const HomeHorizontalFeedSkeleton();
+                    }
                     if (snap.hasData && snap.data!.isNotEmpty) {
                       return _HorizontalTrackList(tracks: snap.data!);
                     }

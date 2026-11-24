@@ -173,9 +173,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                                   Container(key: _featuresKey),
                                   _buildSectionHeader(
                                     eyebrow: 'ЭКОСИСТЕМА MUSICMATCH',
-                                    title: 'Всё, что нужно для музыки и общения — в одной сетке',
+                                    title: 'Всё, что нужно для твоей музыки — в одной сетке',
                                     subtitle:
-                                        'Объединили стриминг, подбор близких по вкусу людей, сквозное шифрование и экспорт в Telegram.',
+                                        'Объединили стриминг из 5 источников, умные рекомендации, плейлисты и интеграции с Telegram и Discord.',
                                   ),
                                   const SizedBox(height: 26),
                                   _buildBentoFeatures(isDesktop),
@@ -201,7 +201,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                                     eyebrow: 'НА ВСЕХ ПЛАТФОРМАХ',
                                     title: 'Сайт, Android, iPhone и Telegram-бот',
                                     subtitle:
-                                        'Один аккаунт синхронизирует плейлисты, лайки, мэтчи и чаты в реальном времени.',
+                                        'Один аккаунт синхронизирует плейлисты, любимые треки и музыкальные вкусы в реальном времени.',
                                   ),
                                   const SizedBox(height: 24),
                                   _buildPlatformsGrid(isDesktop),
@@ -393,7 +393,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ),
             const SizedBox(height: 18),
             Text(
-              'Атмосфера ночного концерта у тебя в браузере и смартфоне: стриминг из 5 источников, умный подбор людей по вкусу, E2E-шифрованный чат и выгрузка треков в Telegram.',
+              'Атмосфера ночного концерта у тебя в браузере и смартфоне: стриминг из 5 источников, персональные рекомендации, плейлисты и выгрузка треков в Telegram и Discord.',
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.72),
                 fontSize: isDesktop ? 16.5 : 14.5,
@@ -714,11 +714,11 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.lock_rounded, color: Color(0xFF00E5FF), size: 15),
+                          Icon(Icons.headphones_rounded, color: Color(0xFF00E5FF), size: 15),
                           SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'E2E Чат',
+                              'Discord & TG',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -732,7 +732,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                       ),
                       SizedBox(height: 6),
                       Text(
-                        'Ключи только у вас',
+                        'Музыка в голосе и ZIP',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: Colors.white60, fontSize: 11),
@@ -755,7 +755,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
       ('VK Music', Color(0xFF4C9AFF)),
       ('Spotify Charts', Color(0xFF1ED760)),
       ('Anime OST', Color(0xFFFF4D9D)),
-      ('X25519 E2E', Color(0xFF00E5FF)),
+      ('Discord Bot', Color(0xFF00E5FF)),
       ('Telegram ZIP', Color(0xFF7C4DFF)),
     ];
 
@@ -980,7 +980,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ),
             const SizedBox(height: 16),
             const Text(
-              'Знакомства по музыкальному ДНК',
+              'Музыкальное ДНК (обновляется)',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 20,
@@ -990,7 +990,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              'Сравниваем любимые жанры, артистов и треки — показываем точный процент совпадения и людей на вашей волне.',
+              'Анализируем любимые жанры, артистов и треки — собираем точные рекомендации и готовим обновлённый раздел знакомств.',
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.68),
                 fontSize: 13.5,
@@ -1037,7 +1037,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 const SizedBox(width: 12),
                 const Expanded(
                   child: Text(
-                    '03 • ПРИВАТНОСТЬ E2E',
+                    '03 • DISCORD-БОТ',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1052,7 +1052,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ),
             const SizedBox(height: 16),
             const Text(
-              'Сквозное шифрование чата',
+              'Музыка в голосовых каналах',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 20,
@@ -1062,7 +1062,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              'Ключи X25519 + AES-GCM создаются только на вашем устройстве. Делитесь треками и файлами без слежки.',
+              'Включайте любимые треки и плейлисты прямо в Discord-сервере в один клик с веб-сайта или телефона.',
               style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.68),
                 fontSize: 13.5,
@@ -1479,7 +1479,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   Widget _buildFooterAndPolicy(BuildContext context, bool isDesktop) {
     const guarantees = [
-      (Icons.shield_outlined, 'E2E-ключи только на вашем устройстве'),
+      (Icons.shield_outlined, 'Защищённые сессии и минимум данных'),
       (Icons.visibility_off_outlined, 'Нет рекламных трекеров и продажи данных'),
       (Icons.location_off_outlined, 'Не запрашиваем геолокацию и контакты'),
       (Icons.delete_sweep_outlined, 'Полное удаление аккаунта и истории'),
@@ -1543,7 +1543,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   ),
                   SizedBox(height: 4),
                   Text(
-                    'Данные профиля защищены, переписка шифруется на клиенте (E2E), медиапотоки агрегируются из открытых источников.',
+                    'Данные профиля защищены, медиапотоки агрегируются из открытых источников без рекламных трекеров.',
                     style: TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                 ],

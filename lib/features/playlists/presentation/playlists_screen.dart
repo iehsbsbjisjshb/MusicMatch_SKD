@@ -43,9 +43,20 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
     return '${d.inMinutes} мин';
   }
 
+  String _pluralTracks(int n) {
+    final abs = n.abs();
+    final mod100 = abs % 100;
+    final mod10 = abs % 10;
+    if (mod100 >= 11 && mod100 <= 14) return '$n треков';
+    if (mod10 == 1) return '$n трек';
+    if (mod10 >= 2 && mod10 <= 4) return '$n трека';
+    return '$n треков';
+  }
+
   void _openLikedTracksSheet() {
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       backgroundColor: const Color(0xFF141224),
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -58,6 +69,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
   void _openPlaylistDetail(String playlistId) {
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       backgroundColor: const Color(0xFF141224),
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -200,7 +212,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '${likedState.tracks.length} треков • Ваша коллекция ❤️',
+                              '${_pluralTracks(likedState.tracks.length)} • Ваша коллекция ❤️',
                               style: const TextStyle(color: Colors.white60, fontSize: 12),
                             ),
                           ],
@@ -346,7 +358,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                                     ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '${pl.trackCount} треков • ${_formatTotalDuration(pl.totalDuration)}',
+                                    '${_pluralTracks(pl.trackCount)} • ${_formatTotalDuration(pl.totalDuration)}',
                                     style: const TextStyle(
                                       color: Colors.white38,
                                       fontSize: 11,

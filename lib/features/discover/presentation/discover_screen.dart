@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 /// Временная заглушка раздела «Знакомства» на период технических работ.
 class DiscoverScreen extends StatelessWidget {
@@ -96,6 +97,26 @@ class DiscoverScreen extends StatelessWidget {
                               color: Colors.white.withValues(alpha: 0.68),
                               fontSize: 13.5,
                               height: 1.45,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          FilledButton.icon(
+                            onPressed: () => context.go('/home'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF7C4DFF),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 12,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.headphones_rounded, size: 18),
+                            label: const Text(
+                              'Вернуться к музыке',
+                              style: TextStyle(fontWeight: FontWeight.w600),
                             ),
                           ),
                         ],

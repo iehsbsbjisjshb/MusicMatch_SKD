@@ -56,6 +56,7 @@ Future<void> showShareTrackSheet(
 ) async {
   await showModalBottomSheet(
     context: context,
+    useRootNavigator: true,
     backgroundColor: const Color(0xFF1A1A26),
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
@@ -72,6 +73,7 @@ Future<void> showTrackOptionsSheet(
 ) async {
   await showModalBottomSheet(
     context: context,
+    useRootNavigator: true,
     backgroundColor: const Color(0xFF1A1A26),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),

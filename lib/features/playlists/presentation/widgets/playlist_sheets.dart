@@ -19,6 +19,7 @@ Future<void> showAddToPlaylistSheet(
   ref.read(playlistsProvider.notifier).refresh();
   await showModalBottomSheet(
     context: context,
+    useRootNavigator: true,
     backgroundColor: const Color(0xFF161426),
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
@@ -214,7 +215,7 @@ Future<Playlist?> showPlaylistEditorDialog(
                 ),
                 const SizedBox(height: 8),
                 Wrap(
-                  spacing: 10,
+                  spacing: 8,
                   runSpacing: 8,
                   children: _playlistColorPalette.map((hex) {
                     final color = Color(int.parse('FF${hex.substring(1)}', radix: 16));
@@ -222,8 +223,8 @@ Future<Playlist?> showPlaylistEditorDialog(
                     return GestureDetector(
                       onTap: () => setDialogState(() => selectedColor = hex),
                       child: Container(
-                        width: 30,
-                        height: 30,
+                        width: 26,
+                        height: 26,
                         decoration: BoxDecoration(
                           color: color,
                           shape: BoxShape.circle,

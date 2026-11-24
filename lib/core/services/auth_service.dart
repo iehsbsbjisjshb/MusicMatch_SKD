@@ -240,6 +240,13 @@ class AuthService {
         options: Options(headers: {'Authorization': 'Bearer $token'}),
       );
       return _save(resp.data);
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 401 || code == 403) {
+        logout();
+        throw const SessionExpiredException();
+      }
+      return null;
     } catch (_) {
       return null;
     }
@@ -372,6 +379,10 @@ class AuthService {
       bannerGrad: bannerGrad,
     );
   }
+}
+
+class SessionExpiredException implements Exception {
+  const SessionExpiredException();
 }
 
 // Провайдер текущего авторизованного пользователя

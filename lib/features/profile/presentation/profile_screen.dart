@@ -85,10 +85,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   Future<void> _syncProfileFromServer() async {
     final user = ref.read(authUserProvider);
     if (user == null || user.token.isEmpty) return;
-    final refreshed = await ref.read(authServiceProvider).refreshMe(user.token);
-    if (!mounted || refreshed == null) return;
-    ref.read(authUserProvider.notifier).state = refreshed;
-    _applyUserMedia(refreshed);
+    try {
+      final refreshed = await ref.read(authServiceProvider).refreshMe(user.token);
+      if (!mounted || refreshed == null) return;
+      ref.read(authUserProvider.notifier).state = refreshed;
+      _applyUserMedia(refreshed);
+    } on SessionExpiredException {
+      if (!mounted) return;
+      ref.read(authUserProvider.notifier).state = null;
+    }
   }
 
   void _applyUserMedia(AuthUser user) {
@@ -312,7 +317,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   }
 
   void _openSettings() {
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(builder: (_) => const ProfileSettingsPage()),
     );
   }

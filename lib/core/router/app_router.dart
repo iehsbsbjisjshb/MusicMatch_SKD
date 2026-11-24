@@ -32,6 +32,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.listen(needsTasteOnboardingProvider, (_, __) => authListenable.value++);
   ref.onDispose(authListenable.dispose);
 
+  // Проверяем сохранённую сессию на сервере при старте: если токен протух (401/403) —
+  // автоматически очищаем его и возвращаем пользователя на экран входа.
+  final savedUser = ref.read(authUserProvider);
+  if (savedUser != null && savedUser.token.isNotEmpty) {
+    Future.microtask(() async {
+      try {
+        final fresh = await ref.read(authServiceProvider).refreshMe(savedUser.token);
+        if (fresh != null) {
+          ref.read(authUserProvider.notifier).state = fresh;
+        }
+      } on SessionExpiredException {
+        ref.read(authUserProvider.notifier).state = null;
+      } catch (_) {}
+    });
+  }
+
   late final GoRouter router;
   router = GoRouter(
     initialLocation: '/welcome',
