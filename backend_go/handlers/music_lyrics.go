@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -27,6 +29,7 @@ type LyricsResponse struct {
 	Source        string       `json:"source,omitempty"`
 	MatchedTitle  string       `json:"matched_title,omitempty"`
 	MatchedArtist string       `json:"matched_artist,omitempty"`
+	SearchURL     string       `json:"search_url,omitempty"`
 }
 
 type lyricsCacheItem struct {
@@ -314,7 +317,236 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 		}
 	}
 
-	return LyricsResponse{Found: false}
+	// 4. Внутренний поисковик через DuckDuckGo по проверенным сайтам текстов песен
+	if title != "" {
+		if res, ok := queryDuckDuckGoLyrics(ctx, client, primaryArtist, title); ok {
+			return res
+		}
+	}
+
+	ddgQuery := strings.TrimSpace(primaryArtist + " " + title + " текст песни lyrics")
+	return LyricsResponse{
+		Found:     false,
+		SearchURL: "https://duckduckgo.com/?q=" + url.QueryEscape(ddgQuery),
+	}
+}
+
+var (
+	ddgLinkRe            = regexp.MustCompile(`href="([^"]+)"`)
+	htmlScriptStyleRe    = regexp.MustCompile(`(?is)<(script|style|noscript|svg|header|footer|nav)[^>]*>.*?</(script|style|noscript|svg|header|footer|nav)>`)
+	geniusContainerRe    = regexp.MustCompile(`(?is)<div[^>]*data-lyrics-container="true"[^>]*>(.*?)</div>`)
+	genericLyricsBlockRe = regexp.MustCompile(`(?is)<(?:div|section|article|pre)[^>]*(?:class|id)="[^"]*(?:lyrics|lyric-body|song-text|song_text|text-pesni|text_pesni|tekst)[^"]*"[^>]*>(.*?)</(?:div|section|article|pre)>`)
+	htmlBrRe             = regexp.MustCompile(`(?i)<br\s*/?>|</p>|</div>|</li>`)
+	htmlAnyTagRe         = regexp.MustCompile(`<[^>]+>`)
+	blankLinesRe         = regexp.MustCompile(`\n{3,}`)
+)
+
+var allowedLyricsHosts = map[string]bool{
+	"genius.com":           true,
+	"azlyrics.com":         true,
+	"lyricstranslate.com":  true,
+	"amdm.ru":              true,
+	"gl5.ru":               true,
+	"pesni.guru":           true,
+	"tekst-pesni.online":   true,
+	"text-pesni.com":       true,
+	"textpesni2.ru":        true,
+	"megalyrics.ru":        true,
+	"teksty-pesenok.ru":    true,
+	"musixmatch.com":       true,
+	"rumedia.su":           true,
+	"txtsong.ru":           true,
+}
+
+func isAllowedLyricsHost(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimPrefix(u.Hostname(), "www."))
+	return allowedLyricsHosts[host]
+}
+
+func extractDuckDuckGoResultURLs(htmlBody string) []string {
+	matches := ddgLinkRe.FindAllStringSubmatch(htmlBody, -1)
+	seen := make(map[string]struct{})
+	var urls []string
+
+	for _, m := range matches {
+		raw := html.UnescapeString(m[1])
+		candidate := ""
+		if strings.Contains(raw, "uddg=") {
+			if parsed, err := url.Parse(raw); err == nil {
+				if u := parsed.Query().Get("uddg"); u != "" {
+					candidate = u
+				}
+			}
+		} else if strings.HasPrefix(raw, "https://") {
+			candidate = raw
+		}
+		if candidate == "" || !isAllowedLyricsHost(candidate) {
+			continue
+		}
+		if _, dup := seen[candidate]; dup {
+			continue
+		}
+		seen[candidate] = struct{}{}
+		urls = append(urls, candidate)
+		if len(urls) >= 3 {
+			break
+		}
+	}
+	return urls
+}
+
+func stripHTMLToLyrics(fragment string) string {
+	s := htmlScriptStyleRe.ReplaceAllString(fragment, "")
+	s = htmlBrRe.ReplaceAllString(s, "\n")
+	s = htmlAnyTagRe.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+
+	lines := strings.Split(s, "\n")
+	clean := make([]string, 0, len(lines))
+	for _, l := range lines {
+		trimmed := strings.TrimSpace(l)
+		if trimmed == "" {
+			if len(clean) > 0 && clean[len(clean)-1] != "" {
+				clean = append(clean, "")
+			}
+			continue
+		}
+		clean = append(clean, trimmed)
+	}
+	joined := strings.TrimSpace(strings.Join(clean, "\n"))
+	joined = blankLinesRe.ReplaceAllString(joined, "\n\n")
+	return joined
+}
+
+func extractLyricsFromHTML(body string) string {
+	// 1. Genius: может быть несколько блоков data-lyrics-container="true"
+	if gMatches := geniusContainerRe.FindAllStringSubmatch(body, -1); len(gMatches) > 0 {
+		var parts []string
+		for _, m := range gMatches {
+			if txt := stripHTMLToLyrics(m[1]); txt != "" {
+				parts = append(parts, txt)
+			}
+		}
+		combined := strings.TrimSpace(strings.Join(parts, "\n\n"))
+		if isPlausibleLyricsText(combined) {
+			return combined
+		}
+	}
+
+	// 2. Общие контейнеры с классом/id lyrics / song-text / text-pesni
+	if matches := genericLyricsBlockRe.FindAllStringSubmatch(body, -1); len(matches) > 0 {
+		best := ""
+		for _, m := range matches {
+			txt := stripHTMLToLyrics(m[1])
+			if isPlausibleLyricsText(txt) && len(txt) > len(best) {
+				best = txt
+			}
+		}
+		if best != "" {
+			return best
+		}
+	}
+
+	return ""
+}
+
+func isPlausibleLyricsText(text string) bool {
+	if len([]rune(text)) < 80 || len([]rune(text)) > 12000 {
+		return false
+	}
+	nonEmptyLines := 0
+	for _, l := range strings.Split(text, "\n") {
+		if strings.TrimSpace(l) != "" {
+			nonEmptyLines++
+		}
+	}
+	if nonEmptyLines < 4 {
+		return false
+	}
+	low := strings.ToLower(text)
+	if strings.Contains(low, "captcha") ||
+		strings.Contains(low, "cloudflare") ||
+		strings.Contains(low, "enable javascript") {
+		return false
+	}
+	return true
+}
+
+func queryDuckDuckGoLyrics(ctx context.Context, client *http.Client, artist, title string) (LyricsResponse, bool) {
+	ddgCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+
+	qParts := []string{}
+	if !isGenericArtist(artist) {
+		qParts = append(qParts, artist)
+	}
+	qParts = append(qParts, title, "текст песни lyrics")
+	queryStr := strings.Join(qParts, " ")
+
+	searchURL := "https://html.duckduckgo.com/html/?q=" + url.QueryEscape(queryStr)
+	req, err := http.NewRequestWithContext(ddgCtx, http.MethodGet, searchURL, nil)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
+	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return LyricsResponse{}, false
+	}
+
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return LyricsResponse{}, false
+	}
+	candidates := extractDuckDuckGoResultURLs(string(bodyBytes))
+	if len(candidates) == 0 {
+		return LyricsResponse{}, false
+	}
+
+	for _, pageURL := range candidates {
+		pageCtx, pageCancel := context.WithTimeout(ddgCtx, 4*time.Second)
+		pReq, err := http.NewRequestWithContext(pageCtx, http.MethodGet, pageURL, nil)
+		if err != nil {
+			pageCancel()
+			continue
+		}
+		pReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
+		pResp, err := client.Do(pReq)
+		if err != nil {
+			pageCancel()
+			continue
+		}
+		pBytes, err := io.ReadAll(io.LimitReader(pResp.Body, 512*1024))
+		pResp.Body.Close()
+		pageCancel()
+		if err != nil || pResp.StatusCode != http.StatusOK {
+			continue
+		}
+
+		if lyrics := extractLyricsFromHTML(string(pBytes)); lyrics != "" {
+			return LyricsResponse{
+				Found:         true,
+				Synced:        false,
+				Plain:         lyrics,
+				Source:        "duckduckgo",
+				MatchedTitle:  title,
+				MatchedArtist: artist,
+				SearchURL:     pageURL,
+			}, true
+		}
+	}
+
+	return LyricsResponse{}, false
 }
 
 func queryLyricsOVH(ctx context.Context, client *http.Client, ua, artist, title string) (LyricsResponse, bool) {

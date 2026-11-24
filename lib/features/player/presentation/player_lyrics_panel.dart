@@ -4,6 +4,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/domain/track.dart';
 import '../../../core/services/music_service.dart';
@@ -278,13 +279,39 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              TextButton.icon(
-                onPressed: () => _loadLyrics(track, forceRefresh: true),
-                icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: const Text('Попробовать снова'),
-                style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFF00E5FF),
-                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => _loadLyrics(track, forceRefresh: true),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Повторить'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF00E5FF),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final fallbackUrl = lyrics.searchUrl.isNotEmpty
+                          ? lyrics.searchUrl
+                          : 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent('${track.artist} ${track.title} текст песни lyrics')}';
+                      final uri = Uri.tryParse(fallbackUrl);
+                      if (uri != null) {
+                        launchUrl(uri, mode: LaunchMode.externalApplication);
+                      }
+                    },
+                    icon: const Icon(Icons.travel_explore_rounded, size: 15),
+                    label: const Text('Найти в DuckDuckGo'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

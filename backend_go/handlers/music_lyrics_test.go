@@ -94,3 +94,25 @@ func TestExtractPrimaryArtist(t *testing.T) {
 		t.Errorf("got %q, want Kavinsky", got)
 	}
 }
+
+func TestExtractDuckDuckGoResultURLsAndHTML(t *testing.T) {
+	ddgHTML := `
+		<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fnot-lyrics">Noise</a>
+		<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgenius.com%2FKavinsky-nightcall-lyrics">Genius</a>
+		<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Ftekst-pesni.online%2Fsong">Tekst</a>
+	`
+	urls := extractDuckDuckGoResultURLs(ddgHTML)
+	if len(urls) != 2 || urls[0] != "https://genius.com/Kavinsky-nightcall-lyrics" {
+		t.Fatalf("unexpected DDG URLs: %+v", urls)
+	}
+
+	geniusHTML := `
+		<html><body>
+			<div data-lyrics-container="true">I'm giving you a night call to tell you how I feel<br/>We'll go all, all, all night long<br/>There's something inside you<br/>It's hard to explain<br/>They're talking about you, boy<br/>But you're still the same</div>
+		</body></html>
+	`
+	lyrics := extractLyricsFromHTML(geniusHTML)
+	if lyrics == "" {
+		t.Fatal("expected lyrics to be extracted from Genius HTML")
+	}
+}

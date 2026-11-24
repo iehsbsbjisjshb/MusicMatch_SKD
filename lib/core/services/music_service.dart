@@ -486,11 +486,15 @@ class MusicService {
           .where((l) => l.text.isNotEmpty)
           .toList();
       final plain = (data['plain'] as String?) ?? '';
+      final source = (data['source'] as String?) ?? '';
+      final searchUrl = (data['search_url'] as String?) ?? '';
       return TrackLyrics(
         found: found && (lines.isNotEmpty || plain.isNotEmpty),
         synced: synced && lines.isNotEmpty,
         lines: lines,
         plain: plain,
+        source: source,
+        searchUrl: searchUrl,
       );
     } catch (_) {
       return const TrackLyrics(found: false);
@@ -540,12 +544,16 @@ class TrackLyrics {
   final bool synced;
   final List<LyricsLine> lines;
   final String plain;
+  final String source;
+  final String searchUrl;
 
   const TrackLyrics({
     required this.found,
     this.synced = false,
     this.lines = const [],
     this.plain = '',
+    this.source = '',
+    this.searchUrl = '',
   });
 }
 
