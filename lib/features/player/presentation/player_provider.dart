@@ -39,7 +39,7 @@ class PlayerState {
 
   double get progress =>
       duration.inMilliseconds > 0
-          ? position.inMilliseconds / duration.inMilliseconds
+          ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
           : 0.0;
 
   PlayerState copyWith({
@@ -194,24 +194,38 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // -----------------------------------------------------------
   // Следующий / Предыдущий трек
   // -----------------------------------------------------------
+  int _currentQueueIndex() {
+    final current = state.currentTrack;
+    if (current == null || state.queue.isEmpty) return -1;
+    final exactIdx = state.queue.indexOf(current);
+    if (exactIdx >= 0) return exactIdx;
+    return state.queue.indexWhere((t) => t.id == current.id);
+  }
+
   Future<void> skipNext() async {
     final queue = state.queue;
-    final currentIndex = queue.indexOf(state.currentTrack!);
-    if (currentIndex < queue.length - 1) {
+    if (queue.isEmpty || state.currentTrack == null) return;
+    final currentIndex = _currentQueueIndex();
+    if (currentIndex >= 0 && currentIndex < queue.length - 1) {
       await play(queue[currentIndex + 1], queue: queue);
+    } else if (state.loopMode == LoopMode.all && queue.isNotEmpty) {
+      await play(queue.first, queue: queue);
     }
   }
 
   Future<void> skipPrevious() async {
+    if (state.currentTrack == null) return;
     // Если прошло больше 3 секунд — перемотать в начало
     if (state.position.inSeconds > 3) {
       await _player.seek(Duration.zero);
       return;
     }
     final queue = state.queue;
-    final currentIndex = queue.indexOf(state.currentTrack!);
+    final currentIndex = _currentQueueIndex();
     if (currentIndex > 0) {
       await play(queue[currentIndex - 1], queue: queue);
+    } else {
+      await _player.seek(Duration.zero);
     }
   }
 
@@ -219,7 +233,41 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // Перемотка
   // -----------------------------------------------------------
   Future<void> seek(Duration position) async {
-    await _player.seek(position);
+    final maxMs = state.duration.inMilliseconds;
+    final clampedMs = maxMs > 0
+        ? position.inMilliseconds.clamp(0, maxMs)
+        : (position.inMilliseconds < 0 ? 0 : position.inMilliseconds);
+    await _player.seek(Duration(milliseconds: clampedMs));
+  }
+
+  Future<void> seekBy(Duration delta) async {
+    if (!state.hasTrack) return;
+    await seek(state.position + delta);
+  }
+
+  // -----------------------------------------------------------
+  // Управление очередью
+  // -----------------------------------------------------------
+  Future<void> playFromQueue(int index) async {
+    if (index < 0 || index >= state.queue.length) return;
+    await play(state.queue[index], queue: state.queue);
+  }
+
+  void removeFromQueue(int index) {
+    if (index < 0 || index >= state.queue.length) return;
+    final target = state.queue[index];
+    if (state.currentTrack?.id == target.id) return;
+    final updated = List<Track>.from(state.queue)..removeAt(index);
+    state = state.copyWith(queue: updated);
+  }
+
+  void clearUpNext() {
+    final current = state.currentTrack;
+    if (current == null) {
+      state = state.copyWith(queue: const []);
+      return;
+    }
+    state = state.copyWith(queue: [current]);
   }
 
   // -----------------------------------------------------------

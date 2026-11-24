@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/screens/music_preferences_screen.dart';
 import '../../features/player/presentation/mini_player_bar.dart';
+import '../../features/player/presentation/player_keyboard_handler.dart';
 import '../services/music_preferences_service.dart';
 import 'home_launch_gate.dart';
 import 'liquid_glass.dart';
@@ -56,7 +57,8 @@ class MainScaffold extends ConsumerWidget {
     final menuVisible =
         !launchState.gateActive || launchState.revealStarted || launchState.dismissed;
 
-    return Scaffold(
+    return PlayerKeyboardHandler(
+      child: Scaffold(
       backgroundColor: const Color(0xFF080712),
       body: Stack(
         fit: StackFit.expand,
@@ -154,6 +156,7 @@ class MainScaffold extends ConsumerWidget {
               asOverlayCard: true,
             ),
         ],
+      ),
       ),
     );
   }
