@@ -16,8 +16,8 @@ import '../../../core/presentation/streaming_logos.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/music_preferences_service.dart';
 import '../../../core/services/auth_service.dart';
-import '../../../core/presentation/server_settings_dialog.dart';
 import '../../auth/screens/music_preferences_screen.dart';
+import '../../profile/presentation/widgets/profile_settings_page.dart';
 import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
 import 'search_history_provider.dart';
@@ -291,45 +291,143 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         actions: [
           Consumer(builder: (context, ref, _) {
             final user = ref.watch(authUserProvider);
+            final display = (user?.displayName.isNotEmpty == true)
+                ? user!.displayName
+                : (user?.username ?? 'Пользователь');
+            final initial =
+                display.isNotEmpty ? display[0].toUpperCase() : '?';
+
             return PopupMenuButton<String>(
-              tooltip: 'Профиль',
+              tooltip: 'Аккаунт',
+              offset: const Offset(0, 44),
+              color: const Color(0xFF171529),
+              elevation: 14,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Colors.white.withValues(alpha: 0.12),
+                ),
+              ),
               icon: CircleAvatar(
-                radius: 14,
+                radius: 15,
                 backgroundColor: const Color(0xFF7C4DFF),
                 child: Text(
-                  user != null && user.username.isNotEmpty ? user.username[0].toUpperCase() : '?',
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                  initial,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               itemBuilder: (_) => <PopupMenuEntry<String>>[
                 PopupMenuItem<String>(
                   enabled: false,
-                  child: Text(
-                    user?.username ?? '',
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  height: 52,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        display,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (user?.email.isNotEmpty == true)
+                        Text(
+                          user!.email,
+                          style: const TextStyle(
+                            color: Colors.white54,
+                            fontSize: 11,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
                   ),
                 ),
-                const PopupMenuDivider(),
+                const PopupMenuDivider(height: 8),
                 const PopupMenuItem<String>(
-                  value: 'server',
-                  child: Row(children: [
-                    Icon(Icons.dns_outlined, size: 16),
-                    SizedBox(width: 8),
-                    Text('Сервер API', style: TextStyle(fontSize: 13)),
-                  ]),
+                  value: 'profile',
+                  child: Row(
+                    children: [
+                      Icon(Icons.person_outline_rounded,
+                          size: 18, color: Colors.white70),
+                      SizedBox(width: 10),
+                      Text('Мой профиль',
+                          style: TextStyle(color: Colors.white, fontSize: 13)),
+                    ],
+                  ),
                 ),
                 const PopupMenuItem<String>(
+                  value: 'liked',
+                  child: Row(
+                    children: [
+                      Icon(Icons.favorite_outline_rounded,
+                          size: 18, color: Color(0xFFFF4D9D)),
+                      SizedBox(width: 10),
+                      Text('Любимые треки',
+                          style: TextStyle(color: Colors.white, fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'tastes',
+                  child: Row(
+                    children: [
+                      Icon(Icons.auto_awesome_outlined,
+                          size: 18, color: Color(0xFF00E5FF)),
+                      SizedBox(width: 10),
+                      Text('Музыкальные вкусы',
+                          style: TextStyle(color: Colors.white, fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'settings',
+                  child: Row(
+                    children: [
+                      Icon(Icons.settings_outlined,
+                          size: 18, color: Colors.white70),
+                      SizedBox(width: 10),
+                      Text('Настройки',
+                          style: TextStyle(color: Colors.white, fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const PopupMenuDivider(height: 8),
+                const PopupMenuItem<String>(
                   value: 'logout',
-                  child: Row(children: [
-                    Icon(Icons.logout, size: 16),
-                    SizedBox(width: 8),
-                    Text('Выйти', style: TextStyle(fontSize: 13)),
-                  ]),
+                  child: Row(
+                    children: [
+                      Icon(Icons.logout_rounded,
+                          size: 18, color: Colors.redAccent),
+                      SizedBox(width: 10),
+                      Text('Выйти',
+                          style:
+                              TextStyle(color: Colors.redAccent, fontSize: 13)),
+                    ],
+                  ),
                 ),
               ],
               onSelected: (v) {
-                if (v == 'server') {
-                  showServerSettingsDialog(context, ref);
+                if (v == 'profile') {
+                  context.go('/profile');
+                } else if (v == 'liked') {
+                  _onSourceChanged('liked');
+                } else if (v == 'tastes') {
+                  _openPreferencesEditor();
+                } else if (v == 'settings') {
+                  Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ProfileSettingsPage(),
+                    ),
+                  );
                 } else if (v == 'logout') {
                   ref.read(authServiceProvider).logout();
                   ref.read(needsTasteOnboardingProvider.notifier).state = false;
