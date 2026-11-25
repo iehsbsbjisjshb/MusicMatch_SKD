@@ -326,13 +326,13 @@ class _MobileSplashScreenState extends ConsumerState<MobileSplashScreen>
 
               return Stack(
                 fit: StackFit.expand,
-                alignment: Alignment.center,
                 children: [
-                  CustomPaint(
-                    painter: _SplashBackdropPainter(
-                      glowProgress: (1.0 - morphToDot * 0.45).clamp(0.0, 1.0),
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: _SplashBackdropPainter(
+                        glowProgress: (1.0 - morphToDot * 0.45).clamp(0.0, 1.0),
+                      ),
                     ),
-                    size: Size.infinite,
                   ),
 
                   // Два мягких звуковых кольца вокруг логотипа
@@ -345,62 +345,74 @@ class _MobileSplashScreenState extends ConsumerState<MobileSplashScreen>
                       }
                       final scale = 1.0 + local * 1.45;
                       final alpha = (1.0 - local) *
-                          0.34 *
+                          0.38 *
                           (1.0 - morphToDot * 2.0).clamp(0.0, 1.0);
-                      return Transform.scale(
-                        scale: scale,
-                        child: Container(
-                          width: 92,
-                          height: 92,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: (idx == 0
-                                      ? const Color(0xFF00E5FF)
-                                      : const Color(0xFF7C4DFF))
-                                  .withValues(alpha: alpha),
-                              width: 1.5,
+                      return Center(
+                        child: Transform.scale(
+                          scale: scale,
+                          child: Container(
+                            width: 92,
+                            height: 92,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: (idx == 0
+                                        ? const Color(0xFF00E5FF)
+                                        : const Color(0xFF7C4DFF))
+                                    .withValues(alpha: alpha),
+                                width: 1.5,
+                              ),
                             ),
                           ),
                         ),
                       );
                     }),
 
-                  // Иконка -> светящаяся точка в центре (исчезает в момент раскрытия портала)
+                  // Иконка 88×88 -> светящаяся точка 16×16 строго по центру тёмного фона
                   if (portal < 0.12)
-                    Opacity(
-                      opacity: (1.0 - portal / 0.12).clamp(0.0, 1.0),
-                      child: Container(
-                        width: morphedSize,
-                        height: morphedSize,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(morphedRadius),
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              Color(0xFF7C4DFF),
-                              Color(0xFF00D4FF),
-                              Color(0xFF1ED760),
+                    Center(
+                      child: Opacity(
+                        opacity: (1.0 - portal / 0.12).clamp(0.0, 1.0),
+                        child: Container(
+                          width: morphedSize,
+                          height: morphedSize,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(morphedRadius),
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color(0xFF7C4DFF),
+                                Color(0xFF00D4FF),
+                                Color(0xFF1ED760),
+                              ],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF00D4FF)
+                                    .withValues(alpha: 0.34),
+                                blurRadius: 24,
+                                offset: const Offset(0, 6),
+                              ),
                             ],
                           ),
-                        ),
-                        child: glyphOpacity > 0.02
-                            ? Center(
-                                child: Opacity(
-                                  opacity: glyphOpacity,
-                                  child: const Icon(
-                                    Icons.graphic_eq_rounded,
-                                    color: Colors.white,
-                                    size: 46,
+                          child: glyphOpacity > 0.02
+                              ? Center(
+                                  child: Opacity(
+                                    opacity: glyphOpacity,
+                                    child: const Icon(
+                                      Icons.graphic_eq_rounded,
+                                      color: Colors.white,
+                                      size: 46,
+                                    ),
                                   ),
-                                ),
-                              )
-                            : null,
+                                )
+                              : null,
+                        ),
                       ),
                     ),
 
-                  // Название MusicMatch под иконкой
+                  // Название MusicMatch под иконкой (контрастно на тёмном обсидиане)
                   if (titleOpacity > 0.01)
                     Positioned(
                       top: h * 0.5 + 64,
@@ -431,8 +443,7 @@ class _MobileSplashScreenState extends ConsumerState<MobileSplashScreen>
                                 'ТВОЯ МУЗЫКА И ВОЛНА',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  color: const Color(0xFF00E5FF)
-                                      .withValues(alpha: 0.85),
+                                  color: Colors.white.withValues(alpha: 0.72),
                                   fontSize: 11,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 2.4,
