@@ -99,6 +99,21 @@ func TestParseYouTubeQualitiesAndMarkup(t *testing.T) {
 	if !strings.Contains(s, "⚠️") {
 		t.Fatalf("expected warning marker for >49MB 1080p button, got: %s", s)
 	}
+
+	// Вертикальный Shorts (720x1280) должен определяться как 720p с MaxHeight=1280
+	shortsInfo := &ytDLPProbeJSON{
+		ID:       "O8E5CeoNbTs",
+		Title:    "Vertical Short",
+		Duration: 22,
+		Formats: []ytDLPFormatInfo{
+			{FormatID: "140", Ext: "m4a", VCodec: "none", ACodec: "mp4a", Filesize: 400 * 1024},
+			{FormatID: "298", Ext: "mp4", VCodec: "avc1", ACodec: "none", Width: 720, Height: 1280, Filesize: 2 * 1024 * 1024},
+		},
+	}
+	_, sQualities := parseYouTubeQualities(shortsInfo)
+	if len(sQualities) != 1 || sQualities[0].Height != 720 || sQualities[0].MaxHeight != 1280 {
+		t.Fatalf("expected vertical Shorts 720p with MaxHeight=1280, got %+v", sQualities)
+	}
 }
 
 func TestMaxTelegramUploadBytesCustomAPI(t *testing.T) {

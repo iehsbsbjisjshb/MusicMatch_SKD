@@ -38,8 +38,9 @@ var (
 )
 
 type tgYTQualityOption struct {
-	Height   int
-	EstBytes int64
+	Height    int // отображаемое качество (360/480/720/1080 — по короткой стороне для Shorts)
+	MaxHeight int // реальная высота потока для фильтра yt-dlp
+	EstBytes  int64
 }
 
 type tgYouTubeSession struct {
@@ -158,6 +159,7 @@ type ytDLPFormatInfo struct {
 	Ext            string  `json:"ext"`
 	VCodec         string  `json:"vcodec"`
 	ACodec         string  `json:"acodec"`
+	Width          int     `json:"width"`
 	Height         int     `json:"height"`
 	Filesize       float64 `json:"filesize"`
 	FilesizeApprox float64 `json:"filesize_approx"`
@@ -212,16 +214,24 @@ func parseYouTubeQualities(info *ytDLPProbeJSON) (audioEst int64, qualities []tg
 	audioEst = bestAudio
 
 	targetHeights := []int{360, 480, 720, 1080}
-	bestByHeight := make(map[int]int64)
+	type bucketInfo struct {
+		maxHeight int
+		estBytes  int64
+	}
+	bestByHeight := make(map[int]bucketInfo)
 
 	for _, f := range info.Formats {
 		if f.VCodec == "" || f.VCodec == "none" || f.Height <= 0 {
 			continue
 		}
-		// Сопоставляем высоту к ближайшему стандартному порогу (учитываем вертикальные Shorts, где height может быть 640/854/1280/1920)
+		// Для вертикальных видео (Shorts, например 720x1280) стандартное качество определяется по короткой стороне
+		effectiveRes := f.Height
+		if f.Width > 0 && f.Width < f.Height {
+			effectiveRes = f.Width
+		}
 		bucket := 0
 		for _, th := range targetHeights {
-			if f.Height <= th+40 {
+			if effectiveRes <= th+40 {
 				bucket = th
 				break
 			}
@@ -235,15 +245,24 @@ func parseYouTubeQualities(info *ytDLPProbeJSON) (audioEst int64, qualities []tg
 		if !hasAudio && sz > 0 {
 			totalEst += bestAudio
 		}
-		if prev, exists := bestByHeight[bucket]; !exists || (totalEst > 0 && (prev == 0 || totalEst < prev)) {
-			bestByHeight[bucket] = totalEst
+		prev, exists := bestByHeight[bucket]
+		if !exists {
+			bestByHeight[bucket] = bucketInfo{maxHeight: f.Height, estBytes: totalEst}
+		} else {
+			if f.Height > prev.maxHeight {
+				prev.maxHeight = f.Height
+			}
+			if totalEst > 0 && (prev.estBytes == 0 || totalEst < prev.estBytes) {
+				prev.estBytes = totalEst
+			}
+			bestByHeight[bucket] = prev
 		}
 	}
 
 	if len(bestByHeight) == 0 {
 		// Фоллбэк: предлагаем стандартный набор
-		bestByHeight[360] = 0
-		bestByHeight[720] = 0
+		bestByHeight[360] = bucketInfo{maxHeight: 640}
+		bestByHeight[720] = bucketInfo{maxHeight: 1280}
 	}
 
 	heights := make([]int, 0, len(bestByHeight))
@@ -252,32 +271,42 @@ func parseYouTubeQualities(info *ytDLPProbeJSON) (audioEst int64, qualities []tg
 	}
 	sort.Ints(heights)
 	for _, h := range heights {
+		bi := bestByHeight[h]
+		mh := bi.maxHeight
+		if mh < h {
+			mh = h
+		}
 		qualities = append(qualities, tgYTQualityOption{
-			Height:   h,
-			EstBytes: bestByHeight[h],
+			Height:    h,
+			MaxHeight: mh,
+			EstBytes:  bi.estBytes,
 		})
 	}
 	return audioEst, qualities
 }
 
+// ytDLPClientProfiles — упорядоченный список профилей клиентов YouTube для обхода HTTP 403 / PO-token.
+var ytDLPClientProfiles = []string{
+	"youtube:player_client=android_vr",
+	"youtube:player_client=ios",
+	"", // дефолтный клиент yt-dlp (использует nodejs в Docker)
+	"youtube:player_client=tv_embedded,web_safari",
+}
+
 func runYTDLPProbe(ctx context.Context, videoURL string) (*ytDLPProbeJSON, error) {
-	runOnce := func(proxyURL, cookiesFile string) (*ytDLPProbeJSON, string, error) {
-		pCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	runOnce := func(proxyURL, clientArgs string) (*ytDLPProbeJSON, string, error) {
+		pCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 
-		clientArgs := "youtube:player_client=tv,android_vr,web_safari"
-		if cookiesFile != "" {
-			clientArgs = "youtube:player_client=tv,web_embedded,web_safari"
-		}
 		args := []string{
 			"--dump-single-json",
 			"--no-playlist",
 			"--no-warnings",
+			"--force-ipv4",
 			"--socket-timeout", "10",
-			"--extractor-args", clientArgs,
 		}
-		if cookiesFile != "" {
-			args = append(args, "--cookies", cookiesFile)
+		if clientArgs != "" {
+			args = append(args, "--extractor-args", clientArgs)
 		}
 		if proxyURL != "" {
 			args = append(args, "--proxy", proxyURL)
@@ -299,25 +328,25 @@ func runYTDLPProbe(ctx context.Context, videoURL string) (*ytDLPProbeJSON, error
 	}
 
 	proxy := getYouTubeDownloadProxy()
-	if proxy != "" {
-		if info, stderrStr, err := runOnce(proxy, ""); err == nil {
+	var lastErr error
+	var lastStderr string
+	for _, profile := range ytDLPClientProfiles {
+		if proxy != "" {
+			if info, stderrStr, err := runOnce(proxy, profile); err == nil {
+				return info, nil
+			} else {
+				lastErr, lastStderr = err, stderrStr
+				log.Printf("[TelegramYT] probe proxy(%s) failed: err=%v stderr=%s", profile, err, stderrStr)
+			}
+		}
+		if info, stderrStr, err := runOnce("", profile); err == nil {
 			return info, nil
 		} else {
-			log.Printf("[TelegramYT] probe via proxy failed: err=%v stderr=%s", err, stderrStr)
+			lastErr, lastStderr = err, stderrStr
+			log.Printf("[TelegramYT] probe direct(%s) failed: err=%v stderr=%s", profile, err, stderrStr)
 		}
 	}
-	if cookies := getYouTubeCookiesFile(); cookies != "" {
-		if info, stderrStr, err := runOnce(proxy, cookies); err == nil {
-			return info, nil
-		} else {
-			log.Printf("[TelegramYT] probe via cookies failed: err=%v stderr=%s", err, stderrStr)
-		}
-	}
-	info, stderrStr, err := runOnce("", "")
-	if err != nil {
-		return nil, fmt.Errorf("yt-dlp probe: %w (%s)", err, stderrStr)
-	}
-	return info, nil
+	return nil, fmt.Errorf("yt-dlp probe: %w (%s)", lastErr, lastStderr)
 }
 
 func formatYouTubePickerHTML(sess *tgYouTubeSession, statusLine string) string {
@@ -559,11 +588,20 @@ func runTelegramYouTubeDownload(ctx context.Context, token string, chatID, messa
 
 	isAudio := choice == "audio"
 	height := 0
+	maxHeight := 0
 	if !isAudio {
 		height, _ = strconv.Atoi(choice)
 		if height <= 0 {
 			height = 720
 		}
+		maxHeight = height
+		tgYTSessionsMu.Lock()
+		for _, q := range sess.Qualities {
+			if q.Height == height && q.MaxHeight > maxHeight {
+				maxHeight = q.MaxHeight
+			}
+		}
+		tgYTSessionsMu.Unlock()
 	}
 
 	if isAudio {
@@ -592,7 +630,7 @@ func runTelegramYouTubeDownload(ctx context.Context, token string, chatID, messa
 	limitBytes := maxTelegramUploadBytes()
 	outTemplate := filepath.Join(tmpDir, "media.%(ext)s")
 
-	dlErr := downloadYouTubeMedia(ctx, videoURL, outTemplate, isAudio, height, limitBytes)
+	dlErr := downloadYouTubeMedia(ctx, videoURL, tmpDir, outTemplate, isAudio, maxHeight, limitBytes)
 	if dlErr != nil {
 		log.Printf("[TelegramYT] download failed (%s, %s): %v", sess.VideoID, choice, dlErr)
 		if strings.Contains(strings.ToLower(dlErr.Error()), "max-filesize") || strings.Contains(strings.ToLower(dlErr.Error()), "too large") {
@@ -682,32 +720,42 @@ func runTelegramYouTubeDownload(ctx context.Context, token string, chatID, messa
 	}
 }
 
-func downloadYouTubeMedia(ctx context.Context, videoURL, outTemplate string, isAudio bool, height int, maxBytes int64) error {
-	runOnce := func(proxyURL, cookiesFile string) (string, error) {
-		dlCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
-		defer cancel()
+func clearTempMediaDir(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
+}
 
-		clientArgs := "youtube:player_client=tv,android_vr,web_safari"
-		if cookiesFile != "" {
-			clientArgs = "youtube:player_client=tv,web_embedded,web_safari"
-		}
+func downloadYouTubeMedia(ctx context.Context, videoURL, tmpDir, outTemplate string, isAudio bool, maxHeight int, maxBytes int64) error {
+	runOnce := func(proxyURL, clientArgs string) (string, error) {
+		clearTempMediaDir(tmpDir)
+		dlCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
 
 		args := []string{
 			"--no-playlist",
 			"--no-warnings",
+			"--no-part",
+			"--force-ipv4",
 			"--socket-timeout", "15",
-			"--extractor-args", clientArgs,
 			"-o", outTemplate,
+		}
+		if clientArgs != "" {
+			args = append(args, "--extractor-args", clientArgs)
 		}
 		if isAudio {
 			args = append(args,
-				"-f", "bestaudio[ext=m4a]/bestaudio",
+				"-f", "bestaudio[ext=m4a]/bestaudio/best",
 				"-x", "--audio-format", "mp3", "--audio-quality", "192K",
 			)
 		} else {
 			formatExpr := fmt.Sprintf(
-				"bestvideo[height<=%d][ext=mp4]+bestaudio[ext=m4a]/best[height<=%d][ext=mp4]/bestvideo[height<=%d]+bestaudio/best[height<=%d]",
-				height, height, height, height,
+				"bestvideo[height<=%d][ext=mp4]+bestaudio[ext=m4a]/best[height<=%d][ext=mp4]/bestvideo[height<=%d]+bestaudio/best[height<=%d]/best",
+				maxHeight, maxHeight, maxHeight, maxHeight,
 			)
 			args = append(args,
 				"-f", formatExpr,
@@ -717,9 +765,6 @@ func downloadYouTubeMedia(ctx context.Context, videoURL, outTemplate string, isA
 		if maxBytes > 0 {
 			// Даём небольшой запас (+5%) на контейнер при слиянии, точную проверку делаем после скачивания
 			args = append(args, "--max-filesize", strconv.FormatInt(maxBytes+(maxBytes/20), 10))
-		}
-		if cookiesFile != "" {
-			args = append(args, "--cookies", cookiesFile)
 		}
 		if proxyURL != "" {
 			args = append(args, "--proxy", proxyURL)
@@ -734,28 +779,32 @@ func downloadYouTubeMedia(ctx context.Context, videoURL, outTemplate string, isA
 	}
 
 	proxy := getYouTubeDownloadProxy()
-	if proxy != "" {
-		if stderrStr, err := runOnce(proxy, ""); err == nil {
+	var lastErr error
+	var lastStderr string
+
+	for _, profile := range ytDLPClientProfiles {
+		if proxy != "" {
+			if stderrStr, err := runOnce(proxy, profile); err == nil {
+				return nil
+			} else {
+				if strings.Contains(strings.ToLower(stderrStr), "larger than max-filesize") {
+					return fmt.Errorf("max-filesize exceeded: %s", stderrStr)
+				}
+				lastErr, lastStderr = err, stderrStr
+				log.Printf("[TelegramYT] download proxy(%s) failed: err=%v stderr=%s", profile, err, stderrStr)
+			}
+		}
+		if stderrStr, err := runOnce("", profile); err == nil {
 			return nil
-		} else if strings.Contains(strings.ToLower(stderrStr), "larger than max-filesize") {
-			return fmt.Errorf("max-filesize exceeded: %s", stderrStr)
+		} else {
+			if strings.Contains(strings.ToLower(stderrStr), "larger than max-filesize") {
+				return fmt.Errorf("max-filesize exceeded: %s", stderrStr)
+			}
+			lastErr, lastStderr = err, stderrStr
+			log.Printf("[TelegramYT] download direct(%s) failed: err=%v stderr=%s", profile, err, stderrStr)
 		}
 	}
-	if cookies := getYouTubeCookiesFile(); cookies != "" {
-		if stderrStr, err := runOnce(proxy, cookies); err == nil {
-			return nil
-		} else if strings.Contains(strings.ToLower(stderrStr), "larger than max-filesize") {
-			return fmt.Errorf("max-filesize exceeded: %s", stderrStr)
-		}
-	}
-	stderrStr, err := runOnce("", "")
-	if err != nil {
-		if strings.Contains(strings.ToLower(stderrStr), "larger than max-filesize") {
-			return fmt.Errorf("max-filesize exceeded: %s", stderrStr)
-		}
-		return fmt.Errorf("yt-dlp download: %w (%s)", err, stderrStr)
-	}
-	return nil
+	return fmt.Errorf("yt-dlp download: %w (%s)", lastErr, lastStderr)
 }
 
 func findDownloadedMediaFile(dir string) (string, int64, error) {
