@@ -320,4 +320,118 @@ class PlaylistsNotifier extends StateNotifier<PlaylistsState> {
       );
     } catch (_) {}
   }
+
+  Future<(int remaining, int limit)> fetchAiPlaylistQuota() async {
+    if (_token.isEmpty) return (0, 10);
+    try {
+      final resp = await _dio.get(
+        '/music/ai-playlist',
+        options: _authOptions,
+      );
+      final data = _parseMap(resp.data);
+      final rem = (data['remaining_today'] as num?)?.toInt() ?? 10;
+      final lim = (data['daily_limit'] as num?)?.toInt() ?? 10;
+      return (rem, lim);
+    } catch (_) {
+      return (10, 10);
+    }
+  }
+
+  Future<AiPlaylistDraft> generateAiPlaylist({
+    required String prompt,
+    int count = 10,
+    bool useTastes = true,
+  }) async {
+    if (_token.isEmpty) {
+      return const AiPlaylistDraft(
+        error: 'Войдите в аккаунт, чтобы использовать ИИ-подбор',
+      );
+    }
+    try {
+      final resp = await _dio.post(
+        '/music/ai-playlist',
+        data: {
+          'prompt': prompt.trim(),
+          'count': count,
+          'use_tastes': useTastes,
+        },
+        options: _authOptions.copyWith(
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      final data = _parseMap(resp.data);
+      final rawTracks = (data['tracks'] as List?) ?? const [];
+      final tracks = rawTracks
+          .whereType<Map>()
+          .map((m) => Track.fromBackendJson(Map<String, dynamic>.from(m)))
+          .where((t) => t.id.isNotEmpty)
+          .toList();
+      return AiPlaylistDraft(
+        title: (data['title'] as String?)?.trim() ?? 'ИИ-подборка',
+        description: (data['description'] as String?)?.trim() ?? '',
+        tracks: tracks,
+        aiPowered: data['ai_powered'] == true,
+        remainingToday: (data['remaining_today'] as num?)?.toInt() ?? 0,
+        dailyLimit: (data['daily_limit'] as num?)?.toInt() ?? 10,
+      );
+    } on DioException catch (e) {
+      final data = _parseMap(e.response?.data);
+      final msg = (data['error'] as String?)?.trim();
+      return AiPlaylistDraft(
+        error: (msg != null && msg.isNotEmpty)
+            ? msg
+            : 'Не удалось собрать подборку. Попробуйте ещё раз',
+        remainingToday: (data['remaining_today'] as num?)?.toInt(),
+        dailyLimit: (data['daily_limit'] as num?)?.toInt(),
+      );
+    } catch (_) {
+      return const AiPlaylistDraft(
+        error: 'Ошибка сети при генерации плейлиста',
+      );
+    }
+  }
+
+  Future<Playlist?> saveAiPlaylistDraft({
+    required String title,
+    required String description,
+    required List<Track> tracks,
+    String coverColor = '#7C4DFF',
+  }) async {
+    final created = await createPlaylist(
+      name: title.trim().isEmpty ? 'ИИ-подборка' : title.trim(),
+      description: description.trim(),
+      coverColor: coverColor,
+    );
+    if (created == null) return null;
+    for (final track in tracks) {
+      await addTrack(created.id, track);
+    }
+    await refresh();
+    return state.playlists.cast<Playlist?>().firstWhere(
+          (p) => p?.id == created.id,
+          orElse: () => created,
+        );
+  }
+}
+
+class AiPlaylistDraft {
+  final String title;
+  final String description;
+  final List<Track> tracks;
+  final bool aiPowered;
+  final int? remainingToday;
+  final int? dailyLimit;
+  final String? error;
+
+  const AiPlaylistDraft({
+    this.title = '',
+    this.description = '',
+    this.tracks = const [],
+    this.aiPowered = false,
+    this.remainingToday,
+    this.dailyLimit,
+    this.error,
+  });
+
+  bool get hasError => error != null && error!.isNotEmpty;
 }

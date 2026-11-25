@@ -13,6 +13,7 @@ import '../../player/presentation/player_provider.dart';
 import '../../player/presentation/track_actions_sheet.dart';
 import '../domain/playlist.dart';
 import 'playlists_provider.dart';
+import 'widgets/ai_playlist_sheet.dart';
 
 part 'widgets/playlist_sheets.dart';
 part 'widgets/playlist_detail_sheets.dart';
@@ -240,6 +241,136 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                         ),
                       ],
                     ],
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+
+                // 2. ИИ-подбор плейлиста по настроению
+                GestureDetector(
+                  onTap: () => showAiPlaylistGeneratorSheet(context),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          const Color(0xFF7C4DFF).withValues(alpha: 0.24),
+                          const Color(0xFF00E5FF).withValues(alpha: 0.14),
+                          const Color(0xFF141628).withValues(alpha: 0.92),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFF00E5FF).withValues(alpha: 0.34),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              const Color(0xFF7C4DFF).withValues(alpha: 0.16),
+                          blurRadius: 20,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color(0xFF7C4DFF),
+                                Color(0xFF00D4FF),
+                                Color(0xFF1ED760),
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(15),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF00D4FF)
+                                    .withValues(alpha: 0.28),
+                                blurRadius: 12,
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.auto_awesome_rounded,
+                            color: Colors.white,
+                            size: 26,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Flexible(
+                                    child: Text(
+                                      'Собрать плейлист с ИИ',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.2,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF00E5FF)
+                                          .withValues(alpha: 0.18),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Text(
+                                      'AI',
+                                      style: TextStyle(
+                                        color: Color(0xFF00E5FF),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'Опишите настроение — подберём треки под ваш вайб',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white.withValues(alpha: 0.10),
+                          ),
+                          child: const Icon(
+                            Icons.arrow_forward_rounded,
+                            color: Color(0xFF00E5FF),
+                            size: 18,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
 

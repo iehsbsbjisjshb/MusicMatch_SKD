@@ -203,6 +203,7 @@ func main() {
 	mux.HandleFunc("/music/lyrics/transcribe", apiLimiter.Limit(handlers.MusicLyricsTranscribeHandler))
 	mux.HandleFunc("/music/radio", apiLimiter.Limit(handlers.MusicRadioHandler))
 	mux.HandleFunc("/music/preferences", apiLimiter.Limit(handlers.MusicPreferencesHandler))
+	mux.HandleFunc("/music/ai-playlist", apiLimiter.Limit(handlers.MusicAIPlaylistHandler))
 	mux.HandleFunc("/music/trending", apiLimiter.Limit(handlers.MusicTrendingHandler))
 	mux.HandleFunc("/music/soundcloud-viral", apiLimiter.Limit(handlers.MusicSoundCloudViralHandler))
 	mux.HandleFunc("/music/spotify-hits", apiLimiter.Limit(handlers.MusicSpotifyHitsHandler))

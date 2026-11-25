@@ -1,0 +1,114 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"musicmatch-backend/models"
+)
+
+func TestParseAIPlaylistPlan(t *testing.T) {
+	raw := "```json\n{\"title\":\"Ночной неон\",\"description\":\"Атмосферный синтвейв для поездки\",\"queries\":[\"Kavinsky - Nightcall\",\"Kavinsky - Nightcall\",\"The Midnight - Sunset\"]}\n```"
+	plan, ok := parseAIPlaylistPlan(raw)
+	if !ok {
+		t.Fatalf("expected valid plan parse")
+	}
+	if plan.Title != "Ночной неон" {
+		t.Fatalf("unexpected title: %q", plan.Title)
+	}
+	if len(plan.Queries) != 2 {
+		t.Fatalf("expected 2 deduplicated queries, got %v", plan.Queries)
+	}
+}
+
+func TestMusicAIPlaylistQuotaAndFallback(t *testing.T) {
+	cleanup := setupMusicPrefsTestDB(t)
+	defer cleanup()
+
+	// Сбрасываем квоты и ключи ИИ для детерминированного теста
+	aiPlaylistQuotaMu.Lock()
+	aiPlaylistQuotas = make(map[string]*aiPlaylistQuota)
+	aiPlaylistQuotaMu.Unlock()
+
+	t.Setenv("GROQ_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+
+	origSearch := aiPlaylistSearchFn
+	aiPlaylistSearchFn = func(query, source string, limit int) ([]models.Track, error) {
+		return []models.Track{
+			{
+				ID:              "ai_" + strings.ReplaceAll(query, " ", "_"),
+				VideoID:         "ai_" + strings.ReplaceAll(query, " ", "_"),
+				Title:           "Track for " + query,
+				Artist:          "Artist " + query,
+				DurationSeconds: 210,
+				Source:          "youtube",
+			},
+			{
+				ID:              "preview_skip",
+				VideoID:         "preview_skip",
+				Title:           "Preview Track",
+				Artist:          "SkipMe",
+				DurationSeconds: 30,
+				IsPreview:       true,
+			},
+		}, nil
+	}
+	defer func() { aiPlaylistSearchFn = origSearch }()
+
+	token, _ := createToken("u_ai_pl_1", "ai@test.local")
+
+	// Unauthorized -> 401
+	rec401 := httptest.NewRecorder()
+	MusicAIPlaylistHandler(rec401, httptest.NewRequest(http.MethodPost, "/music/ai-playlist", strings.NewReader(`{"prompt":"ночная поездка"}`)))
+	if rec401.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec401.Code)
+	}
+
+	// Valid POST -> 200, tracks filtered (no 30s preview), remaining_today = 9
+	req := httptest.NewRequest(http.MethodPost, "/music/ai-playlist", strings.NewReader(`{"prompt":"ночная поездка","count":8,"use_tastes":false}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	MusicAIPlaylistHandler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Title          string         `json:"title"`
+		Description    string         `json:"description"`
+		Tracks         []models.Track `json:"tracks"`
+		RemainingToday int            `json:"remaining_today"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if len(resp.Tracks) == 0 {
+		t.Fatalf("expected non-empty tracks")
+	}
+	for _, tr := range resp.Tracks {
+		if tr.IsPreview {
+			t.Fatalf("preview track leaked into AI playlist: %+v", tr)
+		}
+	}
+	if resp.RemainingToday != aiPlaylistDailyLimit-1 {
+		t.Fatalf("expected remaining_today=%d, got %d", aiPlaylistDailyLimit-1, resp.RemainingToday)
+	}
+
+	// Quota exhaustion -> 429
+	now := time.Now()
+	for i := 0; i < aiPlaylistDailyLimit-1; i++ {
+		consumeAIPlaylistQuota("u_ai_pl_1", now)
+	}
+	req429 := httptest.NewRequest(http.MethodPost, "/music/ai-playlist", strings.NewReader(`{"prompt":"фонк"}`))
+	req429.Header.Set("Authorization", "Bearer "+token)
+	rec429 := httptest.NewRecorder()
+	MusicAIPlaylistHandler(rec429, req429)
+	if rec429.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on quota exhausted, got %d", rec429.Code)
+	}
+}
