@@ -286,25 +286,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: OutlinedButton(
-              onPressed: () => AppToast.show(context, 'Тест'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                backgroundColor: const Color(0xFF7C4DFF).withValues(alpha: 0.22),
-                side: BorderSide(color: const Color(0xFF00E5FF).withValues(alpha: 0.55)),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: const Size(0, 30),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              ),
-              child: const Text(
-                'Тест',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
           Consumer(builder: (context, ref, _) {
             final user = ref.watch(authUserProvider);
             return PopupMenuButton<String>(
@@ -366,7 +347,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             // Заголовок и встроенная строка поиска музыки
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -374,16 +355,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       'Что слушаем сегодня?',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(
                           child: SizedBox(
-                            height: 42,
+                            height: 46,
                             child: TextField(
                               controller: _searchCtrl,
                               style: const TextStyle(color: Colors.white, fontSize: 13),
@@ -435,8 +417,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           clipBehavior: Clip.none,
                           children: [
                             Container(
-                              height: 42,
-                              width: 42,
+                              height: 46,
+                              width: 46,
                               decoration: BoxDecoration(
                                 color: _filters.activeCount > 0
                                     ? const Color(0xFF7C4DFF).withValues(alpha: 0.3)

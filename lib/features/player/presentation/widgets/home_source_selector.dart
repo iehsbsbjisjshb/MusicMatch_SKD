@@ -108,64 +108,67 @@ class _StreamingSourceSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
-      child: _HorizontalScrollControls(
-        arrowTop: 5,
-        arrowSize: 28,
-        builder: (controller) => ListView.builder(
-          controller: controller,
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          itemCount: _sources.length,
-          itemBuilder: (context, index) {
-            final item = _sources[index];
-            final isSelected = selectedSource == item.$2;
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 10),
+      child: SizedBox(
+        height: 42,
+        child: _HorizontalScrollControls(
+          arrowTop: 7,
+          arrowSize: 28,
+          builder: (controller) => ListView.builder(
+            controller: controller,
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: _sources.length,
+            itemBuilder: (context, index) {
+              final item = _sources[index];
+              final isSelected = selectedSource == item.$2;
 
-            return GestureDetector(
-              onTap: () => onSourceChanged(item.$2),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? const Color(0xFF7C4DFF).withValues(alpha: 0.32)
-                      : Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
+              return GestureDetector(
+                onTap: () => onSourceChanged(item.$2),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  margin: const EdgeInsets.only(right: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
                     color: isSelected
-                        ? const Color(0xFF00E5FF)
-                        : Colors.white.withValues(alpha: 0.12),
-                    width: isSelected ? 1.5 : 1.0,
-                  ),
-                  boxShadow: isSelected
-                      ? [
-                          BoxShadow(
-                            color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
-                            blurRadius: 10,
-                            offset: const Offset(0, 2),
-                          )
-                        ]
-                      : null,
-                ),
-                child: Row(
-                  children: [
-                    StreamingLogo(source: item.$2, size: 17),
-                    const SizedBox(width: 7),
-                    Text(
-                      item.$1,
-                      style: TextStyle(
-                        color: isSelected ? Colors.white : Colors.white70,
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                      ),
+                        ? const Color(0xFF7C4DFF).withValues(alpha: 0.32)
+                        : Colors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: isSelected
+                          ? const Color(0xFF00E5FF)
+                          : Colors.white.withValues(alpha: 0.12),
+                      width: isSelected ? 1.5 : 1.0,
                     ),
-                  ],
+                    boxShadow: isSelected
+                        ? [
+                            BoxShadow(
+                              color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
+                              blurRadius: 10,
+                              offset: const Offset(0, 2),
+                            )
+                          ]
+                        : null,
+                  ),
+                  child: Row(
+                    children: [
+                      StreamingLogo(source: item.$2, size: 17),
+                      const SizedBox(width: 8),
+                      Text(
+                        item.$1,
+                        style: TextStyle(
+                          color: isSelected ? Colors.white : Colors.white70,
+                          fontSize: 12.5,
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );

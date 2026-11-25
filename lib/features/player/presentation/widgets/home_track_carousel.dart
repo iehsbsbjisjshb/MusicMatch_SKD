@@ -156,14 +156,14 @@ class _HorizontalTrackList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return SizedBox(
-      height: 152,
+      height: 192,
       child: _HorizontalScrollControls(
-        arrowTop: 38,
+        arrowTop: 52,
         arrowSize: 32,
         builder: (controller) => ListView.builder(
           controller: controller,
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           itemCount: tracks.length,
         itemBuilder: (context, index) {
           final track = tracks[index];
@@ -173,13 +173,13 @@ class _HorizontalTrackList extends ConsumerWidget {
                 .play(track, queue: tracks),
             onLongPress: () => showTrackOptionsSheet(context, ref, track),
             child: Container(
-              width: 108,
-              margin: const EdgeInsets.symmetric(horizontal: 4),
+              width: 136,
+              margin: const EdgeInsets.only(right: 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(12),
                     child: Stack(
                       children: [
                         (track.thumbnailUrl != null &&
@@ -187,23 +187,23 @@ class _HorizontalTrackList extends ConsumerWidget {
                                     track.thumbnailUrl!.startsWith('http://')))
                             ? CachedNetworkImage(
                                 imageUrl: track.thumbnailUrl!,
-                                width: 108,
-                                height: 108,
-                                memCacheWidth: 216,
-                                memCacheHeight: 216,
+                                width: 136,
+                                height: 136,
+                                memCacheWidth: 272,
+                                memCacheHeight: 272,
                                 fit: BoxFit.cover,
                                 errorWidget: (_, __, ___) => Container(
-                                  width: 108,
-                                  height: 108,
+                                  width: 136,
+                                  height: 136,
                                   color: const Color(0xFF1E1E2E),
-                                  child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
+                                  child: const Icon(Icons.music_note, color: Colors.white38, size: 28),
                                 ),
                               )
                             : Container(
-                                width: 108,
-                                height: 108,
+                                width: 136,
+                                height: 136,
                                 color: const Color(0xFF1E1E2E),
-                                child: const Icon(Icons.music_note, color: Colors.white38, size: 24),
+                                child: const Icon(Icons.music_note, color: Colors.white38, size: 28),
                               ),
                         if (track.isPreview)
                           Positioned(
@@ -269,20 +269,21 @@ class _HorizontalTrackList extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 8),
                   Text(
                     track.title,
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 12,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  const SizedBox(height: 2),
                   Text(
                     track.artist,
-                    style: const TextStyle(color: Colors.white54, fontSize: 11),
+                    style: const TextStyle(color: Colors.white54, fontSize: 11.5),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -311,43 +312,45 @@ class _TrackTile extends ConsumerWidget {
     final playerState = ref.watch(playerProvider);
     final isCurrentTrack = playerState.currentTrack?.id == track.id;
 
-    return ListTile(
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
-      tileColor: isCurrentTrack ? const Color(0xFF7C4DFF).withOpacity(0.14) : null,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: isCurrentTrack
-            ? BorderSide(color: const Color(0xFF7C4DFF).withOpacity(0.35))
-            : BorderSide.none,
-      ),
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: (track.thumbnailUrl != null &&
-                (track.thumbnailUrl!.startsWith('https://') ||
-                    track.thumbnailUrl!.startsWith('http://')))
-            ? CachedNetworkImage(
-                imageUrl: track.thumbnailUrl!,
-                width: 40,
-                height: 40,
-                memCacheWidth: 80,
-                memCacheHeight: 80,
-                fit: BoxFit.cover,
-                errorWidget: (_, __, ___) => Container(
-                  width: 40,
-                  height: 40,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        tileColor: isCurrentTrack
+            ? const Color(0xFF7C4DFF).withValues(alpha: 0.16)
+            : Colors.white.withValues(alpha: 0.02),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: isCurrentTrack
+              ? BorderSide(color: const Color(0xFF7C4DFF).withValues(alpha: 0.40))
+              : BorderSide.none,
+        ),
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: (track.thumbnailUrl != null &&
+                  (track.thumbnailUrl!.startsWith('https://') ||
+                      track.thumbnailUrl!.startsWith('http://')))
+              ? CachedNetworkImage(
+                  imageUrl: track.thumbnailUrl!,
+                  width: 48,
+                  height: 48,
+                  memCacheWidth: 96,
+                  memCacheHeight: 96,
+                  fit: BoxFit.cover,
+                  errorWidget: (_, __, ___) => Container(
+                    width: 48,
+                    height: 48,
+                    color: Colors.white.withValues(alpha: 0.08),
+                    child: const Icon(Icons.music_note, color: Colors.white38, size: 20),
+                  ),
+                )
+              : Container(
+                  width: 48,
+                  height: 48,
                   color: Colors.white.withValues(alpha: 0.08),
-                  child: const Icon(Icons.music_note, color: Colors.white38, size: 18),
+                  child: const Icon(Icons.music_note, color: Colors.white38, size: 20),
                 ),
-              )
-            : Container(
-                width: 40,
-                height: 40,
-                color: Colors.white.withValues(alpha: 0.08),
-                child: const Icon(Icons.music_note, color: Colors.white38, size: 18),
-              ),
-      ),
+        ),
       title: Text(
         track.title,
         style: TextStyle(
@@ -413,6 +416,7 @@ class _TrackTile extends ConsumerWidget {
       ),
       onLongPress: () => showTrackOptionsSheet(context, ref, track),
       onTap: () => ref.read(playerProvider.notifier).play(track, queue: queue),
+      ),
     );
   }
 

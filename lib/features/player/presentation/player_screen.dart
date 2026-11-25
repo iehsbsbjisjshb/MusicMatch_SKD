@@ -57,7 +57,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       );
     }
 
-    final screenWidth = MediaQuery.sizeOf(context).width;
+    final screenSize = MediaQuery.sizeOf(context);
+    final screenWidth = screenSize.width;
+    final screenHeight = screenSize.height;
     final isDesktopSplit = screenWidth >= 880;
     final effectiveProgress =
         (_dragProgress ?? state.progress).clamp(0.0, 1.0);
@@ -171,7 +173,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                     state: state,
                                     effectiveProgress: effectiveProgress,
                                     displayPosition: displayPosition,
-                                    artworkSize: 300,
+                                    artworkSize: screenHeight < 840 ? 248 : 292,
                                     showQueueButton: false,
                                   ),
                                 ),
@@ -592,22 +594,35 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
         const SizedBox(height: 16),
 
-        // Нижняя панель быстрых действий (Очередь, Telegram, Discord, Скачать, Поделиться)
+        // На мобильных: 2 широкие стеклянные кнопки «Очередь» и «Текст песни» сверху,
+        // а 4 кнопки действий ниже — чтобы ничего не слипалось на узких экранах!
+        if (showQueueButton) ...[
+          Row(
+            children: [
+              Expanded(
+                child: _PrimaryPlayerTabPill(
+                  icon: Icons.queue_music_rounded,
+                  label: 'Очередь',
+                  onTap: () => showPlayerQueueSheet(context),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _PrimaryPlayerTabPill(
+                  icon: Icons.lyrics_rounded,
+                  label: 'Текст песни',
+                  onTap: () => showPlayerLyricsSheet(context),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+        ],
+
+        // Нижняя панель быстрых действий (Telegram, Discord, Скачать, Поделиться)
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            if (showQueueButton) ...[
-              _QuickActionPill(
-                icon: Icons.queue_music_rounded,
-                label: 'Очередь',
-                onTap: () => showPlayerQueueSheet(context),
-              ),
-              _QuickActionPill(
-                icon: Icons.lyrics_rounded,
-                label: 'Текст',
-                onTap: () => showPlayerLyricsSheet(context),
-              ),
-            ],
             Consumer(
               builder: (ctx, tRef, _) {
                 final videoId = track.youtubeId ?? track.id;
@@ -1151,6 +1166,54 @@ class _ToggleControlIcon extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PrimaryPlayerTabPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _PrimaryPlayerTabPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          height: 44,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.12),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 18, color: const Color(0xFF00E5FF)),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

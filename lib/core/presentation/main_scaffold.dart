@@ -118,9 +118,9 @@ class MainScaffold extends ConsumerWidget {
                                     top: false,
                                     child: Padding(
                                       padding: const EdgeInsets.fromLTRB(
-                                        16,
-                                        2,
-                                        16,
+                                        12,
+                                        4,
+                                        12,
                                         10,
                                       ),
                                       child: Center(
@@ -129,14 +129,14 @@ class MainScaffold extends ConsumerWidget {
                                             maxWidth: 480,
                                           ),
                                           child: LiquidGlassContainer(
-                                            height: 56,
-                                            borderRadius: 24,
+                                            height: 64,
+                                            borderRadius: 26,
                                             blur: 24,
-                                            opacity: 0.82,
+                                            opacity: 0.88,
                                             tintColor: const Color(0xFF131124),
                                             padding: const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                              vertical: 3,
+                                              horizontal: 6,
+                                              vertical: 5,
                                             ),
                                             child: Row(
                                               children: [
@@ -543,7 +543,7 @@ class _NavItem extends StatelessWidget {
               AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                 decoration: BoxDecoration(
                   gradient: isSelected
                       ? LinearGradient(
@@ -555,7 +555,7 @@ class _NavItem extends StatelessWidget {
                           end: Alignment.bottomRight,
                         )
                       : null,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   border: isSelected
                       ? Border.all(
                           color: Colors.white.withValues(alpha: 0.25),
@@ -575,15 +575,15 @@ class _NavItem extends StatelessWidget {
                 ),
                 child: Icon(
                   isSelected ? selectedIcon : icon,
-                  size: 18,
+                  size: 21,
                   color: isSelected ? Colors.white : Colors.white60,
                 ),
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 4),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 10.5,
                   fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
                   color: isSelected ? Colors.white : Colors.white54,
                 ),

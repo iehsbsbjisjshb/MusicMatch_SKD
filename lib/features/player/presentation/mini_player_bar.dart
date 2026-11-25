@@ -262,11 +262,12 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                               ref.read(playerProvider.notifier).skipNext(),
                         ),
 
-                        // Кнопка очереди воспроизведения
-                        _QueueIconButton(
-                          queueCount: queueCount,
-                          onTap: () => showPlayerQueueSheet(context),
-                        ),
+                        // Кнопка очереди воспроизведения (на совсем узких телефонах <430px скрыта, чтобы название трека не сжималось)
+                        if (screenWidth >= 430)
+                          _QueueIconButton(
+                            queueCount: queueCount,
+                            onTap: () => showPlayerQueueSheet(context),
+                          ),
 
                         // Громкость: на десктопе — встроенный компактный слайдер, на узких — по желанию в плеере
                         if (showInlineVolume) ...[
