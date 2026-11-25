@@ -129,3 +129,22 @@ func TestAIPlaylistAnimeFilter(t *testing.T) {
 		t.Fatalf("expected normal track NOT to be flagged as anime")
 	}
 }
+
+func TestExtractRequestedTrackCount(t *testing.T) {
+	cases := []struct {
+		prompt string
+		want   int
+	}{
+		{"ШГШ. Дай мне плейлист из 5 треков", 5},
+		{"3 песни для утра", 3},
+		{"собери 12 треков фонка", 12},
+		{"give me 7 tracks chill", 7},
+		{"ночная поездка", 0},
+		{"99 треков", 20},
+	}
+	for _, tc := range cases {
+		if got := extractRequestedTrackCount(tc.prompt); got != tc.want {
+			t.Errorf("extractRequestedTrackCount(%q) = %d, want %d", tc.prompt, got, tc.want)
+		}
+	}
+}

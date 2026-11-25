@@ -7,6 +7,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -113,6 +115,23 @@ func parseAIPlaylistPlan(raw string) (aiPlaylistPlan, bool) {
 		return aiPlaylistPlan{}, false
 	}
 	return plan, true
+}
+
+var aiTrackCountRegex = regexp.MustCompile(`(?i)(?:^|\s|из\s+)(\d{1,2})\s*(?:трек(?:а|ов)?|пес(?:ня|ни|ен)|композиц(?:ия|ии|ий)|штук(?:и|а)?|tracks?|songs?)(?:\s|[.,!?]|$)`)
+
+func extractRequestedTrackCount(prompt string) int {
+	m := aiTrackCountRegex.FindStringSubmatch(prompt)
+	if len(m) < 2 {
+		return 0
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < 1 {
+		return 0
+	}
+	if n > 20 {
+		return 20
+	}
+	return n
 }
 
 func promptRequestsAnime(prompt string) bool {
@@ -308,11 +327,14 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	count := req.Count
-	if count < 6 {
+	if count < 1 {
 		count = 10
 	}
-	if count > 15 {
-		count = 15
+	if count > 20 {
+		count = 20
+	}
+	if fromPrompt := extractRequestedTrackCount(prompt); fromPrompt > 0 {
+		count = fromPrompt
 	}
 
 	allowed, remaining := consumeAIPlaylistQuota(callerID, time.Now())
