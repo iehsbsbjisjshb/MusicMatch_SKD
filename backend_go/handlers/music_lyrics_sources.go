@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -358,6 +360,122 @@ func pageTitleMatchesTrack(htmlBody, wantTitle, wantArtist string) bool {
 		}
 	}
 	return true
+}
+
+// queryGeminiLyrics — ИИ-поиск текста песни через Gemini с Google Search Grounding,
+// вызывается ТОЛЬКО если все бесплатные базы (LRCLIB, NetEase, Genius, Lyrics.ovh, Lyrist, DuckDuckGo) не нашли текст.
+func queryGeminiLyrics(ctx context.Context, client *http.Client, artist, title string) (LyricsResponse, bool) {
+	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	if apiKey == "" || strings.TrimSpace(title) == "" {
+		return LyricsResponse{}, false
+	}
+
+	gCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+
+	songDesc := title
+	if !isGenericArtist(artist) {
+		songDesc = fmt.Sprintf("%s — %s", artist, title)
+	}
+
+	prompt := fmt.Sprintf(
+		"Найди точный текст песни: %s.\n"+
+			"Правила:\n"+
+			"1. Используй поиск, чтобы найти реальный текст именно этой песни.\n"+
+			"2. Верни ТОЛЬКО текст песни, без приветствий, вступлений, ссылок и пояснений.\n"+
+			"3. Если трек инструментальный, текст не найден или ты не уверен в точности — верни ровно одно слово: NOT_FOUND.\n"+
+			"4. НИКОГДА не выдумывай слова песни.",
+		songDesc,
+	)
+
+	modelsToTry := []string{
+		"gemini-2.5-flash",
+		"gemini-3-flash-preview",
+		"gemini-flash-lite-latest",
+	}
+
+	for _, modelName := range modelsToTry {
+		payload := map[string]interface{}{
+			"contents": []map[string]interface{}{
+				{
+					"role":  "user",
+					"parts": []map[string]string{{"text": prompt}},
+				},
+			},
+			"tools": []map[string]interface{}{
+				{"google_search": map[string]interface{}{}},
+			},
+			"generationConfig": map[string]interface{}{
+				"temperature":     0.1,
+				"maxOutputTokens": 1200,
+			},
+		}
+		rawJSON, _ := json.Marshal(payload)
+		endpoint := fmt.Sprintf(
+			"https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s",
+			modelName,
+			apiKey,
+		)
+		req, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+		resp.Body.Close()
+		if readErr != nil || resp.StatusCode != http.StatusOK {
+			continue
+		}
+
+		var parsed struct {
+			Candidates []struct {
+				FinishReason string `json:"finishReason"`
+				Content      struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(bodyBytes, &parsed); err != nil || len(parsed.Candidates) == 0 {
+			continue
+		}
+		cand := parsed.Candidates[0]
+		if strings.EqualFold(cand.FinishReason, "RECITATION") || strings.EqualFold(cand.FinishReason, "SAFETY") {
+			continue
+		}
+		var sb strings.Builder
+		for _, p := range cand.Content.Parts {
+			sb.WriteString(p.Text)
+		}
+		ans := strings.TrimSpace(sb.String())
+		if ans == "" || strings.Contains(strings.ToUpper(ans), "NOT_FOUND") {
+			return LyricsResponse{}, false
+		}
+		// Убираем возможные markdown-ограждения ```
+		ans = strings.TrimPrefix(ans, "```")
+		ans = strings.TrimSuffix(ans, "```")
+		ans = strings.TrimSpace(ans)
+		if !isPlausibleLyricsText(ans) {
+			continue
+		}
+
+		return LyricsResponse{
+			Found:         true,
+			Synced:        false,
+			Plain:         ans,
+			Source:        "gemini",
+			MatchedTitle:  title,
+			MatchedArtist: artist,
+		}, true
+	}
+
+	return LyricsResponse{}, false
 }
 
 // unused guard for strconv import if needed

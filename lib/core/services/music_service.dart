@@ -469,7 +469,7 @@ class MusicService {
           if (track.duration.inSeconds > 0)
             'duration': track.duration.inSeconds,
         },
-        options: Options(receiveTimeout: const Duration(seconds: 13)),
+        options: Options(receiveTimeout: const Duration(seconds: 17)),
       );
       final data = _parseMap(response.data);
       final found = data['found'] == true;

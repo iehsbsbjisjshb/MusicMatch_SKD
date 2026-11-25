@@ -424,10 +424,19 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 	}
 
 	// ========================================================
-	// ЭТАП 3: Внутренний поисковик через DuckDuckGo по 22+ русским и мировым базам текстов
+	// ЭТАП 3: Внутренний поисковик через DuckDuckGo по 24 русским и мировым базам текстов
 	// ========================================================
 	if title != "" {
 		if res, ok := queryDuckDuckGoLyrics(ctx, client, primaryArtist, title); ok {
+			return res
+		}
+	}
+
+	// ========================================================
+	// ЭТАП 4: ИИ-поиск (Gemini + Google Search Grounding), если бесплатные базы не нашли
+	// ========================================================
+	if title != "" {
+		if res, ok := queryGeminiLyrics(ctx, client, primaryArtist, title); ok {
 			return res
 		}
 	}
@@ -821,7 +830,7 @@ func MusicLyricsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	lyricsCacheMu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 11*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
 	result := fetchLyricsFromLRCLIB(ctx, title, artist, durationSec)

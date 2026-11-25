@@ -294,6 +294,25 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                   ),
                   OutlinedButton.icon(
                     onPressed: () {
+                      final q = Uri.encodeQueryComponent(
+                        '${track.artist} ${track.title}',
+                      );
+                      final uri = Uri.tryParse('https://genius.com/search?q=$q');
+                      if (uri != null) {
+                        launchUrl(uri, mode: LaunchMode.externalApplication);
+                      }
+                    },
+                    icon: const Icon(Icons.auto_stories_rounded, size: 15),
+                    label: const Text('Найти на Genius'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFFFFF64),
+                      side: BorderSide(
+                        color: const Color(0xFFFFFF64).withValues(alpha: 0.35),
+                      ),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
                       final fallbackUrl = lyrics.searchUrl.isNotEmpty
                           ? lyrics.searchUrl
                           : 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent('${track.artist} ${track.title} текст песни lyrics')}';
@@ -303,7 +322,7 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                       }
                     },
                     icon: const Icon(Icons.travel_explore_rounded, size: 15),
-                    label: const Text('Найти в DuckDuckGo'),
+                    label: const Text('DuckDuckGo'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white70,
                       side: BorderSide(
@@ -422,6 +441,7 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
       'lyrist' => 'Lyrist',
       'lyrics.ovh' => 'Lyrics.ovh',
       'duckduckgo' => 'DuckDuckGo',
+      'gemini' => 'Gemini AI',
       _ => src,
     };
   }
