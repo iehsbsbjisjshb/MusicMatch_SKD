@@ -424,6 +424,7 @@ func runYTDLPProbe(ctx context.Context, videoURL string) (*ytDLPProbeJSON, error
 			"--dump-single-json",
 			"--no-playlist",
 			"--no-warnings",
+			"--force-ipv4",
 			"--socket-timeout", "10",
 		})
 		if impersonate {
@@ -599,67 +600,55 @@ func resolveBestYouTubeProbe(ctx context.Context, videoID, canonicalURL string) 
 	}
 	ytProbeCacheMu.RUnlock()
 
-	type ytProbeRes struct {
-		res *ytMirrorProbeResult
-		err error
+	// 1. Быстрый опрос мульти-серверного пула Invidious / Piped (~1 сек):
+	// если зеркала уже вернули полный набор качеств (360p-1080p) и аудио, мгновенно отдаём меню без ожидания yt-dlp!
+	mRes, mErr := probeYouTubeViaMirrors(ctx, videoID)
+	if mErr == nil && mRes != nil && len(mRes.Qualities) >= 3 && mRes.AudioURL != "" {
+		ytProbeCacheMu.Lock()
+		cp := *mRes
+		cp.Qualities = append([]tgYTQualityOption(nil), mRes.Qualities...)
+		ytProbeCache[videoID] = ytCachedProbeEntry{
+			res:       &cp,
+			expiresAt: time.Now().Add(20 * time.Minute),
+		}
+		ytProbeCacheMu.Unlock()
+		return mRes, nil
 	}
-	ytCh := make(chan ytProbeRes, 1)
-	mirCh := make(chan ytProbeRes, 1)
 
-	go func() {
-		// Делаем до 2 попыток yt-dlp (на случай ротации NAT IP на Railway)
-		var info *ytDLPProbeJSON
-		var err error
-		for attempt := 0; attempt < 2; attempt++ {
-			info, err = runYTDLPProbe(ctx, canonicalURL)
-			if err == nil && info != nil {
-				break
-			}
-		}
-		if err != nil || info == nil {
-			ytCh <- ytProbeRes{err: err}
-			return
-		}
+	// 2. Если зеркала вернули неполный список (<3 качеств) или недоступны — допрашиваем yt-dlp + bgutil-pot
+	var ytRes *ytMirrorProbeResult
+	info, ytErr := runYTDLPProbe(ctx, canonicalURL)
+	if ytErr == nil && info != nil {
 		audioEst, audioURL, audioUA, quals := parseYouTubeQualitiesWithAudio(info)
 		up := strings.TrimSpace(info.Uploader)
 		if up == "" {
 			up = strings.TrimSpace(info.Channel)
 		}
-		ytCh <- ytProbeRes{
-			res: &ytMirrorProbeResult{
-				Source:         "yt-dlp",
-				Title:          strings.TrimSpace(info.Title),
-				Uploader:       up,
-				Duration:       int(info.Duration),
-				ThumbnailURL:   strings.TrimSpace(info.Thumbnail),
-				AudioURL:       audioURL,
-				AudioUserAgent: audioUA,
-				AudioEstBytes:  audioEst,
-				Qualities:      quals,
-			},
+		ytRes = &ytMirrorProbeResult{
+			Source:         "yt-dlp",
+			Title:          strings.TrimSpace(info.Title),
+			Uploader:       up,
+			Duration:       int(info.Duration),
+			ThumbnailURL:   strings.TrimSpace(info.Thumbnail),
+			AudioURL:       audioURL,
+			AudioUserAgent: audioUA,
+			AudioEstBytes:  audioEst,
+			Qualities:      quals,
 		}
-	}()
+	}
 
-	go func() {
-		mRes, mErr := probeYouTubeViaMirrors(ctx, videoID)
-		mirCh <- ytProbeRes{res: mRes, err: mErr}
-	}()
-
-	ytOut := <-ytCh
-	mirOut := <-mirCh
-
-	if ytOut.res == nil && mirOut.res == nil {
-		if ytOut.err != nil {
-			return nil, ytOut.err
+	if ytRes == nil && mRes == nil {
+		if ytErr != nil {
+			return nil, ytErr
 		}
-		return nil, mirOut.err
+		return nil, mErr
 	}
 
 	var combined *ytMirrorProbeResult
-	if ytOut.res != nil && mirOut.res != nil {
-		combined = mergeMirrorProbeResults(ytOut.res, mirOut.res)
+	if ytRes != nil && mRes != nil {
+		combined = mergeMirrorProbeResults(ytRes, mRes)
 		mirByH := make(map[int]tgYTQualityOption)
-		for _, mq := range mirOut.res.Qualities {
+		for _, mq := range mRes.Qualities {
 			mirByH[mq.Height] = mq
 		}
 		for i := range combined.Qualities {
@@ -670,11 +659,11 @@ func resolveBestYouTubeProbe(ctx context.Context, videoID, canonicalURL string) 
 				combined.Qualities[i].CombinedStream = mq.CombinedStream
 			}
 		}
-		combined.Source = ytOut.res.Source + "+" + mirOut.res.Source
-	} else if ytOut.res != nil {
-		combined = ytOut.res
+		combined.Source = ytRes.Source + "+" + mRes.Source
+	} else if ytRes != nil {
+		combined = ytRes
 	} else {
-		combined = mirOut.res
+		combined = mRes
 	}
 
 	if combined != nil && len(combined.Qualities) >= 2 {

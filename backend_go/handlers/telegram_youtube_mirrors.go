@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,18 +31,20 @@ var (
 var defaultPipedInstances = []string{
 	"https://api.piped.private.coffee",
 	"https://pipedapi.kavin.rocks",
+	"https://pipedapi-libre.kavin.rocks",
 	"https://pipedapi.adminforge.de",
-	"https://pipedapi.drgns.space",
 	"https://pipedapi.leptons.xyz",
 }
 
 var defaultInvidiousInstances = []string{
+	"https://yt.chocolatemoo53.com",
 	"https://inv.nadeko.net",
 	"https://invidious.nerdvpn.de",
+	"https://invidious.tiekoetter.com",
 	"https://yewtu.be",
-	"https://inv.tux.pizza",
-	"https://invidious.f5.si",
 }
+
+var mdHTTPSURLRegex = regexp.MustCompile(`https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 
 type ytMirrorProbeResult struct {
 	Source         string
@@ -79,8 +82,8 @@ func getLiveYouTubeMirrors(ctx context.Context) (piped []string, invidious []str
 	}()
 	wg.Wait()
 
-	piped = mergeUniqueURLs(fetchedPiped, defaultPipedInstances)
-	invidious = mergeUniqueURLs(fetchedInv, defaultInvidiousInstances)
+	piped = mergeUniqueURLs(defaultPipedInstances, fetchedPiped)
+	invidious = mergeUniqueURLs(defaultInvidiousInstances, fetchedInv)
 
 	ytMirrorListMu.Lock()
 	ytPipedInstances = piped
@@ -145,27 +148,52 @@ func fetchPipedInstanceDirectory(ctx context.Context) []string {
 }
 
 func fetchInvidiousInstanceDirectory(ctx context.Context) []string {
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	var out []string
+	// 1. Сначала пробуем официальный markdown-список Invidious на GitHub (всегда актуален и без блокировок)
+	mdCtx, mdCancel := context.WithTimeout(ctx, 4*time.Second)
+	if req, err := http.NewRequestWithContext(mdCtx, http.MethodGet, "https://raw.githubusercontent.com/iv-org/documentation/master/docs/instances.md", nil); err == nil {
+		req.Header.Set("User-Agent", mirrorBrowserUA)
+		if resp, err := ytMirrorHTTPClient.Do(req); err == nil {
+			if resp.StatusCode == http.StatusOK {
+				rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+				for _, m := range mdHTTPSURLRegex.FindAllString(string(rawBytes), -1) {
+					low := strings.ToLower(m)
+					if strings.Contains(low, "github.com") || strings.Contains(low, "invidious.io") ||
+						strings.Contains(low, "updown.io") || strings.Contains(low, "git.") {
+						continue
+					}
+					out = append(out, m)
+					if len(out) >= 8 {
+						break
+					}
+				}
+			}
+			resp.Body.Close()
+		}
+	}
+	mdCancel()
+
+	// 2. Дополняем из api.invidious.io
+	reqCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://api.invidious.io/instances.json?sort_by=api,health", nil)
 	if err != nil {
-		return nil
+		return out
 	}
 	req.Header.Set("User-Agent", mirrorBrowserUA)
 	req.Header.Set("Accept", "application/json")
 	resp, err := ytMirrorHTTPClient.Do(req)
 	if err != nil {
-		return nil
+		return out
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil
+		return out
 	}
 	var raw [][]json.RawMessage
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024*1024)).Decode(&raw); err != nil {
-		return nil
+		return out
 	}
-	var out []string
 	for _, entry := range raw {
 		if len(entry) < 2 {
 			continue
@@ -180,7 +208,7 @@ func fetchInvidiousInstanceDirectory(ctx context.Context) []string {
 		}
 		if meta.API && meta.Type == "https" && strings.HasPrefix(meta.URI, "https://") {
 			out = append(out, strings.TrimRight(meta.URI, "/"))
-			if len(out) >= 8 {
+			if len(out) >= 12 {
 				break
 			}
 		}
@@ -512,7 +540,7 @@ type invidiousVideoResponse struct {
 }
 
 func probeInvidiousInstance(ctx context.Context, baseURL, videoID string) (*ytMirrorProbeResult, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v1/videos/"+videoID+"?local=true", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v1/videos/"+videoID, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -525,6 +553,10 @@ func probeInvidiousInstance(ctx context.Context, baseURL, videoID string) (*ytMi
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("invidious status %d", resp.StatusCode)
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(ct, "text/html") {
+		return nil, fmt.Errorf("invidious returned html challenge")
 	}
 	var data invidiousVideoResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&data); err != nil {
@@ -625,8 +657,13 @@ func parseInvidiousResponse(baseURL, videoID string, data *invidiousVideoRespons
 			}
 			bucket := matchQualityBucket(effective, targetHeights)
 			prio := 5
-			if strings.EqualFold(af.Container, "mp4") || strings.Contains(strings.ToLower(af.Type), "mp4") {
+			lowType := strings.ToLower(af.Type)
+			if strings.EqualFold(af.Container, "mp4") || strings.Contains(lowType, "mp4") {
 				prio += 10
+			}
+			// Предпочитаем H.264 (avc1) вместо AV1/VP9 для 100% совместимости с Telegram на iOS/Android/Desktop
+			if strings.Contains(lowType, "avc1") {
+				prio += 25
 			}
 			var sz int64
 			if clen, _ := strconv.ParseInt(af.CLen, 10, 64); clen > 0 {
@@ -840,18 +877,39 @@ func downloadFromMirrorOption(
 		return err
 	}
 
-	// Раздельные потоки video + audio: качаем оба и мгновенно склеиваем без перекодирования
+	// Раздельные потоки video + audio: качаем оба параллельно и мгновенно склеиваем без перекодирования
 	vidPath := filepath.Join(tmpDir, "video_part.mp4")
 	audPath := filepath.Join(tmpDir, "audio_part.m4a")
-	if _, err := downloadStreamToFile(ctx, opt.DirectVideoURL, opt.UserAgent, vidPath, maxBytes); err != nil {
-		return err
-	}
 	audUA := opt.AudioUserAgent
 	if audUA == "" {
 		audUA = opt.UserAgent
 	}
-	if _, err := downloadStreamToFile(ctx, opt.DirectAudioURL, audUA, audPath, maxBytes); err != nil {
-		return err
+
+	dlCtx, dlCancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	var vidErr, audErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if _, err := downloadStreamToFile(dlCtx, opt.DirectVideoURL, opt.UserAgent, vidPath, maxBytes); err != nil {
+			vidErr = err
+			dlCancel()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if _, err := downloadStreamToFile(dlCtx, opt.DirectAudioURL, audUA, audPath, maxBytes); err != nil {
+			audErr = err
+			dlCancel()
+		}
+	}()
+	wg.Wait()
+	dlCancel()
+	if vidErr != nil {
+		return vidErr
+	}
+	if audErr != nil {
+		return audErr
 	}
 
 	outPath := filepath.Join(tmpDir, "media.mp4")
