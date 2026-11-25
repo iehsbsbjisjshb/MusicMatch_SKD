@@ -280,44 +280,152 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 	client := &http.Client{Timeout: 6 * time.Second}
 	ua := "MusicMatch/1.0 (https://musicmatch.app)"
 
+	allArtists := extractAllArtists(artist)
 	primaryArtist := extractPrimaryArtist(artist)
 
-	// 1. Точный запрос /api/get (сначала полный артист, затем основной при коллабе "A, B")
-	if title != "" && !isGenericArtist(artist) {
-		if res, ok := queryLRCLIBGet(ctx, client, ua, title, artist, durationSec); ok {
-			return res
-		}
-		if primaryArtist != "" && !strings.EqualFold(primaryArtist, artist) {
-			if res, ok := queryLRCLIBGet(ctx, client, ua, title, primaryArtist, durationSec); ok {
-				return res
+	// ========================================================
+	// ЭТАП 1 (Параллельно): Синхронизированные базы (LRCLIB + NetEase)
+	// ========================================================
+	var (
+		lrcRes  LyricsResponse
+		lrcOk   bool
+		neRes   LyricsResponse
+		neOk    bool
+		stage1W sync.WaitGroup
+	)
+
+	stage1W.Add(2)
+	go func() {
+		defer stage1W.Done()
+		// 1a. LRCLIB /api/get (полный артист -> каждый артист коллаба)
+		if title != "" && !isGenericArtist(artist) {
+			if res, ok := queryLRCLIBGet(ctx, client, ua, title, artist, durationSec); ok {
+				lrcRes, lrcOk = res, true
+				return
+			}
+			for _, a := range allArtists {
+				if strings.EqualFold(a, artist) {
+					continue
+				}
+				if res, ok := queryLRCLIBGet(ctx, client, ua, title, a, durationSec); ok {
+					lrcRes, lrcOk = res, true
+					return
+				}
 			}
 		}
-	}
-
-	// 2. Поисковый fallback /api/search со строгой валидацией названия и артиста
-	if !isGenericArtist(artist) && title != "" {
-		if res, ok := queryLRCLIBSearch(ctx, client, ua, artist+" "+title, title, artist, durationSec); ok {
-			return res
-		}
-		if primaryArtist != "" && !strings.EqualFold(primaryArtist, artist) {
-			if res, ok := queryLRCLIBSearch(ctx, client, ua, primaryArtist+" "+title, title, primaryArtist, durationSec); ok {
-				return res
+		// 1b. LRCLIB /api/search со строгой валидацией
+		if !isGenericArtist(artist) && title != "" {
+			if res, ok := queryLRCLIBSearch(ctx, client, ua, artist+" "+title, title, artist, durationSec); ok {
+				lrcRes, lrcOk = res, true
+				return
+			}
+			for _, a := range allArtists {
+				if strings.EqualFold(a, artist) {
+					continue
+				}
+				if res, ok := queryLRCLIBSearch(ctx, client, ua, a+" "+title, title, a, durationSec); ok {
+					lrcRes, lrcOk = res, true
+					return
+				}
+			}
+		} else if title != "" {
+			if res, ok := queryLRCLIBSearch(ctx, client, ua, title, title, artist, durationSec); ok {
+				lrcRes, lrcOk = res, true
+				return
 			}
 		}
-	} else if title != "" {
-		if res, ok := queryLRCLIBSearch(ctx, client, ua, title, title, artist, durationSec); ok {
-			return res
+	}()
+
+	go func() {
+		defer stage1W.Done()
+		if title == "" {
+			return
 		}
+		if res, ok := queryNetEaseLyrics(ctx, client, title, primaryArtist, durationSec); ok {
+			neRes, neOk = res, true
+		}
+	}()
+
+	stage1W.Wait()
+
+	if lrcOk && lrcRes.Synced {
+		return lrcRes
+	}
+	if neOk && neRes.Synced {
+		return neRes
+	}
+	if lrcOk {
+		return lrcRes
+	}
+	if neOk {
+		return neRes
 	}
 
-	// 3. Второй бесплатный источник без ключей — lyrics.ovh (огромная база обычных текстов)
-	if title != "" && !isGenericArtist(primaryArtist) {
+	// ========================================================
+	// ЭТАП 2 (Параллельно): Крупнейшие текстовые базы (Genius + Lyrics.ovh + Lyrist)
+	// ========================================================
+	var (
+		geniusRes LyricsResponse
+		geniusOk  bool
+		ovhRes    LyricsResponse
+		ovhOk     bool
+		lyristRes LyricsResponse
+		lyristOk  bool
+		stage2W   sync.WaitGroup
+	)
+
+	stage2W.Add(3)
+	go func() {
+		defer stage2W.Done()
+		if title == "" {
+			return
+		}
+		if res, ok := queryGeniusLyrics(ctx, client, primaryArtist, title); ok {
+			geniusRes, geniusOk = res, true
+			return
+		}
+		if len(allArtists) > 1 {
+			if res, ok := queryGeniusLyrics(ctx, client, allArtists[1], title); ok {
+				geniusRes, geniusOk = res, true
+			}
+		}
+	}()
+
+	go func() {
+		defer stage2W.Done()
+		if title == "" || isGenericArtist(primaryArtist) {
+			return
+		}
 		if res, ok := queryLyricsOVH(ctx, client, ua, primaryArtist, title); ok {
-			return res
+			ovhRes, ovhOk = res, true
 		}
+	}()
+
+	go func() {
+		defer stage2W.Done()
+		if title == "" {
+			return
+		}
+		if res, ok := queryLyristLyrics(ctx, client, ua, primaryArtist, title); ok {
+			lyristRes, lyristOk = res, true
+		}
+	}()
+
+	stage2W.Wait()
+
+	if geniusOk {
+		return geniusRes
+	}
+	if ovhOk {
+		return ovhRes
+	}
+	if lyristOk {
+		return lyristRes
 	}
 
-	// 4. Внутренний поисковик через DuckDuckGo по проверенным сайтам текстов песен
+	// ========================================================
+	// ЭТАП 3: Внутренний поисковик через DuckDuckGo по 22+ русским и мировым базам текстов
+	// ========================================================
 	if title != "" {
 		if res, ok := queryDuckDuckGoLyrics(ctx, client, primaryArtist, title); ok {
 			return res
@@ -356,6 +464,16 @@ var allowedLyricsHosts = map[string]bool{
 	"musixmatch.com":       true,
 	"rumedia.su":           true,
 	"txtsong.ru":           true,
+	"musify.club":          true,
+	"lyrsense.com":         true,
+	"pesenok.ru":           true,
+	"text-you.ru":          true,
+	"muztext.com":          true,
+	"textypesen.com":       true,
+	"songspro.pro":         true,
+	"altwall.net":          true,
+	"lyrics.com":           true,
+	"musictxt.ru":          true,
 }
 
 func isAllowedLyricsHost(rawURL string) bool {
@@ -533,7 +651,11 @@ func queryDuckDuckGoLyrics(ctx context.Context, client *http.Client, artist, tit
 			continue
 		}
 
-		if lyrics := extractLyricsFromHTML(string(pBytes)); lyrics != "" {
+		pageHTML := string(pBytes)
+		if !pageTitleMatchesTrack(pageHTML, title, artist) {
+			continue
+		}
+		if lyrics := extractLyricsFromHTML(pageHTML); lyrics != "" {
 			return LyricsResponse{
 				Found:         true,
 				Synced:        false,
@@ -699,12 +821,12 @@ func MusicLyricsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	lyricsCacheMu.RUnlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 11*time.Second)
 	defer cancel()
 
 	result := fetchLyricsFromLRCLIB(ctx, title, artist, durationSec)
 
-	ttl := 12 * time.Hour
+	ttl := 24 * time.Hour
 	if !result.Found {
 		ttl = 20 * time.Minute
 	}

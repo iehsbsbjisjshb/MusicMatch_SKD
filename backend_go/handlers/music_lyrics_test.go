@@ -116,3 +116,20 @@ func TestExtractDuckDuckGoResultURLsAndHTML(t *testing.T) {
 		t.Fatal("expected lyrics to be extracted from Genius HTML")
 	}
 }
+
+func TestExtractAllArtistsAndPageTitleMatch(t *testing.T) {
+	artists := extractAllArtists("Miyagi & Эндшпиль, Рем Дигга")
+	if len(artists) != 3 || artists[0] != "Miyagi" || artists[1] != "Эндшпиль" || artists[2] != "Рем Дигга" {
+		t.Fatalf("unexpected artists: %+v", artists)
+	}
+
+	goodPage := `<html><head><title>Kavinsky - Nightcall текст песни | Genius</title></head></html>`
+	if !pageTitleMatchesTrack(goodPage, "Nightcall", "Kavinsky") {
+		t.Error("expected matching page title to pass")
+	}
+
+	wrongPage := `<html><head><title>Совершенно другая песня — Другой артист</title></head></html>`
+	if pageTitleMatchesTrack(wrongPage, "Nightcall", "Kavinsky") {
+		t.Error("expected unrelated page title to be rejected")
+	}
+}

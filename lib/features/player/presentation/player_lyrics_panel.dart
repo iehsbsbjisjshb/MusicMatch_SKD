@@ -387,15 +387,42 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
     // Обычный текст без таймкодов
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(22, 20, 22, 40),
-      child: Text(
-        lyrics.plain,
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.86),
-          fontSize: 15.5,
-          fontWeight: FontWeight.w500,
-          height: 1.65,
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            lyrics.plain,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.86),
+              fontSize: 15.5,
+              fontWeight: FontWeight.w500,
+              height: 1.65,
+            ),
+          ),
+          if (lyrics.source.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Text(
+              'Источник: ${_formatLyricsSource(lyrics.source)}',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.35),
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ],
       ),
     );
+  }
+
+  String _formatLyricsSource(String src) {
+    return switch (src.toLowerCase()) {
+      'lrclib' => 'LRCLIB',
+      'netease' => 'NetEase Music',
+      'genius' => 'Genius',
+      'lyrist' => 'Lyrist',
+      'lyrics.ovh' => 'Lyrics.ovh',
+      'duckduckgo' => 'DuckDuckGo',
+      _ => src,
+    };
   }
 }
