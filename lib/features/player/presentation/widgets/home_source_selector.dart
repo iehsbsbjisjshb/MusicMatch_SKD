@@ -99,7 +99,6 @@ class _StreamingSourceSelector extends StatelessWidget {
   static const _sources = [
     ('Все стриминги (Микс)', 'all'),
     ('Любимые', 'liked'),
-    ('Аниме Опенинги', 'anime'),
     ('VK Музыка', 'vk'),
     ('Spotify Hits', 'spotify'),
     ('SoundCloud', 'soundcloud'),

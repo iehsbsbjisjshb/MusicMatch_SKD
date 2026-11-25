@@ -58,8 +58,18 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
       _prewarmNext = box.get('pref_prewarm_next', defaultValue: true) as bool;
       _rememberVolume =
           box.get('pref_remember_volume', defaultValue: true) as bool;
-      _defaultSource =
+      final rawDefaultSource =
           box.get('pref_default_source', defaultValue: 'all') as String;
+      _defaultSource = const {
+        'all',
+        'liked',
+        'vk',
+        'spotify',
+        'soundcloud',
+        'youtube',
+      }.contains(rawDefaultSource)
+          ? rawDefaultSource
+          : 'all';
 
       _bgSync = box.get('pref_bg_sync', defaultValue: true) as bool;
       _soundEnabled =
@@ -350,7 +360,6 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
                             value: 'soundcloud', child: Text('SoundCloud')),
                         DropdownMenuItem(
                             value: 'youtube', child: Text('YouTube')),
-                        DropdownMenuItem(value: 'anime', child: Text('Аниме')),
                       ],
                       onChanged: (v) {
                         if (v == null) return;

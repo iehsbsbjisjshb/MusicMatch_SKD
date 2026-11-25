@@ -7,7 +7,6 @@ import '../../../../core/services/music_service.dart';
 /// Варианты источников для фильтра поиска.
 const searchSourceOptions = <(String, String)>[
   ('all', 'Все'),
-  ('anime', 'Аниме Опенинги'),
   ('vk', 'VK Музыка'),
   ('spotify', 'Spotify'),
   ('youtube', 'YouTube Music'),

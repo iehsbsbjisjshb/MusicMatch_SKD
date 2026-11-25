@@ -60,7 +60,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (Hive.isBoxOpen('user_prefs')) {
       final savedSrc = Hive.box('user_prefs').get('pref_default_source') as String?;
       if (savedSrc != null &&
-          const {'all', 'liked', 'anime', 'vk', 'spotify', 'soundcloud', 'youtube'}.contains(savedSrc)) {
+          const {'all', 'liked', 'vk', 'spotify', 'soundcloud', 'youtube'}.contains(savedSrc)) {
         _selectedSource = savedSrc;
       }
     }
@@ -895,9 +895,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: Text(
                         _selectedSource == 'all'
                             ? 'Микс стримингов'
-                            : _selectedSource == 'anime'
-                                ? 'Аниме Опенинги'
-                                : _selectedSource == 'vk'
+                            : _selectedSource == 'vk'
                                     ? 'VK Музыка'
                                     : _selectedSource == 'spotify'
                                         ? 'Spotify Top'
@@ -1009,9 +1007,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         Text(
                           _selectedSource == 'all'
                               ? 'Смешанные рекомендации'
-                              : _selectedSource == 'anime'
-                                  ? 'Аниме: Топ опенинги'
-                                  : _selectedSource == 'vk'
+                              : _selectedSource == 'vk'
                                       ? 'VK Музыка: Топ чарт'
                                       : _selectedSource == 'spotify'
                                           ? 'Spotify: Топ чарты'
