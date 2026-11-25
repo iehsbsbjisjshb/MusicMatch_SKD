@@ -668,3 +668,165 @@ class _TapScaleButtonState extends State<TapScaleButton> {
     );
   }
 }
+
+/// Плавный морфинг иконки Play ↔ Pause (AnimatedIcons.play_pause)
+class MorphingPlayPauseIcon extends StatefulWidget {
+  final bool isPlaying;
+  final double size;
+  final Color color;
+
+  const MorphingPlayPauseIcon({
+    super.key,
+    required this.isPlaying,
+    this.size = 24,
+    this.color = Colors.white,
+  });
+
+  @override
+  State<MorphingPlayPauseIcon> createState() => _MorphingPlayPauseIconState();
+}
+
+class _MorphingPlayPauseIconState extends State<MorphingPlayPauseIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+      value: widget.isPlaying ? 1.0 : 0.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant MorphingPlayPauseIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPlaying != oldWidget.isPlaying) {
+      if (widget.isPlaying) {
+        _ctrl.forward();
+      } else {
+        _ctrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedIcon(
+      icon: AnimatedIcons.play_pause,
+      progress: CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic),
+      size: widget.size,
+      color: widget.color,
+    );
+  }
+}
+
+/// Одноразовое мягкое каскадное появление плиток и секций (Transform + Opacity)
+class StaggeredReveal extends StatefulWidget {
+  final Widget child;
+  final int index;
+  final int stepMs;
+  final double offsetY;
+
+  const StaggeredReveal({
+    super.key,
+    required this.child,
+    this.index = 0,
+    this.stepMs = 40,
+    this.offsetY = 12,
+  });
+
+  @override
+  State<StaggeredReveal> createState() => _StaggeredRevealState();
+}
+
+class _StaggeredRevealState extends State<StaggeredReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _opacity;
+  late final Animation<double> _dy;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
+    final curved = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    _opacity = curved;
+    _dy = Tween<double>(begin: widget.offsetY, end: 0).animate(curved);
+
+    final delay = (widget.index * widget.stepMs).clamp(0, 280);
+    if (delay == 0) {
+      _ctrl.forward();
+    } else {
+      Future<void>.delayed(Duration(milliseconds: delay), () {
+        if (mounted) _ctrl.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, child) => Opacity(
+        opacity: _opacity.value,
+        child: Transform.translate(
+          offset: Offset(0, _dy.value),
+          child: child,
+        ),
+      ),
+      child: widget.child,
+    );
+  }
+}
+
+/// Плавная направленная смена метаданных/обложки трека (Slide + Fade)
+class TrackChangeSwitcher extends StatelessWidget {
+  final Key trackKey;
+  final Widget child;
+
+  const TrackChangeSwitcher({
+    super.key,
+    required this.trackKey,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (widget, anim) {
+        return FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.06, 0),
+              end: Offset.zero,
+            ).animate(anim),
+            child: widget,
+          ),
+        );
+      },
+      child: KeyedSubtree(key: trackKey, child: child),
+    );
+  }
+}

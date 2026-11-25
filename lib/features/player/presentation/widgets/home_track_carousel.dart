@@ -167,113 +167,251 @@ class _HorizontalTrackList extends ConsumerWidget {
           itemCount: tracks.length,
         itemBuilder: (context, index) {
           final track = tracks[index];
-          return GestureDetector(
-            onTap: () => ref
-                .read(playerProvider.notifier)
-                .play(track, queue: tracks),
-            onLongPress: () => showTrackOptionsSheet(context, ref, track),
+          return _HoverTrackCard(
+            track: track,
+            queue: tracks,
+          );
+        },
+        ),
+      ),
+    );
+  }
+}
+
+class _HoverTrackCard extends ConsumerStatefulWidget {
+  final Track track;
+  final List<Track> queue;
+
+  const _HoverTrackCard({
+    required this.track,
+    required this.queue,
+  });
+
+  @override
+  ConsumerState<_HoverTrackCard> createState() => _HoverTrackCardState();
+}
+
+class _HoverTrackCardState extends ConsumerState<_HoverTrackCard> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final track = widget.track;
+    final isCurrent = ref.watch(
+      playerProvider.select((s) => s.currentTrack?.id == track.id),
+    );
+    final isPlayingCurrent = isCurrent &&
+        ref.watch(playerProvider.select((s) => s.isPlaying));
+    final showPlayPill = _hovered || isCurrent;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: () => ref
+            .read(playerProvider.notifier)
+            .play(track, queue: widget.queue),
+        onLongPress: () => showTrackOptionsSheet(context, ref, track),
+        child: AnimatedSlide(
+          offset: _hovered ? const Offset(0, -0.025) : Offset.zero,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          child: AnimatedScale(
+            scale: _pressed ? 0.96 : 1.0,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
             child: Container(
               width: 136,
               margin: const EdgeInsets.only(right: 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Stack(
-                      children: [
-                        (track.thumbnailUrl != null &&
-                                (track.thumbnailUrl!.startsWith('https://') ||
-                                    track.thumbnailUrl!.startsWith('http://')))
-                            ? CachedNetworkImage(
-                                imageUrl: track.thumbnailUrl!,
-                                width: 136,
-                                height: 136,
-                                memCacheWidth: 272,
-                                memCacheHeight: 272,
-                                fit: BoxFit.cover,
-                                errorWidget: (_, __, ___) => Container(
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color: isCurrent
+                            ? const Color(0xFF00E5FF).withValues(alpha: 0.65)
+                            : Colors.white.withValues(
+                                alpha: _hovered ? 0.20 : 0.06,
+                              ),
+                        width: isCurrent ? 1.3 : 1,
+                      ),
+                      boxShadow: _hovered || isCurrent
+                          ? [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.48),
+                                blurRadius: 16,
+                                offset: const Offset(0, 8),
+                              ),
+                            ]
+                          : const [],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Stack(
+                        children: [
+                          (track.thumbnailUrl != null &&
+                                  (track.thumbnailUrl!.startsWith('https://') ||
+                                      track.thumbnailUrl!
+                                          .startsWith('http://')))
+                              ? CachedNetworkImage(
+                                  imageUrl: track.thumbnailUrl!,
                                   width: 136,
                                   height: 136,
-                                  color: const Color(0xFF1E1E2E),
-                                  child: const Icon(Icons.music_note, color: Colors.white38, size: 28),
+                                  memCacheWidth: 272,
+                                  memCacheHeight: 272,
+                                  fit: BoxFit.cover,
+                                  errorWidget: (_, __, ___) => Container(
+                                    width: 136,
+                                    height: 136,
+                                    color: const Color(0xFF1A1B26),
+                                    child: const Icon(
+                                      Icons.music_note,
+                                      color: Colors.white38,
+                                      size: 28,
+                                    ),
+                                  ),
+                                )
+                              : Container(
+                                  width: 136,
+                                  height: 136,
+                                  color: const Color(0xFF1A1B26),
+                                  child: const Icon(
+                                    Icons.music_note,
+                                    color: Colors.white38,
+                                    size: 28,
+                                  ),
                                 ),
-                              )
-                            : Container(
-                                width: 136,
-                                height: 136,
-                                color: const Color(0xFF1E1E2E),
-                                child: const Icon(Icons.music_note, color: Colors.white38, size: 28),
+                          if (track.isPreview)
+                            Positioned(
+                              left: 5,
+                              bottom: 5,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.78),
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(
+                                    color: const Color(0xFFFFB74D)
+                                        .withValues(alpha: 0.7),
+                                    width: 0.7,
+                                  ),
+                                ),
+                                child: const Text(
+                                  '30с превью',
+                                  style: TextStyle(
+                                    color: Color(0xFFFFCA6A),
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
-                        if (track.isPreview)
+                            ),
                           Positioned(
-                            left: 4,
-                            bottom: 4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.78),
-                                borderRadius: BorderRadius.circular(5),
-                                border: Border.all(
-                                  color: const Color(0xFFFFB74D)
-                                      .withValues(alpha: 0.7),
-                                  width: 0.7,
-                                ),
-                              ),
-                              child: const Text(
-                                '30с превью',
-                                style: TextStyle(
-                                  color: Color(0xFFFFCA6A),
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.w700,
+                            top: 5,
+                            left: 5,
+                            child: _PlatformBadge(
+                              source: track.source,
+                              isMini: true,
+                            ),
+                          ),
+                          Positioned(
+                            top: 2,
+                            right: 2,
+                            child: Consumer(
+                              builder: (ctx, cRef, _) {
+                                final isLiked = cRef.watch(
+                                  likedTracksProvider
+                                      .select((s) => s.isTrackLiked(track)),
+                                );
+                                return DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.52),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: AnimatedLikeButton(
+                                    isLiked: isLiked,
+                                    iconSize: 15,
+                                    inactiveColor: Colors.white70,
+                                    onPressed: () => cRef
+                                        .read(likedTracksProvider.notifier)
+                                        .toggleLike(track),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          // Spotify-style выезжающая кнопка Play / эквалайзер
+                          Positioned(
+                            right: 7,
+                            bottom: 7,
+                            child: AnimatedSlide(
+                              offset: showPlayPill
+                                  ? Offset.zero
+                                  : const Offset(0, 0.35),
+                              duration: const Duration(milliseconds: 200),
+                              curve: Curves.easeOutCubic,
+                              child: AnimatedOpacity(
+                                opacity: showPlayPill ? 1.0 : 0.0,
+                                duration: const Duration(milliseconds: 180),
+                                child: Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0xFF7C4DFF),
+                                        Color(0xFF00D4FF),
+                                      ],
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFF00D4FF)
+                                            .withValues(alpha: 0.38),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Center(
+                                    child: isPlayingCurrent
+                                        ? const MiniEqualizerBars(
+                                            isPlaying: true,
+                                            size: 14,
+                                          )
+                                        : const Icon(
+                                            Icons.play_arrow_rounded,
+                                            color: Colors.white,
+                                            size: 20,
+                                          ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        Positioned(
-                          top: 4,
-                          left: 4,
-                          child: _PlatformBadge(source: track.source, isMini: true),
-                        ),
-                        Positioned(
-                          top: 4,
-                          right: 4,
-                          child: Consumer(
-                            builder: (ctx, cRef, _) {
-                              final isLiked = cRef.watch(
-                                likedTracksProvider.select((s) => s.isTrackLiked(track)),
-                              );
-                              return GestureDetector(
-                                onTap: () => cRef
-                                    .read(likedTracksProvider.notifier)
-                                    .toggleLike(track),
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withOpacity(0.55),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    isLiked ? Icons.favorite : Icons.favorite_border,
-                                    size: 14,
-                                    color: isLiked ? Colors.pinkAccent : Colors.white70,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     track.title,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color:
+                          isCurrent ? const Color(0xFF00E5FF) : Colors.white,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
@@ -283,15 +421,17 @@ class _HorizontalTrackList extends ConsumerWidget {
                   const SizedBox(height: 2),
                   Text(
                     track.artist,
-                    style: const TextStyle(color: Colors.white54, fontSize: 11.5),
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 11.5,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),
             ),
-          );
-        },
+          ),
         ),
       ),
     );
