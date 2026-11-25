@@ -154,8 +154,11 @@ func TestExtractRequestedTrackCount(t *testing.T) {
 	if !shouldRunDirectEntitySearch("ШГШ") {
 		t.Errorf("expected short band name 'ШГШ' to trigger direct entity search")
 	}
-	fb := buildFallbackAIPlaylistPlan("Дай плелийст из амбишент музики сборник 50 треков", nil)
-	if fb.Title != "Атмосферный Ambient" || len(fb.Queries) < 8 {
+	fb := buildFallbackAIPlaylistPlan("Абишент музыка плейлист из 30 треков", nil)
+	if fb.Title != "Атмосферный Ambient" || len(fb.Queries) < 12 {
 		t.Fatalf("expected curated ambient fallback, got %+v", fb)
+	}
+	if stripped := stripFallbackNoiseWords("Дай мне плейлист из 10 треков джаз"); stripped != "джаз" {
+		t.Fatalf("expected Cyrillic noise stripped to 'джаз', got %q", stripped)
 	}
 }

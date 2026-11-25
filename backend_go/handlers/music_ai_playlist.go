@@ -186,70 +186,82 @@ func shouldRunDirectEntitySearch(prompt string) bool {
 func requestGeminiPlaylistJSON(ctx context.Context, apiKey, sysPrompt, userText string) (string, error) {
 	modelsToTry := []string{
 		"gemini-2.5-flash",
+		"gemini-2.5-flash-lite",
 		"gemini-2.0-flash",
 		"gemini-flash-lite-latest",
 		"gemini-3.1-flash-lite-preview",
 	}
 	var lastErr error
 	for _, modelName := range modelsToTry {
-		payload := map[string]interface{}{
-			"systemInstruction": map[string]interface{}{
-				"parts": []map[string]string{{"text": sysPrompt}},
-			},
-			"contents": []map[string]interface{}{
-				{
-					"role":  "user",
-					"parts": []map[string]string{{"text": userText}},
+		for attempt := 0; attempt < 2; attempt++ {
+			payload := map[string]interface{}{
+				"systemInstruction": map[string]interface{}{
+					"parts": []map[string]string{{"text": sysPrompt}},
 				},
-			},
-			"generationConfig": map[string]interface{}{
-				"temperature":      0.7,
-				"maxOutputTokens":  2048,
-				"responseMimeType": "application/json",
-			},
-		}
-		rawJSON, _ := json.Marshal(payload)
-		mCtx, cancel := context.WithTimeout(ctx, 14*time.Second)
-		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKey)
-		req, err := http.NewRequestWithContext(mCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
-		if err != nil {
+				"contents": []map[string]interface{}{
+					{
+						"role":  "user",
+						"parts": []map[string]string{{"text": userText}},
+					},
+				},
+				"generationConfig": map[string]interface{}{
+					"temperature":      0.7,
+					"maxOutputTokens":  2048,
+					"responseMimeType": "application/json",
+				},
+			}
+			rawJSON, _ := json.Marshal(payload)
+			mCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKey)
+			req, err := http.NewRequestWithContext(mCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
+			if err != nil {
+				cancel()
+				lastErr = err
+				break
+			}
+			req.Header.Set("Content-Type", "application/json; charset=utf-8")
+			resp, err := aiProxyClient.Do(req)
+			if err != nil {
+				cancel()
+				lastErr = err
+				break
+			}
+			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+			resp.Body.Close()
 			cancel()
-			lastErr = err
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
-		resp, err := aiProxyClient.Do(req)
-		if err != nil {
-			cancel()
-			lastErr = err
-			continue
-		}
-		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-		resp.Body.Close()
-		cancel()
 
-		if resp.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("gemini %s status %d", modelName, resp.StatusCode)
-			continue
-		}
-		var parsed struct {
-			Candidates []struct {
-				Content struct {
-					Parts []struct {
-						Text string `json:"text"`
-					} `json:"parts"`
-				} `json:"content"`
-			} `json:"candidates"`
-		}
-		if err := json.Unmarshal(bodyBytes, &parsed); err == nil && len(parsed.Candidates) > 0 {
-			var sb strings.Builder
-			for _, p := range parsed.Candidates[0].Content.Parts {
-				sb.WriteString(p.Text)
+			if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
+				lastErr = fmt.Errorf("gemini %s status %d", modelName, resp.StatusCode)
+				if attempt == 0 {
+					time.Sleep(500 * time.Millisecond)
+					continue
+				}
+				break
 			}
-			ans := strings.TrimSpace(sb.String())
-			if ans != "" {
-				return ans, nil
+			if resp.StatusCode != http.StatusOK {
+				lastErr = fmt.Errorf("gemini %s status %d", modelName, resp.StatusCode)
+				break
 			}
+			var parsed struct {
+				Candidates []struct {
+					Content struct {
+						Parts []struct {
+							Text string `json:"text"`
+						} `json:"parts"`
+					} `json:"content"`
+				} `json:"candidates"`
+			}
+			if err := json.Unmarshal(bodyBytes, &parsed); err == nil && len(parsed.Candidates) > 0 {
+				var sb strings.Builder
+				for _, p := range parsed.Candidates[0].Content.Parts {
+					sb.WriteString(p.Text)
+				}
+				ans := strings.TrimSpace(sb.String())
+				if ans != "" {
+					return ans, nil
+				}
+			}
+			break
 		}
 	}
 	if lastErr == nil {
@@ -335,14 +347,43 @@ func requestAIPlaylistPlan(ctx context.Context, prompt string, count int, genres
 	return aiPlaylistPlan{}, false
 }
 
-var fallbackNoiseRegex = regexp.MustCompile(`(?i)\b(?:дай|мне|собери|сделай|создай|подбери|пожалуйста|плейлист|плелийст|сборник|музыки|музики|музыка|из|для|треков|трека|трек|песен|песни|песня|\d+)\b`)
+var fallbackNoiseWords = map[string]struct{}{
+	"дай": {}, "мне": {}, "собери": {}, "сделай": {}, "создай": {}, "подбери": {},
+	"пожалуйста": {}, "плейлист": {}, "плелийст": {}, "плейлиста": {}, "сборник": {},
+	"музыки": {}, "музики": {}, "музыка": {}, "музыку": {}, "из": {}, "для": {},
+	"треков": {}, "трека": {}, "трек": {}, "песен": {}, "песни": {}, "песня": {},
+	"штук": {}, "штуки": {}, "playlist": {}, "tracks": {}, "songs": {}, "music": {},
+}
+
+func stripFallbackNoiseWords(prompt string) string {
+	tokens := strings.Fields(prompt)
+	kept := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		clean := strings.Trim(tok, ".,!?;:\"'()[]")
+		if clean == "" {
+			continue
+		}
+		if _, err := strconv.Atoi(clean); err == nil {
+			continue
+		}
+		if _, isNoise := fallbackNoiseWords[strings.ToLower(clean)]; isNoise {
+			continue
+		}
+		kept = append(kept, clean)
+	}
+	return strings.Join(kept, " ")
+}
 
 func buildFallbackAIPlaylistPlan(prompt string, genres []string) aiPlaylistPlan {
 	lower := strings.ToLower(prompt)
 
 	// Умные курированные fallback-наборы для популярных жанров (включая опечатки)
 	switch {
-	case strings.Contains(lower, "амби") || strings.Contains(lower, "эмби") || strings.Contains(lower, "ambient"):
+	case strings.Contains(lower, "амби") ||
+		strings.Contains(lower, "эмби") ||
+		strings.Contains(lower, "абишент") ||
+		strings.Contains(lower, "абиент") ||
+		strings.Contains(lower, "ambient"):
 		return aiPlaylistPlan{
 			Title:       "Атмосферный Ambient",
 			Description: "Глубокий и спокойный эмбиент для погружения и отдыха",
@@ -359,6 +400,10 @@ func buildFallbackAIPlaylistPlan(prompt string, genres []string) aiPlaylistPlan 
 				"Grouper - Headache",
 				"Loscil - Endless Falls",
 				"Max Richter - On the Nature of Daylight",
+				"Hiroshi Yoshimura - Green",
+				"William Basinski - Disintegration Loops",
+				"Tim Hecker - Virgins",
+				"Biosphere - Kobresia",
 			},
 		}
 	case strings.Contains(lower, "фонк") || strings.Contains(lower, "phonk"):
@@ -393,8 +438,7 @@ func buildFallbackAIPlaylistPlan(prompt string, genres []string) aiPlaylistPlan 
 		}
 	}
 
-	cleaned := strings.TrimSpace(fallbackNoiseRegex.ReplaceAllString(prompt, " "))
-	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	cleaned := stripFallbackNoiseWords(prompt)
 	if cleaned == "" {
 		cleaned = strings.TrimSpace(prompt)
 	}
