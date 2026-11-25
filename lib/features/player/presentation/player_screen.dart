@@ -61,14 +61,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final screenWidth = screenSize.width;
     final screenHeight = screenSize.height;
     final isDesktopSplit = screenWidth >= 880;
-    final effectiveProgress =
-        (_dragProgress ?? state.progress).clamp(0.0, 1.0);
-    final displayPosition = _dragProgress != null
-        ? Duration(
-            milliseconds:
-                (state.duration.inMilliseconds * effectiveProgress).round(),
-          )
-        : state.position;
 
     return PlayerKeyboardHandler(
       child: Scaffold(
@@ -171,8 +163,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                     context: context,
                                     track: track,
                                     state: state,
-                                    effectiveProgress: effectiveProgress,
-                                    displayPosition: displayPosition,
                                     artworkSize: screenHeight < 840 ? 248 : 292,
                                     showQueueButton: false,
                                   ),
@@ -263,8 +253,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             context: context,
                             track: track,
                             state: state,
-                            effectiveProgress: effectiveProgress,
-                            displayPosition: displayPosition,
                             artworkSize: (screenWidth - 76).clamp(220.0, 310.0),
                             showQueueButton: true,
                           ),
@@ -282,8 +270,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     required BuildContext context,
     required Track track,
     required PlayerState state,
-    required double effectiveProgress,
-    required Duration displayPosition,
     required double artworkSize,
     required bool showQueueButton,
   }) {
@@ -385,62 +371,80 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
         const SizedBox(height: 16),
 
-        // Тактильный прогресс-бар без дёрганий при перетаскивании
-        SliderTheme(
-          data: SliderThemeData(
-            trackHeight: 4,
-            thumbShape: const RoundSliderThumbShape(
-              enabledThumbRadius: 6.5,
-              elevation: 3,
-            ),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 15),
-            thumbColor: Colors.white,
-            activeTrackColor: Colors.white,
-            inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
-            overlayColor: Colors.white.withValues(alpha: 0.16),
-          ),
-          child: Slider(
-            value: effectiveProgress,
-            onChangeStart: (v) => setState(() => _dragProgress = v),
-            onChanged: (v) => setState(() => _dragProgress = v),
-            onChangeEnd: (v) {
-              setState(() => _dragProgress = null);
-              if (state.duration.inMilliseconds > 0) {
-                final newPos = Duration(
-                  milliseconds: (state.duration.inMilliseconds * v).round(),
-                );
-                ref.read(playerProvider.notifier).seek(newPos);
-              }
-            },
-          ),
-        ),
+        // Тактильный прогресс-бар и время (изолированный Consumer -> PlayerScreen НЕ ребилдится 5 раз/сек!)
+        Consumer(
+          builder: (ctx, cRef, _) {
+            final livePos = cRef.watch(playerPositionProvider);
+            final durMs = state.duration.inMilliseconds;
+            final liveProgress = durMs > 0
+                ? (livePos.inMilliseconds / durMs).clamp(0.0, 1.0)
+                : 0.0;
+            final eff = (_dragProgress ?? liveProgress).clamp(0.0, 1.0);
+            final dispPos = _dragProgress != null
+                ? Duration(milliseconds: (durMs * eff).round())
+                : livePos;
 
-        // Время (tabular figures — цифры не прыгают)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                _formatDuration(displayPosition),
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.6),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SliderTheme(
+                  data: SliderThemeData(
+                    trackHeight: 4,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 6.5,
+                      elevation: 3,
+                    ),
+                    overlayShape:
+                        const RoundSliderOverlayShape(overlayRadius: 15),
+                    thumbColor: Colors.white,
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
+                    overlayColor: Colors.white.withValues(alpha: 0.16),
+                  ),
+                  child: Slider(
+                    value: eff,
+                    onChangeStart: (v) => setState(() => _dragProgress = v),
+                    onChanged: (v) => setState(() => _dragProgress = v),
+                    onChangeEnd: (v) {
+                      setState(() => _dragProgress = null);
+                      if (durMs > 0) {
+                        final newPos = Duration(
+                          milliseconds: (durMs * v).round(),
+                        );
+                        cRef.read(playerProvider.notifier).seek(newPos);
+                      }
+                    },
+                  ),
                 ),
-              ),
-              Text(
-                _formatDuration(state.duration),
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.6),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _formatDuration(dispPos),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.6),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Text(
+                        _formatDuration(state.duration),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.6),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
 
         const SizedBox(height: 16),

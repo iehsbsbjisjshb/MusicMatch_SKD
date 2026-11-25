@@ -76,15 +76,21 @@ class PlayerState {
   }
 }
 
+/// Отдельный лёгкий провайдер текущей позиции воспроизведения (обновляется ~5 раз/сек).
+/// Изолирован от [playerProvider], чтобы список треков, очередь, обложки и плеер
+/// НЕ перестраивались 5 раз в секунду во время проигрывания.
+final playerPositionProvider = StateProvider<Duration>((ref) => Duration.zero);
+
 final playerProvider = StateNotifierProvider<PlayerNotifier, PlayerState>(
-  (ref) => PlayerNotifier(ref.watch(musicServiceProvider)),
+  (ref) => PlayerNotifier(ref, ref.watch(musicServiceProvider)),
 );
 
 class PlayerNotifier extends StateNotifier<PlayerState> {
+  final Ref _ref;
   final MusicService _musicService;
   final AudioPlayer _player = AudioPlayer();
 
-  PlayerNotifier(this._musicService)
+  PlayerNotifier(this._ref, this._musicService)
       : super(
           PlayerState(
             autoRadio: Hive.isBoxOpen('user_prefs')
@@ -96,28 +102,39 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   }
 
   void _initListeners() {
-    // Слушаем позицию
+    // Обновляем ТОЛЬКО playerPositionProvider (не трогаем playerProvider -> 0 лишних ребилдов UI!)
     _player.positionStream.listen((pos) {
-      state = state.copyWith(position: pos);
+      if (_ref.read(playerPositionProvider).inMilliseconds != pos.inMilliseconds) {
+        _ref.read(playerPositionProvider.notifier).state = pos;
+      }
     });
 
     // Слушаем длительность
     _player.durationStream.listen((dur) {
-      if (dur != null) state = state.copyWith(duration: dur);
+      if (dur != null && dur != state.duration) {
+        state = state.copyWith(duration: dur);
+      }
     });
 
     // Слушаем уровень громкости
     _player.volumeStream.listen((vol) {
-      state = state.copyWith(volume: vol);
+      if ((vol - state.volume).abs() > 0.001) {
+        state = state.copyWith(volume: vol);
+      }
     });
 
     // Слушаем статус воспроизведения
     _player.playerStateStream.listen((playerState) {
-      state = state.copyWith(
-        isPlaying: playerState.playing,
-        isLoading: playerState.processingState == ProcessingState.loading ||
-            playerState.processingState == ProcessingState.buffering,
-      );
+      final nextLoading =
+          playerState.processingState == ProcessingState.loading ||
+              playerState.processingState == ProcessingState.buffering;
+      if (state.isPlaying != playerState.playing ||
+          state.isLoading != nextLoading) {
+        state = state.copyWith(
+          isPlaying: playerState.playing,
+          isLoading: nextLoading,
+        );
+      }
 
       // Автоматически переключаем на следующий (если включено в настройках)
       if (playerState.processingState == ProcessingState.completed) {
@@ -136,6 +153,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // -----------------------------------------------------------
   Future<void> play(Track track, {List<Track>? queue}) async {
     final effectiveQueue = queue ?? state.queue;
+    _ref.read(playerPositionProvider.notifier).state = Duration.zero;
     state = state.copyWith(
       currentTrack: track,
       isLoading: true,
@@ -292,7 +310,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   Future<void> skipPrevious() async {
     if (state.currentTrack == null) return;
     // Если прошло больше 3 секунд — перемотать в начало
-    if (state.position.inSeconds > 3) {
+    if (_player.position.inSeconds > 3) {
       await _player.seek(Duration.zero);
       return;
     }
@@ -313,12 +331,14 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     final clampedMs = maxMs > 0
         ? position.inMilliseconds.clamp(0, maxMs)
         : (position.inMilliseconds < 0 ? 0 : position.inMilliseconds);
-    await _player.seek(Duration(milliseconds: clampedMs));
+    final clamped = Duration(milliseconds: clampedMs);
+    _ref.read(playerPositionProvider.notifier).state = clamped;
+    await _player.seek(clamped);
   }
 
   Future<void> seekBy(Duration delta) async {
     if (!state.hasTrack) return;
-    await seek(state.position + delta);
+    await seek(_player.position + delta);
   }
 
   // -----------------------------------------------------------

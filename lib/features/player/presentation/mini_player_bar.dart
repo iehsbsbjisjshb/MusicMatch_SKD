@@ -37,25 +37,12 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isWide = screenWidth >= 680;
     final showInlineVolume = screenWidth >= 820;
-
-    final effectiveProgress =
-        (_dragProgress ?? playerState.progress).clamp(0.0, 1.0);
-    final displayPosition = _dragProgress != null
-        ? Duration(
-            milliseconds:
-                (playerState.duration.inMilliseconds * effectiveProgress)
-                    .round(),
-          )
-        : playerState.position;
-
     final queueCount = playerState.queue.length;
 
     if (widget.desktopDock) {
       return _buildDesktopDock(
         context: context,
         playerState: playerState,
-        effectiveProgress: effectiveProgress,
-        displayPosition: displayPosition,
         queueCount: queueCount,
       );
     }
@@ -91,28 +78,37 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                // Интерактивная полоска перемотки (как в Spotify / YouTube Music)
-                _InteractiveMiniProgressBar(
-                  progress: effectiveProgress,
-                  isActive: _isHoveringProgress || _dragProgress != null,
-                  onHoverChanged: (hover) {
-                    if (mounted) setState(() => _isHoveringProgress = hover);
-                  },
-                  onScrubStart: (p) {
-                    setState(() => _dragProgress = p);
-                  },
-                  onScrubUpdate: (p) {
-                    setState(() => _dragProgress = p);
-                  },
-                  onScrubEnd: (p) {
-                    setState(() => _dragProgress = null);
-                    if (playerState.duration.inMilliseconds > 0) {
-                      final target = Duration(
-                        milliseconds:
-                            (playerState.duration.inMilliseconds * p).round(),
-                      );
-                      ref.read(playerProvider.notifier).seek(target);
-                    }
+                // Интерактивная полоска перемотки (изолирована через Consumer -> весь мини-плеер НЕ ребилдится 5 раз/сек!)
+                Consumer(
+                  builder: (ctx, cRef, _) {
+                    final pos = cRef.watch(playerPositionProvider);
+                    final durMs = playerState.duration.inMilliseconds;
+                    final liveProgress = durMs > 0
+                        ? (pos.inMilliseconds / durMs).clamp(0.0, 1.0)
+                        : 0.0;
+                    final eff = (_dragProgress ?? liveProgress).clamp(0.0, 1.0);
+                    return _InteractiveMiniProgressBar(
+                      progress: eff,
+                      isActive: _isHoveringProgress || _dragProgress != null,
+                      onHoverChanged: (hover) {
+                        if (mounted) setState(() => _isHoveringProgress = hover);
+                      },
+                      onScrubStart: (p) {
+                        setState(() => _dragProgress = p);
+                      },
+                      onScrubUpdate: (p) {
+                        setState(() => _dragProgress = p);
+                      },
+                      onScrubEnd: (p) {
+                        setState(() => _dragProgress = null);
+                        if (durMs > 0) {
+                          final target = Duration(
+                            milliseconds: (durMs * p).round(),
+                          );
+                          cRef.read(playerProvider.notifier).seek(target);
+                        }
+                      },
+                    );
                   },
                 ),
 
@@ -199,16 +195,29 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                           },
                         ),
 
-                        // Время трека (только на широких экранах)
+                        // Время трека (только на широких экранах — изолированный Consumer)
                         if (isWide) ...[
                           const SizedBox(width: 6),
-                          Text(
-                            '${_formatDuration(displayPosition)} / ${_formatDuration(playerState.duration)}',
-                            style: const TextStyle(
-                              color: Colors.white54,
-                              fontSize: 11,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
+                          Consumer(
+                            builder: (ctx, cRef, _) {
+                              final pos = cRef.watch(playerPositionProvider);
+                              final disp = _dragProgress != null
+                                  ? Duration(
+                                      milliseconds: (playerState
+                                                  .duration.inMilliseconds *
+                                              _dragProgress!)
+                                          .round(),
+                                    )
+                                  : pos;
+                              return Text(
+                                '${_formatDuration(disp)} / ${_formatDuration(playerState.duration)}',
+                                style: const TextStyle(
+                                  color: Colors.white54,
+                                  fontSize: 11,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              );
+                            },
                           ),
                           const SizedBox(width: 8),
                         ],
@@ -357,8 +366,6 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
   Widget _buildDesktopDock({
     required BuildContext context,
     required PlayerState playerState,
-    required double effectiveProgress,
-    required Duration displayPosition,
     required int queueCount,
   }) {
     final track = playerState.currentTrack!;
@@ -384,24 +391,33 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
       ),
       child: Column(
         children: [
-          _InteractiveMiniProgressBar(
-            progress: effectiveProgress,
-            isActive: _isHoveringProgress || _dragProgress != null,
-            topBorderRadius: 0,
-            onHoverChanged: (hover) {
-              if (mounted) setState(() => _isHoveringProgress = hover);
-            },
-            onScrubStart: (p) => setState(() => _dragProgress = p),
-            onScrubUpdate: (p) => setState(() => _dragProgress = p),
-            onScrubEnd: (p) {
-              setState(() => _dragProgress = null);
-              if (playerState.duration.inMilliseconds > 0) {
-                final target = Duration(
-                  milliseconds:
-                      (playerState.duration.inMilliseconds * p).round(),
-                );
-                ref.read(playerProvider.notifier).seek(target);
-              }
+          Consumer(
+            builder: (ctx, cRef, _) {
+              final pos = cRef.watch(playerPositionProvider);
+              final durMs = playerState.duration.inMilliseconds;
+              final liveProgress = durMs > 0
+                  ? (pos.inMilliseconds / durMs).clamp(0.0, 1.0)
+                  : 0.0;
+              final eff = (_dragProgress ?? liveProgress).clamp(0.0, 1.0);
+              return _InteractiveMiniProgressBar(
+                progress: eff,
+                isActive: _isHoveringProgress || _dragProgress != null,
+                topBorderRadius: 0,
+                onHoverChanged: (hover) {
+                  if (mounted) setState(() => _isHoveringProgress = hover);
+                },
+                onScrubStart: (p) => setState(() => _dragProgress = p),
+                onScrubUpdate: (p) => setState(() => _dragProgress = p),
+                onScrubEnd: (p) {
+                  setState(() => _dragProgress = null);
+                  if (durMs > 0) {
+                    final target = Duration(
+                      milliseconds: (durMs * p).round(),
+                    );
+                    cRef.read(playerProvider.notifier).seek(target);
+                  }
+                },
+              );
             },
           ),
           Expanded(
@@ -576,13 +592,26 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                           ],
                         ),
                         const SizedBox(height: 1),
-                        Text(
-                          '${_formatDuration(displayPosition)} / ${_formatDuration(playerState.duration)}',
-                          style: const TextStyle(
-                            color: Colors.white54,
-                            fontSize: 10.5,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
+                        Consumer(
+                          builder: (ctx, cRef, _) {
+                            final pos = cRef.watch(playerPositionProvider);
+                            final disp = _dragProgress != null
+                                ? Duration(
+                                    milliseconds: (playerState
+                                                .duration.inMilliseconds *
+                                            _dragProgress!)
+                                        .round(),
+                                  )
+                                : pos;
+                            return Text(
+                              '${_formatDuration(disp)} / ${_formatDuration(playerState.duration)}',
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 10.5,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -878,6 +907,9 @@ class _MiniArtwork extends StatelessWidget {
         child: imageUrl != null && imageUrl!.isNotEmpty
             ? CachedNetworkImage(
                 imageUrl: imageUrl!,
+                memCacheWidth: (size * 2).round(),
+                memCacheHeight: (size * 2).round(),
+                fadeInDuration: const Duration(milliseconds: 120),
                 fit: BoxFit.cover,
                 placeholder: (_, __) => _placeholder(),
                 errorWidget: (_, __, ___) => _placeholder(),

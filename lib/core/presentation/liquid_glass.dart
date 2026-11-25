@@ -16,6 +16,9 @@ class LiquidGlassContainer extends StatelessWidget {
   final Border? border;
   final List<BoxShadow>? shadows;
   final VoidCallback? onTap;
+  /// По умолчанию отключено для плавных 60-120 FPS при скролле на Android и Web:
+  /// многослойные BackdropFilter в списках вызывают микрофризы GPU.
+  final bool enableRealBlur;
 
   const LiquidGlassContainer({
     super.key,
@@ -31,6 +34,7 @@ class LiquidGlassContainer extends StatelessWidget {
     this.border,
     this.shadows,
     this.onTap,
+    this.enableRealBlur = false,
   });
 
   @override
@@ -57,13 +61,14 @@ class LiquidGlassContainer extends StatelessWidget {
           ),
         ];
 
+    final useBlur = enableRealBlur && !kIsWeb && blur > 0;
     final innerBox = Container(
       padding: padding,
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: kIsWeb
+          colors: !useBlur
               ? [
                   Colors.white.withValues(alpha: 0.10),
                   defaultTint.withValues(alpha: (opacity + 0.14).clamp(0.0, 0.96)),
@@ -71,10 +76,10 @@ class LiquidGlassContainer extends StatelessWidget {
                   Colors.white.withValues(alpha: 0.04),
                 ]
               : [
-                  Colors.white.withOpacity(0.12),
-                  defaultTint.withOpacity(opacity),
-                  defaultTint.withOpacity(opacity * 0.9),
-                  Colors.white.withOpacity(0.03),
+                  Colors.white.withValues(alpha: 0.12),
+                  defaultTint.withValues(alpha: opacity),
+                  defaultTint.withValues(alpha: opacity * 0.9),
+                  Colors.white.withValues(alpha: 0.03),
                 ],
           stops: const [0.0, 0.25, 0.85, 1.0],
         ),
@@ -96,7 +101,7 @@ class LiquidGlassContainer extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(borderRadius),
-          child: (kIsWeb || safeSigma <= 0)
+          child: !useBlur
               ? innerBox
               : BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: safeSigma, sigmaY: safeSigma),

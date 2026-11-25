@@ -400,8 +400,8 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(playerProvider);
-    final track = state.currentTrack;
+    final track = ref.watch(playerProvider.select((s) => s.currentTrack));
+    final isPlaying = ref.watch(playerProvider.select((s) => s.isPlaying));
 
     if (track == null) {
       return const Center(
@@ -466,13 +466,13 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
           Divider(height: 1, color: Colors.white.withValues(alpha: 0.07)),
         ],
         Expanded(
-          child: _buildBody(track, state),
+          child: _buildBody(track, isPlaying),
         ),
       ],
     );
   }
 
-  Widget _buildBody(Track track, PlayerState state) {
+  Widget _buildBody(Track track, bool isPlaying) {
     if (_isLoading || _lyrics == null) {
       return const Center(
         child: Column(
@@ -633,68 +633,74 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
       );
     }
 
-    // Синхронизированный режим (Apple Music karaoke style)
+    // Синхронизированный режим (Apple Music karaoke style) — слушает playerPositionProvider изолированно
     if (lyrics.synced && lyrics.lines.isNotEmpty) {
-      final activeIndex =
-          _findActiveLineIndex(lyrics.lines, state.position.inMilliseconds);
-      if (state.isPlaying) {
-        _scrollToActiveLine(activeIndex);
-      }
+      return Consumer(
+        builder: (context, cRef, _) {
+          final posMs = cRef.watch(playerPositionProvider).inMilliseconds;
+          final activeIndex = _findActiveLineIndex(lyrics.lines, posMs);
+          if (isPlaying) {
+            _scrollToActiveLine(activeIndex);
+          }
 
-      return NotificationListener<UserScrollNotification>(
-        onNotification: (_) {
-          _userScrolledUntil = DateTime.now().add(const Duration(seconds: 4));
-          return false;
-        },
-        child: ListView.builder(
-          controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 48),
-          itemCount: lyrics.lines.length,
-          itemBuilder: (context, i) {
-            final line = lyrics.lines[i];
-            final isActive = i == activeIndex;
-            final isPast = activeIndex >= 0 && i < activeIndex;
-            final key = _lineKeys.putIfAbsent(i, () => GlobalKey());
+          return NotificationListener<UserScrollNotification>(
+            onNotification: (_) {
+              _userScrolledUntil =
+                  DateTime.now().add(const Duration(seconds: 4));
+              return false;
+            },
+            child: ListView.builder(
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 48),
+              itemCount: lyrics.lines.length,
+              itemBuilder: (context, i) {
+                final line = lyrics.lines[i];
+                final isActive = i == activeIndex;
+                final isPast = activeIndex >= 0 && i < activeIndex;
+                final key = _lineKeys.putIfAbsent(i, () => GlobalKey());
 
-            return GestureDetector(
-              key: key,
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                _userScrolledUntil = DateTime.fromMillisecondsSinceEpoch(0);
-                ref
-                    .read(playerProvider.notifier)
-                    .seek(Duration(milliseconds: line.timeMs));
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  style: TextStyle(
-                    color: isActive
-                        ? Colors.white
-                        : isPast
-                            ? Colors.white.withValues(alpha: 0.34)
-                            : Colors.white.withValues(alpha: 0.56),
-                    fontSize: isActive ? 20 : 16.5,
-                    fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
-                    height: 1.38,
-                    shadows: isActive
-                        ? [
-                            Shadow(
-                              color: const Color(0xFF7C4DFF)
-                                  .withValues(alpha: 0.55),
-                              blurRadius: 16,
-                            ),
-                          ]
-                        : null,
+                return GestureDetector(
+                  key: key,
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    _userScrolledUntil = DateTime.fromMillisecondsSinceEpoch(0);
+                    cRef
+                        .read(playerProvider.notifier)
+                        .seek(Duration(milliseconds: line.timeMs));
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: AnimatedDefaultTextStyle(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      style: TextStyle(
+                        color: isActive
+                            ? Colors.white
+                            : isPast
+                                ? Colors.white.withValues(alpha: 0.34)
+                                : Colors.white.withValues(alpha: 0.56),
+                        fontSize: isActive ? 20 : 16.5,
+                        fontWeight:
+                            isActive ? FontWeight.w800 : FontWeight.w600,
+                        height: 1.38,
+                        shadows: isActive
+                            ? [
+                                Shadow(
+                                  color: const Color(0xFF7C4DFF)
+                                      .withValues(alpha: 0.55),
+                                  blurRadius: 16,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Text(line.text),
+                    ),
                   ),
-                  child: Text(line.text),
-                ),
-              ),
-            );
-          },
-        ),
+                );
+              },
+            ),
+          );
+        },
       );
     }
 

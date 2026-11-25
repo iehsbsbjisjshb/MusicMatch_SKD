@@ -309,8 +309,9 @@ class _TrackTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final playerState = ref.watch(playerProvider);
-    final isCurrentTrack = playerState.currentTrack?.id == track.id;
+    final isCurrentTrack = ref.watch(
+      playerProvider.select((s) => s.currentTrack?.id == track.id),
+    );
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),

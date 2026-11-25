@@ -376,6 +376,9 @@ class _QueueTrackTile extends StatelessWidget {
                           track.thumbnailUrl!.isNotEmpty)
                         CachedNetworkImage(
                           imageUrl: track.thumbnailUrl!,
+                          memCacheWidth: 84,
+                          memCacheHeight: 84,
+                          fadeInDuration: const Duration(milliseconds: 100),
                           fit: BoxFit.cover,
                           errorWidget: (_, __, ___) => _coverFallback(),
                         )
