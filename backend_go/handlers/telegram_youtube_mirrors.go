@@ -44,14 +44,15 @@ var defaultInvidiousInstances = []string{
 }
 
 type ytMirrorProbeResult struct {
-	Source        string
-	Title         string
-	Uploader      string
-	Duration      int
-	ThumbnailURL  string
-	AudioURL      string
-	AudioEstBytes int64
-	Qualities     []tgYTQualityOption
+	Source         string
+	Title          string
+	Uploader       string
+	Duration       int
+	ThumbnailURL   string
+	AudioURL       string
+	AudioUserAgent string
+	AudioEstBytes  int64
+	Qualities      []tgYTQualityOption
 }
 
 func getLiveYouTubeMirrors(ctx context.Context) (piped []string, invidious []string) {
@@ -298,6 +299,7 @@ func mergeMirrorProbeResults(a, b *ytMirrorProbeResult) *ytMirrorProbeResult {
 	}
 	if out.AudioURL == "" && b.AudioURL != "" {
 		out.AudioURL = b.AudioURL
+		out.AudioUserAgent = b.AudioUserAgent
 		out.AudioEstBytes = b.AudioEstBytes
 	} else if out.AudioEstBytes <= 0 && b.AudioEstBytes > 0 {
 		out.AudioEstBytes = b.AudioEstBytes
@@ -412,6 +414,9 @@ func parsePipedResponse(source string, data *pipedStreamsResponse) (*ytMirrorPro
 		bucket := matchQualityBucket(effective, targetHeights)
 
 		sz := v.ContentLength
+		if sz < 0 {
+			sz = 0
+		}
 		if sz <= 0 && v.Bitrate > 0 && data.Duration > 0 {
 			sz = int64(v.Bitrate/8) * int64(data.Duration)
 		}
@@ -722,8 +727,27 @@ func sortedQualityOptions(m map[int]tgYTQualityOption) []tgYTQualityOption {
 	return out
 }
 
-// downloadStreamToFile скачивает прямой HTTP-поток с ограничением размера.
-func downloadStreamToFile(ctx context.Context, streamURL, destPath string, maxBytes int64) (int64, error) {
+// downloadStreamToFile скачивает прямой HTTP-поток с ограничением размера и кастомным User-Agent.
+func downloadStreamToFile(ctx context.Context, streamURL, userAgent, destPath string, maxBytes int64) (int64, error) {
+	// Если поток HLS (.m3u8) — скачиваем и собираем через ffmpeg
+	if strings.Contains(strings.ToLower(streamURL), ".m3u8") {
+		ffCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		args := []string{"-y"}
+		if userAgent != "" {
+			args = append(args, "-user_agent", userAgent)
+		}
+		args = append(args, "-i", streamURL, "-c", "copy", destPath)
+		if err := exec.CommandContext(ffCtx, "ffmpeg", args...).Run(); err != nil {
+			return 0, fmt.Errorf("ffmpeg hls download failed: %w", err)
+		}
+		fi, err := os.Stat(destPath)
+		if err != nil || fi.Size() < 1024 {
+			return 0, fmt.Errorf("hls output empty")
+		}
+		return fi.Size(), nil
+	}
+
 	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
@@ -731,7 +755,11 @@ func downloadStreamToFile(ctx context.Context, streamURL, destPath string, maxBy
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+	if strings.TrimSpace(userAgent) != "" {
+		req.Header.Set("User-Agent", userAgent)
+	} else {
+		req.Header.Set("User-Agent", mirrorBrowserUA)
+	}
 
 	resp, err := ytStreamDLClient.Do(req)
 	if err != nil {
@@ -775,7 +803,7 @@ func downloadFromMirrorOption(
 	ctx context.Context,
 	tmpDir string,
 	isAudio bool,
-	audioURL string,
+	audioURL, audioUA string,
 	opt *tgYTQualityOption,
 	maxBytes int64,
 ) error {
@@ -786,7 +814,7 @@ func downloadFromMirrorOption(
 			return fmt.Errorf("no mirror audio URL")
 		}
 		rawPath := filepath.Join(tmpDir, "audio_raw.m4a")
-		if _, err := downloadStreamToFile(ctx, audioURL, rawPath, maxBytes); err != nil {
+		if _, err := downloadStreamToFile(ctx, audioURL, audioUA, rawPath, maxBytes); err != nil {
 			return err
 		}
 		mp3Path := filepath.Join(tmpDir, "media.mp3")
@@ -808,17 +836,21 @@ func downloadFromMirrorOption(
 
 	if opt.CombinedStream || opt.DirectAudioURL == "" {
 		outPath := filepath.Join(tmpDir, "media.mp4")
-		_, err := downloadStreamToFile(ctx, opt.DirectVideoURL, outPath, maxBytes)
+		_, err := downloadStreamToFile(ctx, opt.DirectVideoURL, opt.UserAgent, outPath, maxBytes)
 		return err
 	}
 
 	// Раздельные потоки video + audio: качаем оба и мгновенно склеиваем без перекодирования
 	vidPath := filepath.Join(tmpDir, "video_part.mp4")
 	audPath := filepath.Join(tmpDir, "audio_part.m4a")
-	if _, err := downloadStreamToFile(ctx, opt.DirectVideoURL, vidPath, maxBytes); err != nil {
+	if _, err := downloadStreamToFile(ctx, opt.DirectVideoURL, opt.UserAgent, vidPath, maxBytes); err != nil {
 		return err
 	}
-	if _, err := downloadStreamToFile(ctx, opt.DirectAudioURL, audPath, maxBytes); err != nil {
+	audUA := opt.AudioUserAgent
+	if audUA == "" {
+		audUA = opt.UserAgent
+	}
+	if _, err := downloadStreamToFile(ctx, opt.DirectAudioURL, audUA, audPath, maxBytes); err != nil {
 		return err
 	}
 
