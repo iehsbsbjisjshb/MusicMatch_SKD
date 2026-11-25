@@ -36,6 +36,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  static const int _feedPageSize = 30;
+  int _visibleFeedCount = _feedPageSize;
   String _selectedSource = 'all';
   late Future<List<Track>> _trendingFuture;
   late Future<List<Track>> _recommendedFuture;
@@ -244,6 +246,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (_selectedSource == source) return;
     setState(() {
       _selectedSource = source;
+      _visibleFeedCount = _feedPageSize;
       if (source == 'liked') {
         ref.read(likedTracksProvider.notifier).refresh();
         return;
@@ -930,14 +933,70 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               future: _recommendedFuture,
               builder: (context, snap) {
                 if (snap.hasData && snap.data!.isNotEmpty) {
-                  return SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) => _TrackTile(
-                        track: snap.data![index],
-                        queue: snap.data!,
+                  final allTracks = snap.data!;
+                  final visibleCount = allTracks.length < _visibleFeedCount
+                      ? allTracks.length
+                      : _visibleFeedCount;
+                  final remaining = allTracks.length - visibleCount;
+
+                  return SliverMainAxisGroup(
+                    slivers: [
+                      SliverFixedExtentList(
+                        itemExtent: 74.0,
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) => RepaintBoundary(
+                            child: _TrackTile(
+                              track: allTracks[index],
+                              queue: allTracks,
+                            ),
+                          ),
+                          childCount: visibleCount,
+                        ),
                       ),
-                      childCount: snap.data!.length,
-                    ),
+                      if (remaining > 0)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                            child: Center(
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  setState(() {
+                                    _visibleFeedCount += _feedPageSize;
+                                  });
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  backgroundColor:
+                                      Colors.white.withValues(alpha: 0.06),
+                                  side: BorderSide(
+                                    color: const Color(0xFF7C4DFF)
+                                        .withValues(alpha: 0.55),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 22,
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.expand_more_rounded,
+                                  color: Color(0xFF00E5FF),
+                                  size: 20,
+                                ),
+                                label: Text(
+                                  'Загрузить ещё (осталось $remaining)',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   );
                 }
                 if (snap.hasError || (snap.hasData && snap.data!.isEmpty)) {
