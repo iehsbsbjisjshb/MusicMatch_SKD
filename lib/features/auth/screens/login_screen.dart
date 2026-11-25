@@ -238,16 +238,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   @override
   Widget build(BuildContext context) {
     final forcedReason = ref.watch(forcedLogoutReasonProvider);
-    final isWide = MediaQuery.sizeOf(context).width >= 640;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isWide = screenW >= 640;
+    final isDesktopSplit = screenW >= 960;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF070811),
+      backgroundColor: const Color(0xFF09090D),
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         automaticallyImplyLeading: false,
-        titleSpacing: isWide ? 24 : 12,
+        titleSpacing: isWide ? 28 : 12,
         title: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -255,19 +257,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
               child: TextButton.icon(
                 onPressed: () => context.go('/welcome'),
                 style: TextButton.styleFrom(
-                  foregroundColor: Colors.white.withValues(alpha: 0.85),
+                  foregroundColor: Colors.white.withValues(alpha: 0.86),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
+                    horizontal: 14,
                     vertical: 8,
                   ),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(999),
                     side: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.12),
+                      color: Colors.white.withValues(alpha: 0.10),
                     ),
                   ),
                   backgroundColor:
-                      const Color(0xFF10121C).withValues(alpha: 0.78),
+                      const Color(0xFF11121A).withValues(alpha: 0.86),
                 ),
                 icon: const Icon(Icons.arrow_back_rounded, size: 17),
                 label: const Text(
@@ -294,12 +296,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           SafeArea(
             child: Center(
               child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.symmetric(
-                  horizontal: isWide ? 24 : 16,
+                  horizontal: isWide ? 28 : 16,
                   vertical: 20,
                 ),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
+                  constraints: BoxConstraints(
+                    maxWidth: isDesktopSplit ? 960 : 440,
+                  ),
                   child: AnimatedBuilder(
                     animation: _entranceCtrl,
                     builder: (_, child) {
@@ -309,127 +315,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       return Opacity(
                         opacity: t,
                         child: Transform.translate(
-                          offset: Offset(0, (1 - t) * 24),
+                          offset: Offset(0, (1 - t) * 22),
                           child: Transform.scale(
-                            scale: 0.96 + 0.04 * t,
+                            scale: 0.97 + 0.03 * t,
                             child: child,
                           ),
                         ),
                       );
                     },
-                    child: Container(
-                      padding: EdgeInsets.all(isWide ? 30 : 22),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0xFF131626),
-                            Color(0xFF0E101C),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(28),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          width: 1,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF7C4DFF)
-                                .withValues(alpha: 0.16),
-                            blurRadius: 48,
-                            offset: const Offset(-12, -8),
+                    child: isDesktopSplit
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                flex: 5,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 40),
+                                  child: _buildDesktopBrandShowcase(),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 5,
+                                child: _buildAuthCard(
+                                  forcedReason: forcedReason,
+                                  isWide: isWide,
+                                  showBrandInCard: false,
+                                ),
+                              ),
+                            ],
+                          )
+                        : _buildAuthCard(
+                            forcedReason: forcedReason,
+                            isWide: isWide,
+                            showBrandInCard: true,
                           ),
-                          BoxShadow(
-                            color: const Color(0xFF00E5FF)
-                                .withValues(alpha: 0.10),
-                            blurRadius: 48,
-                            offset: const Offset(14, 18),
-                          ),
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.55),
-                            blurRadius: 32,
-                            offset: const Offset(0, 16),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildHeader(),
-                          if (forcedReason != null &&
-                              forcedReason.isNotEmpty) ...[
-                            const SizedBox(height: 16),
-                            _buildForcedReasonBanner(forcedReason),
-                          ],
-                          const SizedBox(height: 22),
-                          _buildSegmentedTabs(),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 240),
-                            curve: Curves.easeOutCubic,
-                            child: _error != null
-                                ? Padding(
-                                    padding: const EdgeInsets.only(top: 14),
-                                    child: _buildErrorBanner(_error!),
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                          const SizedBox(height: 20),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 160),
-                            curve: Curves.easeOutCubic,
-                            alignment: Alignment.topCenter,
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 150),
-                              switchInCurve: Curves.easeOutCubic,
-                              switchOutCurve: Curves.easeInCubic,
-                              transitionBuilder: (child, anim) {
-                                return FadeTransition(
-                                  opacity: anim,
-                                  child: SlideTransition(
-                                    position: Tween<Offset>(
-                                      begin: const Offset(0, 0.04),
-                                      end: Offset.zero,
-                                    ).animate(anim),
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              child: _activeTab == 0
-                                  ? _LoginForm(
-                                      key: const ValueKey('login-form'),
-                                      emailCtrl: _loginEmail,
-                                      passCtrl: _loginPass,
-                                      obscure: _obscure,
-                                      loading: _loading,
-                                      onToggleObscure: () =>
-                                          setState(() => _obscure = !_obscure),
-                                      onForgotPassword:
-                                          _showForgotPasswordDialog,
-                                      onSubmit: _doLogin,
-                                    )
-                                  : _RegisterForm(
-                                      key: const ValueKey('register-form'),
-                                      emailCtrl: _regEmail,
-                                      nameCtrl: _regName,
-                                      passCtrl: _regPass,
-                                      pass2Ctrl: _regPass2,
-                                      obscure: _obscure,
-                                      loading: _loading,
-                                      onToggleObscure: () =>
-                                          setState(() => _obscure = !_obscure),
-                                      onOpenVerificationPreview: () =>
-                                          _showEmailVerificationDialog(
-                                        initialEmail: _regEmail.text.trim(),
-                                      ),
-                                      onSubmit: _doRegister,
-                                    ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ),
               ),
@@ -440,60 +359,286 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     );
   }
 
-  Widget _buildHeader() {
+  Widget _buildDesktopBrandShowcase() {
     return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AnimatedBuilder(
-          animation: _pulseCtrl,
-          builder: (_, child) {
-            final glow = 0.28 + 0.20 * _pulseCtrl.value;
-            return Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+        Row(
+          children: [
+            _AnimatedWaveEmblem(pulseCtrl: _pulseCtrl, size: 54),
+            const SizedBox(width: 14),
+            const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'MusicMatch',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.9,
+                  ),
+                ),
+                Text(
+                  'OBSIDIAN WAVE',
+                  style: TextStyle(
+                    color: Color(0xFF00E5FF),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 2.2,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        Text(
+          'Твоя музыка, бесконечная волна и ИИ-плейлисты в одном месте',
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.88),
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+            height: 1.32,
+            letterSpacing: -0.3,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Слушай треки из VK Музыки, Spotify, SoundCloud и YouTube без ограничений — с синхронными текстами и умным подбором под настроение.',
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.56),
+            fontSize: 13.5,
+            height: 1.5,
+          ),
+        ),
+        const SizedBox(height: 24),
+        const _AuthFeatureRow(
+          icon: Icons.auto_awesome_rounded,
+          accent: Color(0xFF00E5FF),
+          title: 'ИИ-подбор плейлистов',
+          subtitle: 'Опиши вайб — получи готовую подборку за секунды',
+        ),
+        const SizedBox(height: 12),
+        const _AuthFeatureRow(
+          icon: Icons.lyrics_rounded,
+          accent: Color(0xFF7C4DFF),
+          title: 'Караоке-тексты и распознавание',
+          subtitle: 'Синхронные строки и ИИ-расшифровка вокала из аудио',
+        ),
+        const SizedBox(height: 12),
+        const _AuthFeatureRow(
+          icon: Icons.graphic_eq_rounded,
+          accent: Color(0xFF1ED760),
+          title: 'Бесконечная волна и радио',
+          subtitle: 'Подстраивается под твои жанры и любимые треки',
+        ),
+        const SizedBox(height: 24),
+        _ShowcaseMiniPlayerPreview(pulseCtrl: _pulseCtrl),
+      ],
+    );
+  }
+
+  Widget _buildAuthCard({
+    required String? forcedReason,
+    required bool isWide,
+    required bool showBrandInCard,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF131522),
+            Color(0xFF0C0D15),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.10),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.52),
+            blurRadius: 34,
+            offset: const Offset(0, 18),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Тонкая световая линия-акцент вверху карточки (Linear / Apple style)
+            Container(
+              height: 2.5,
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
                   colors: [
                     Color(0xFF7C4DFF),
                     Color(0xFF00E5FF),
                     Color(0xFF1ED760),
                   ],
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF00E5FF).withValues(alpha: glow),
-                    blurRadius: 24 + 8 * _pulseCtrl.value,
-                    spreadRadius: 1,
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.all(isWide ? 30 : 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildHeader(showBrand: showBrandInCard),
+                  if (forcedReason != null && forcedReason.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    _buildForcedReasonBanner(forcedReason),
+                  ],
+                  const SizedBox(height: 22),
+                  _buildSegmentedTabs(),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: _error != null
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 14),
+                            child: _ShakeErrorBanner(
+                              key: ValueKey(_error),
+                              message: _error!,
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                  const SizedBox(height: 20),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) {
+                        final isReg =
+                            child.key == const ValueKey('register-form');
+                        final beginOffset = isReg
+                            ? const Offset(0.06, 0)
+                            : const Offset(-0.06, 0);
+                        return FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: beginOffset,
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: _activeTab == 0
+                          ? _LoginForm(
+                              key: const ValueKey('login-form'),
+                              emailCtrl: _loginEmail,
+                              passCtrl: _loginPass,
+                              obscure: _obscure,
+                              loading: _loading,
+                              onToggleObscure: () =>
+                                  setState(() => _obscure = !_obscure),
+                              onForgotPassword: _showForgotPasswordDialog,
+                              onSubmit: _doLogin,
+                            )
+                          : _RegisterForm(
+                              key: const ValueKey('register-form'),
+                              emailCtrl: _regEmail,
+                              nameCtrl: _regName,
+                              passCtrl: _regPass,
+                              pass2Ctrl: _regPass2,
+                              obscure: _obscure,
+                              loading: _loading,
+                              onToggleObscure: () =>
+                                  setState(() => _obscure = !_obscure),
+                              onOpenVerificationPreview: () =>
+                                  _showEmailVerificationDialog(
+                                initialEmail: _regEmail.text.trim(),
+                              ),
+                              onSubmit: _doRegister,
+                            ),
+                    ),
                   ),
                 ],
               ),
-              child: child,
-            );
-          },
-          child: const Icon(
-            Icons.graphic_eq_rounded,
-            color: Colors.white,
-            size: 30,
-          ),
+            ),
+          ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildHeader({required bool showBrand}) {
+    if (!showBrand) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: Align(
+              key: ValueKey('title_$_activeTab'),
+              alignment: Alignment.centerLeft,
+              child: Text(
+                _activeTab == 0 ? 'С возвращением' : 'Добро пожаловать',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 23,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: Align(
+              key: ValueKey('sub_$_activeTab'),
+              alignment: Alignment.centerLeft,
+              child: Text(
+                _activeTab == 0
+                    ? 'Войдите, чтобы продолжить слушать любимые треки'
+                    : 'Создайте аккаунт за 30 секунд и настройте свой вкус',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.58),
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        _AnimatedWaveEmblem(pulseCtrl: _pulseCtrl, size: 58),
         const SizedBox(height: 14),
         const Text(
           'MusicMatch',
           style: TextStyle(
             color: Colors.white,
             fontSize: 25,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.6,
+            fontWeight: FontWeight.w900,
+            letterSpacing: -0.7,
           ),
         ),
         const SizedBox(height: 4),
         Text(
-          'Твой музыкальный пульс и люди рядом',
+          'Твоя музыка, волна и ИИ-плейлисты',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.62),
+            color: Colors.white.withValues(alpha: 0.60),
             fontSize: 13,
           ),
         ),
@@ -554,8 +699,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutBack,
                 left: _activeTab == 0 ? 0 : pillWidth,
                 top: 0,
                 bottom: 0,
@@ -566,13 +711,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       colors: [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
                     ),
                     borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF7C4DFF).withValues(alpha: 0.35),
-                        blurRadius: 12,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
                   ),
                 ),
               ),
@@ -600,36 +738,294 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       ),
     );
   }
+}
 
-  Widget _buildErrorBanner(String message) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFF4D6D).withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(
-          color: const Color(0xFFFF4D6D).withValues(alpha: 0.38),
-        ),
-      ),
-      child: Row(
+class _AnimatedWaveEmblem extends StatelessWidget {
+  final AnimationController pulseCtrl;
+  final double size;
+
+  const _AnimatedWaveEmblem({
+    required this.pulseCtrl,
+    this.size = 58,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size + 14,
+      height: size + 14,
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          const Icon(
-            Icons.error_outline_rounded,
-            color: Color(0xFFFF6B8B),
-            size: 18,
+          AnimatedBuilder(
+            animation: pulseCtrl,
+            builder: (_, __) {
+              final t = Curves.easeInOut.transform(pulseCtrl.value);
+              return Transform.scale(
+                scale: 1.0 + t * 0.16,
+                child: Opacity(
+                  opacity: (0.42 - t * 0.28).clamp(0.0, 1.0),
+                  child: Container(
+                    width: size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF00E5FF),
+                        width: 1.4,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(
-                color: Color(0xFFFFB3C1),
-                fontSize: 12.5,
-                height: 1.35,
+          Container(
+            width: size,
+            height: size,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF7C4DFF),
+                  Color(0xFF00D4FF),
+                  Color(0xFF1ED760),
+                ],
               ),
+            ),
+            child: Icon(
+              Icons.graphic_eq_rounded,
+              color: Colors.white,
+              size: size * 0.50,
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AuthFeatureRow extends StatelessWidget {
+  final IconData icon;
+  final Color accent;
+  final String title;
+  final String subtitle;
+
+  const _AuthFeatureRow({
+    required this.icon,
+    required this.accent,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: accent.withValues(alpha: 0.30)),
+          ),
+          child: Icon(icon, color: accent, size: 19),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.54),
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ShowcaseMiniPlayerPreview extends StatelessWidget {
+  final AnimationController pulseCtrl;
+
+  const _ShowcaseMiniPlayerPreview({required this.pulseCtrl});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111320).withValues(alpha: 0.90),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(11),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFFF2E63), Color(0xFF7C4DFF)],
+              ),
+            ),
+            child: const Icon(
+              Icons.music_note_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Ночной эфир · Моя Волна',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Бесконечный поток под твой вкус',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.52),
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Лёгкий 4-полосный живой эквалайзер (только Transform.scaleY)
+          AnimatedBuilder(
+            animation: pulseCtrl,
+            builder: (_, __) {
+              final phase = pulseCtrl.value * math.pi * 2;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: List.generate(4, (i) {
+                  final h = 0.35 + 0.65 * ((math.sin(phase + i * 1.1) + 1) / 2);
+                  return Container(
+                    width: 3,
+                    height: 18,
+                    margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                    alignment: Alignment.bottomCenter,
+                    child: Transform.scale(
+                      scaleY: h,
+                      alignment: Alignment.bottomCenter,
+                      child: Container(
+                        width: 3,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: i.isEven
+                              ? const Color(0xFF00E5FF)
+                              : const Color(0xFF7C4DFF),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShakeErrorBanner extends StatefulWidget {
+  final String message;
+
+  const _ShakeErrorBanner({super.key, required this.message});
+
+  @override
+  State<_ShakeErrorBanner> createState() => _ShakeErrorBannerState();
+}
+
+class _ShakeErrorBannerState extends State<_ShakeErrorBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shakeCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _shakeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _shakeCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _shakeCtrl,
+      builder: (_, child) {
+        final dx = math.sin(_shakeCtrl.value * math.pi * 4) *
+            (1.0 - _shakeCtrl.value) *
+            7.0;
+        return Transform.translate(offset: Offset(dx, 0), child: child);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFF4D6D).withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(
+            color: const Color(0xFFFF4D6D).withValues(alpha: 0.38),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.error_outline_rounded,
+              color: Color(0xFFFF6B8B),
+              size: 18,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                widget.message,
+                style: const TextStyle(
+                  color: Color(0xFFFFB3C1),
+                  fontSize: 12.5,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -813,14 +1209,85 @@ class _RegisterForm extends StatelessWidget {
             ),
           ),
         ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: passCtrl,
+          builder: (_, val, __) {
+            final p = val.text;
+            if (p.isEmpty) return const SizedBox.shrink();
+            var score = 0;
+            if (p.length >= 6) score++;
+            if (p.length >= 10) score++;
+            if (RegExp(r'[A-ZА-Я]').hasMatch(p) &&
+                RegExp(r'[a-zа-я]').hasMatch(p)) {
+              score++;
+            }
+            if (RegExp(r'[0-9!@#\$%^&*(),.?":{}|<>_\-]').hasMatch(p)) score++;
+            score = score.clamp(1, 4);
+            final (color, label) = switch (score) {
+              1 => (const Color(0xFFFF4D6D), 'Слабый пароль'),
+              2 => (const Color(0xFFFFB74D), 'Средний пароль'),
+              3 => (const Color(0xFF00E5FF), 'Надёжный пароль'),
+              _ => (const Color(0xFF1ED760), 'Отличный пароль'),
+            };
+            return Padding(
+              padding: const EdgeInsets.only(top: 8, left: 2, right: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: List.generate(4, (i) {
+                      final active = i < score;
+                      return Expanded(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          height: 3.5,
+                          margin: EdgeInsets.only(right: i < 3 ? 5 : 0),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? color
+                                : Colors.white.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
         const SizedBox(height: 11),
-        _AuthTextField(
-          controller: pass2Ctrl,
-          hintText: 'Повторите пароль',
-          icon: Icons.verified_user_outlined,
-          obscureText: obscure,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => onSubmit(),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: pass2Ctrl,
+          builder: (_, val2, __) {
+            final matched =
+                val2.text.isNotEmpty && val2.text == passCtrl.text;
+            return _AuthTextField(
+              controller: pass2Ctrl,
+              hintText: 'Повторите пароль',
+              icon: Icons.verified_user_outlined,
+              obscureText: obscure,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => onSubmit(),
+              suffixIcon: matched
+                  ? const Icon(
+                      Icons.check_circle_rounded,
+                      color: Color(0xFF1ED760),
+                      size: 19,
+                    )
+                  : null,
+            );
+          },
         ),
         const SizedBox(height: 16),
         _PrimaryAuthButton(
