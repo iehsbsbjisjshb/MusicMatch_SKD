@@ -141,91 +141,69 @@ class LiquidBackground extends StatelessWidget {
                   child: Container(
                     decoration: const BoxDecoration(
                       gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
                         colors: [
-                          Color(0xFF090714),
-                          Color(0xFF0C0A19),
-                          Color(0xFF080710),
+                          Color(0xFF0C0D14),
+                          Color(0xFF09090D),
+                          Color(0xFF07070A),
                         ],
                       ),
                     ),
                   ),
                 ),
 
-                // 2. Верхняя фиолетовая «жидкая» сфера свечения
+                // 2. Деликатное верхнее свечение Obsidian Velvet
                 Positioned(
-                  top: -100,
-                  right: -80,
+                  top: -130,
+                  right: -110,
                   child: IgnorePointer(
                     child: Container(
-                      width: 380,
-                      height: 380,
+                      width: 440,
+                      height: 440,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: RadialGradient(
                           colors: [
-                            const Color(0xFF7C4DFF).withOpacity(0.22),
-                            const Color(0xFF651FFF).withOpacity(0.10),
+                            const Color(0xFF7C4DFF).withValues(alpha: 0.11),
+                            const Color(0xFF4F46E5).withValues(alpha: 0.04),
                             Colors.transparent,
                           ],
-                          stops: const [0.0, 0.45, 1.0],
+                          stops: const [0.0, 0.48, 1.0],
                         ),
                       ),
                     ),
                   ),
                 ),
 
-                // 3. Левая нижняя бирюзово-циановая сфера свечения
+                // 3. Мягкий нижний циановый блик
                 Positioned(
-                  bottom: 40,
-                  left: -120,
+                  bottom: 30,
+                  left: -130,
                   child: IgnorePointer(
                     child: Container(
                       width: 420,
-              height: 420,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFF00E5FF).withOpacity(0.14),
-                    const Color(0xFF00B0FF).withOpacity(0.06),
-                    Colors.transparent,
-                  ],
-                  stops: const [0.0, 0.5, 1.0],
+                      height: 420,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            const Color(0xFF00E5FF).withValues(alpha: 0.065),
+                            const Color(0xFF0EA5E9).withValues(alpha: 0.025),
+                            Colors.transparent,
+                          ],
+                          stops: const [0.0, 0.52, 1.0],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
-        ),
-
-        // 4. Центральная акцентная сфера цвета мадженты
-        Positioned(
-          top: 260,
-          left: 60,
-          child: IgnorePointer(
-            child: Container(
-              width: 280,
-              height: 280,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFFE040FB).withOpacity(0.10),
-                    Colors.transparent,
-                  ],
-                  stops: const [0.0, 0.8],
-                ),
-              ),
-            ),
-          ),
-        ),
               ],
             ),
           ),
         ),
 
-        // 5. Контент поверх жидкого фона
+        // 4. Контент поверх фона
         child,
       ],
     );

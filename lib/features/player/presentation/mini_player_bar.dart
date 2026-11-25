@@ -56,10 +56,10 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
             height: isWide ? 66 : 62,
             borderRadius: 20,
             blur: 22,
-            opacity: 0.86,
-            tintColor: const Color(0xFF141226),
+            opacity: 0.92,
+            tintColor: const Color(0xFF101118),
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.14),
+              color: Colors.white.withValues(alpha: 0.09),
               width: 1,
             ),
             shadows: [
@@ -374,10 +374,10 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
       height: 78,
       width: double.infinity,
       decoration: BoxDecoration(
-        color: const Color(0xFF100E1F).withValues(alpha: 0.96),
+        color: const Color(0xFF0B0C11).withValues(alpha: 0.98),
         border: Border(
           top: BorderSide(
-            color: Colors.white.withValues(alpha: 0.08),
+            color: Colors.white.withValues(alpha: 0.07),
             width: 1,
           ),
         ),

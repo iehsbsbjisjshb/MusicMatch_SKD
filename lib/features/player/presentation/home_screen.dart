@@ -22,6 +22,7 @@ import 'liked_tracks_provider.dart';
 import 'player_provider.dart';
 import 'search_history_provider.dart';
 import 'track_actions_sheet.dart';
+import 'widgets/home_wave_hero.dart';
 import 'widgets/search_filter_sheet.dart';
 import 'widgets/search_history_section.dart';
 
@@ -172,6 +173,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           genres: prefs.genres,
           artists: prefs.artists,
         );
+  }
+
+  Future<void> _startWave() async {
+    try {
+      final forYou = await _forYouFuture;
+      if (forYou.isNotEmpty) {
+        ref.read(playerProvider.notifier).playShuffled(forYou);
+        return;
+      }
+      final trending = await _trendingFuture;
+      if (trending.isNotEmpty) {
+        ref.read(playerProvider.notifier).playShuffled(trending);
+      }
+    } catch (_) {}
   }
 
   Future<void> _openPreferencesEditor() async {
@@ -455,20 +470,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             // Заголовок и встроенная строка поиска музыки
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Что слушаем сегодня?',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 21,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(
@@ -476,14 +481,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             height: 46,
                             child: TextField(
                               controller: _searchCtrl,
-                              style: const TextStyle(color: Colors.white, fontSize: 13),
+                              style: const TextStyle(color: Colors.white, fontSize: 13.5),
                               textInputAction: TextInputAction.search,
                               onSubmitted: _runSearch,
                               onChanged: (_) => setState(() {}),
                               decoration: InputDecoration(
-                                hintText: 'Поиск треков или ссылка VK Музыки...',
+                                hintText: 'Поиск треков, артистов или ссылки VK...',
                                 hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
-                                prefixIcon: const Icon(Icons.search, size: 19, color: Colors.white54),
+                                prefixIcon: const Icon(Icons.search_rounded, size: 19, color: Colors.white54),
                                 suffixIcon: _searchLoading
                                     ? const Padding(
                                         padding: EdgeInsets.all(11),
@@ -502,15 +507,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                         : null,
                                 filled: true,
                                 isDense: true,
-                                fillColor: Colors.white.withValues(alpha: 0.08),
+                                fillColor: const Color(0xFF11121A),
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                                 border: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(14),
-                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
                                 ),
                                 enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(14),
-                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
                                 ),
                                 focusedBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(14),
@@ -529,13 +534,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               width: 46,
                               decoration: BoxDecoration(
                                 color: _filters.activeCount > 0
-                                    ? const Color(0xFF7C4DFF).withValues(alpha: 0.3)
-                                    : Colors.white.withValues(alpha: 0.08),
+                                    ? const Color(0xFF7C4DFF).withValues(alpha: 0.25)
+                                    : const Color(0xFF11121A),
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
                                   color: _filters.activeCount > 0
                                       ? const Color(0xFF00E5FF)
-                                      : Colors.white.withValues(alpha: 0.14),
+                                      : Colors.white.withValues(alpha: 0.08),
                                 ),
                               ),
                               child: IconButton(
@@ -589,6 +594,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           AppToast.show(context, 'История поиска очищена');
                         },
                       ),
+                    if (!_isSearchMode) ...[
+                      const SizedBox(height: 14),
+                      HomeWaveHeroSection(
+                        onStartWave: _startWave,
+                        onMoodTap: (q) {
+                          _searchCtrl.text = q;
+                          _runSearch(q);
+                        },
+                        onOpenLiked: () => _onSourceChanged('liked'),
+                        onOpenTastes: _openPreferencesEditor,
+                      ),
+                    ],
                   ],
                 ),
               ),

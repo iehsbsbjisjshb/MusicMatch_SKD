@@ -3,14 +3,14 @@ import 'package:flutter/material.dart';
 class AppTheme {
   AppTheme._();
 
-  static const _primaryColor = Color(0xFF7C4DFF); // Фиолетовый акцент
-  static const _secondaryColor = Color(0xFF00E5FF); // Неоновый циан
-  static const _surfaceDark = Color(0xFF131122);
+  static const _primaryColor = Color(0xFF7C4DFF); // Фирменный фиолетовый акцент
+  static const _secondaryColor = Color(0xFF00E5FF); // Циановый акцент
+  static const _surfaceDark = Color(0xFF111218);
 
-  static const glassBorderColor = Color(0x28FFFFFF); // Тонкая полупрозрачная грань
-  static const glassSurfaceColor = Color(0x66151328); // 40% матовая подложка
-  static const glassAccentGlow = Color(0x407C4DFF);
-  static const glassHighlight = Color(0x1AFFFFFF);
+  static const glassBorderColor = Color(0x16FFFFFF); // Деликатная 1px грань Obsidian
+  static const glassSurfaceColor = Color(0xCC111218); // Чистая обсидиановая поверхность
+  static const glassAccentGlow = Color(0x337C4DFF);
+  static const glassHighlight = Color(0x12FFFFFF);
 
   static final ThemeData dark = ThemeData(
     useMaterial3: true,

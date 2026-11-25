@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/screens/music_preferences_screen.dart';
 import '../../features/player/presentation/mini_player_bar.dart';
 import '../../features/player/presentation/player_keyboard_handler.dart';
+import '../../features/playlists/presentation/playlists_provider.dart';
+import '../../features/playlists/presentation/widgets/ai_playlist_sheet.dart';
 import '../services/app_update_service.dart';
 import '../services/music_preferences_service.dart';
 import 'home_launch_gate.dart';
@@ -70,7 +72,7 @@ class MainScaffold extends ConsumerWidget {
 
     return PlayerKeyboardHandler(
       child: Scaffold(
-        backgroundColor: const Color(0xFF080712),
+        backgroundColor: const Color(0xFF09090D),
         body: Stack(
           fit: StackFit.expand,
           children: [
@@ -130,10 +132,15 @@ class MainScaffold extends ConsumerWidget {
                                           ),
                                           child: LiquidGlassContainer(
                                             height: 64,
-                                            borderRadius: 26,
-                                            blur: 24,
-                                            opacity: 0.88,
-                                            tintColor: const Color(0xFF131124),
+                                            borderRadius: 24,
+                                            blur: 22,
+                                            opacity: 0.92,
+                                            tintColor: const Color(0xFF101118),
+                                            border: Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.09),
+                                              width: 1,
+                                            ),
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 6,
                                               vertical: 5,
@@ -211,7 +218,7 @@ class MainScaffold extends ConsumerWidget {
   }
 }
 
-class _DesktopSidebar extends StatelessWidget {
+class _DesktopSidebar extends ConsumerWidget {
   final int currentIndex;
   final ValueChanged<int> onNavigate;
 
@@ -221,14 +228,15 @@ class _DesktopSidebar extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final playlists = ref.watch(playlistsProvider.select((s) => s.playlists));
     return Container(
-      width: 228,
+      width: 240,
       decoration: BoxDecoration(
-        color: const Color(0xFF0E0C1D).withValues(alpha: 0.90),
+        color: const Color(0xFF0B0C11).withValues(alpha: 0.96),
         border: Border(
           right: BorderSide(
-            color: Colors.white.withValues(alpha: 0.08),
+            color: Colors.white.withValues(alpha: 0.07),
             width: 1,
           ),
         ),
@@ -341,7 +349,118 @@ class _DesktopSidebar extends StatelessWidget {
                 onTap: () => onNavigate(3),
               ),
 
-              const Spacer(),
+              const SizedBox(height: 16),
+
+              // Быстрый запуск ИИ-подбора плейлиста прямо из сайдбара
+              Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  onTap: () => showAiPlaylistGeneratorSheet(context),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          const Color(0xFF7C4DFF).withValues(alpha: 0.22),
+                          const Color(0xFF00E5FF).withValues(alpha: 0.12),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFF00E5FF).withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 17,
+                          color: Color(0xFF00E5FF),
+                        ),
+                        SizedBox(width: 9),
+                        Expanded(
+                          child: Text(
+                            'ИИ-плейлист',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              if (playlists.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Padding(
+                  padding: const EdgeInsets.only(left: 10, bottom: 6),
+                  child: Text(
+                    'ПЛЕЙЛИСТЫ (${playlists.length})',
+                    style: const TextStyle(
+                      color: Colors.white38,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: EdgeInsets.zero,
+                    itemCount: playlists.length > 8 ? 8 : playlists.length,
+                    itemBuilder: (ctx, i) {
+                      final pl = playlists[i];
+                      return InkWell(
+                        onTap: () => onNavigate(1),
+                        borderRadius: BorderRadius.circular(10),
+                        hoverColor: Colors.white.withValues(alpha: 0.05),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(0xFF7C4DFF),
+                                ),
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Text(
+                                  pl.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ] else
+                const Spacer(),
 
               // Подсказка горячих клавиш для десктопа
               Container(

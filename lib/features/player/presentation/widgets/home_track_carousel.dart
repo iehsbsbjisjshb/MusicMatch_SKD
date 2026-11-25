@@ -316,16 +316,17 @@ class _TrackTile extends ConsumerWidget {
         ref.watch(playerProvider.select((s) => s.isPlaying));
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        hoverColor: Colors.white.withValues(alpha: 0.05),
         tileColor: isCurrentTrack
-            ? const Color(0xFF7C4DFF).withValues(alpha: 0.16)
-            : Colors.white.withValues(alpha: 0.02),
+            ? const Color(0xFF7C4DFF).withValues(alpha: 0.14)
+            : Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: isCurrentTrack
-              ? BorderSide(color: const Color(0xFF7C4DFF).withValues(alpha: 0.40))
+              ? BorderSide(color: const Color(0xFF7C4DFF).withValues(alpha: 0.36))
               : BorderSide.none,
         ),
         leading: ClipRRect(
