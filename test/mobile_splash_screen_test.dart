@@ -43,8 +43,8 @@ void main() {
     expect(find.text('MusicMatch'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Complete 2.2s animation -> morphing dot transitions to /login?mode=register
-    await tester.pump(const Duration(milliseconds: 1400));
+    // Complete 2.4s animation -> morphing dot transitions to /login?mode=register
+    await tester.pump(const Duration(milliseconds: 1700));
     await tester.pumpAndSettle();
 
     expect(navigatedTo, '/login?mode=register');
