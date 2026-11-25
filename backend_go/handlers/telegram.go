@@ -94,6 +94,10 @@ func InitTelegramBot(ctx context.Context) {
 
 	tgMu.Lock()
 	tgBotToken = token
+	if customAPI := strings.TrimSpace(os.Getenv("TELEGRAM_API_BASE_URL")); customAPI != "" {
+		tgAPIBaseURL = strings.TrimRight(customAPI, "/")
+		log.Printf("[Telegram] Используется кастомный Bot API: %s (лимит до %d МБ)", tgAPIBaseURL, maxTelegramUploadBytes()/(1024*1024))
+	}
 	tgMu.Unlock()
 
 	go func() {
@@ -163,6 +167,7 @@ func registerTelegramCommands(ctx context.Context, token string) {
 			{"command": "likes", "description": "Мои любимые треки"},
 			{"command": "anime", "description": "Подборка аниме-опенингов"},
 			{"command": "search", "description": "Найти и скачать трек"},
+			{"command": "yt", "description": "Скачать видео или аудио с YouTube"},
 			{"command": "status", "description": "Статус профиля и базы треков"},
 			{"command": "help", "description": "Справка по официальному боту"},
 			{"command": "unlink", "description": "Отвязать аккаунт MusicMatch"},
@@ -235,7 +240,8 @@ func pollTelegramUpdates(ctx context.Context, token string) {
 					ID      string `json:"id"`
 					Data    string `json:"data"`
 					Message *struct {
-						Chat struct {
+						MessageID int64 `json:"message_id"`
+						Chat      struct {
 							ID int64 `json:"id"`
 						} `json:"chat"`
 					} `json:"message"`
@@ -291,6 +297,25 @@ func pollTelegramUpdates(ctx context.Context, token string) {
 							}
 							answerTelegramCallbackQuery(token, cb.ID, msgText)
 							go runTelegramPlaylistSession(ctx, token, sessID, mode)
+						} else {
+							answerTelegramCallbackQuery(token, cb.ID, "")
+						}
+					case strings.HasPrefix(cb.Data, "ytmode:"):
+						sessID := strings.TrimSpace(strings.TrimPrefix(cb.Data, "ytmode:"))
+						toast := toggleTelegramYouTubeMode(token, chatID, cb.Message.MessageID, sessID)
+						answerTelegramCallbackQuery(token, cb.ID, toast)
+					case strings.HasPrefix(cb.Data, "ytdl:"):
+						rest := strings.TrimPrefix(cb.Data, "ytdl:")
+						parts := strings.SplitN(rest, ":", 2)
+						if len(parts) == 2 {
+							sessID := strings.TrimSpace(parts[0])
+							choice := strings.TrimSpace(parts[1])
+							toast := "⏳ Загружаю видео..."
+							if choice == "audio" {
+								toast = "⏳ Загружаю аудио..."
+							}
+							answerTelegramCallbackQuery(token, cb.ID, toast)
+							go runTelegramYouTubeDownload(ctx, token, chatID, cb.Message.MessageID, sessID, choice)
 						} else {
 							answerTelegramCallbackQuery(token, cb.ID, "")
 						}
@@ -412,11 +437,30 @@ func handleTelegramMessage(ctx context.Context, token string, chatID int64, tgUs
 				"• /likes — ваши любимые треки\n"+
 				"• /anime — подборка аниме-опенингов\n"+
 				"• /search <i>название</i> — поиск и загрузка трека\n"+
+				"• /yt <i>ссылка</i> — скачать видео (360p–1080p) или аудио с YouTube\n"+
 				"• /status — статус аккаунта и базы треков\n"+
 				"• /unlink — отвязать аккаунт\n\n"+
-				"<i>Совет: можно просто написать название песни или исполнителя без команд.</i>",
+				"<i>Совет: можно просто отправить ссылку на YouTube или написать название песни без команд.</i>",
 			openAppMarkup,
 		)
+
+	case strings.HasPrefix(text, "/yt"):
+		arg := strings.TrimSpace(strings.TrimPrefix(text, "/yt"))
+		if strings.HasPrefix(arg, "@") {
+			if idx := strings.IndexByte(arg, ' '); idx != -1 {
+				arg = strings.TrimSpace(arg[idx+1:])
+			} else {
+				arg = ""
+			}
+		}
+		if vid, canonicalURL, ok := extractYouTubeURLFromText(arg); ok {
+			go handleTelegramYouTubeURL(ctx, token, chatID, vid, canonicalURL)
+		} else {
+			sendTelegramHTMLMessage(token, chatID,
+				"📺 Отправьте ссылку на видео или Shorts с YouTube.\nНапример:\n<code>/yt https://youtu.be/dQw4w9WgXcQ</code>\n\n<i>Или просто вставьте ссылку в чат без команды.</i>",
+				nil,
+			)
+		}
 
 	case strings.HasPrefix(text, "/search"):
 		query := strings.TrimSpace(strings.TrimPrefix(text, "/search"))
@@ -435,7 +479,11 @@ func handleTelegramMessage(ctx context.Context, token string, chatID int64, tgUs
 
 	default:
 		if strings.HasPrefix(text, "/") {
-			sendTelegramMessage(token, chatID, "Неизвестная команда. Используйте /help или просто напишите название трека.", nil)
+			sendTelegramMessage(token, chatID, "Неизвестная команда. Используйте /help, отправьте ссылку на YouTube или напишите название трека.", nil)
+			return
+		}
+		if vid, canonicalURL, ok := extractYouTubeURLFromText(text); ok {
+			go handleTelegramYouTubeURL(ctx, token, chatID, vid, canonicalURL)
 			return
 		}
 		if len([]rune(text)) >= 2 && len([]rune(text)) <= 100 {

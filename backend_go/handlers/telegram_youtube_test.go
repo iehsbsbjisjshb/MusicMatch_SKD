@@ -1,0 +1,182 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestExtractYouTubeURLFromText(t *testing.T) {
+	cases := []struct {
+		name      string
+		input     string
+		wantID    string
+		wantMatch bool
+	}{
+		{"standard watch", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", "dQw4w9WgXcQ", true},
+		{"short link", "https://youtu.be/dQw4w9WgXcQ?si=abc123", "dQw4w9WgXcQ", true},
+		{"shorts", "https://youtube.com/shorts/AbCdEf12345?feature=share", "AbCdEf12345", true},
+		{"mobile watch", "https://m.youtube.com/watch?v=XyZ_12-3456", "XyZ_12-3456", true},
+		{"music youtube", "https://music.youtube.com/watch?v=1234567890a", "1234567890a", true},
+		{"embedded in sentence", "скачай это пожалуйста https://youtu.be/dQw4w9WgXcQ!", "dQw4w9WgXcQ", true},
+		{"plain search query", "The Weeknd Blinding Lights", "", false},
+		{"non youtube url", "https://soundcloud.com/artist/track", "", false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotID, gotURL, ok := extractYouTubeURLFromText(tc.input)
+			if ok != tc.wantMatch {
+				t.Fatalf("ok=%v, want %v (id=%q url=%q)", ok, tc.wantMatch, gotID, gotURL)
+			}
+			if ok {
+				if gotID != tc.wantID {
+					t.Fatalf("videoID=%q, want %q", gotID, tc.wantID)
+				}
+				wantURL := "https://www.youtube.com/watch?v=" + tc.wantID
+				if gotURL != wantURL {
+					t.Fatalf("canonicalURL=%q, want %q", gotURL, wantURL)
+				}
+			}
+		})
+	}
+}
+
+func TestParseYouTubeQualitiesAndMarkup(t *testing.T) {
+	info := &ytDLPProbeJSON{
+		ID:       "dQw4w9WgXcQ",
+		Title:    "Test Clip",
+		Uploader: "Test Channel",
+		Duration: 200,
+		Formats: []ytDLPFormatInfo{
+			{FormatID: "140", Ext: "m4a", VCodec: "none", ACodec: "mp4a", Filesize: 4 * 1024 * 1024},
+			{FormatID: "18", Ext: "mp4", VCodec: "avc1", ACodec: "mp4a", Height: 360, Filesize: 12 * 1024 * 1024},
+			{FormatID: "136", Ext: "mp4", VCodec: "avc1", ACodec: "none", Height: 720, Filesize: 30 * 1024 * 1024},
+			{FormatID: "137", Ext: "mp4", VCodec: "avc1", ACodec: "none", Height: 1080, Filesize: 60 * 1024 * 1024},
+		},
+	}
+
+	audioEst, qualities := parseYouTubeQualities(info)
+	if audioEst != 4*1024*1024 {
+		t.Fatalf("expected audioEst 4MB, got %d", audioEst)
+	}
+	if len(qualities) != 3 {
+		t.Fatalf("expected 3 qualities (360/720/1080), got %+v", qualities)
+	}
+	// 720p video-only (30MB) + best audio (4MB) = 34MB
+	if qualities[1].Height != 720 || qualities[1].EstBytes != 34*1024*1024 {
+		t.Fatalf("unexpected 720p estimate: %+v", qualities[1])
+	}
+	// 1080p video-only (60MB) + best audio (4MB) = 64MB (> 49MB default limit)
+	if qualities[2].Height != 1080 || qualities[2].EstBytes != 64*1024*1024 {
+		t.Fatalf("unexpected 1080p estimate: %+v", qualities[2])
+	}
+
+	sess := &tgYouTubeSession{
+		ID:            "abc123",
+		Title:         "Test Clip",
+		Uploader:      "Test Channel",
+		Duration:      200,
+		AudioEstBytes: audioEst,
+		Qualities:     qualities,
+		AsDocument:    false,
+		CreatedAt:     time.Now(),
+	}
+
+	markup := buildYouTubePickerMarkup(sess)
+	raw, _ := json.Marshal(markup)
+	s := string(raw)
+	if !strings.Contains(s, "ytdl:abc123:audio") || !strings.Contains(s, "ytdl:abc123:720") || !strings.Contains(s, "ytmode:abc123") {
+		t.Fatalf("missing expected callback buttons in markup: %s", s)
+	}
+	if !strings.Contains(s, "⚠️") {
+		t.Fatalf("expected warning marker for >49MB 1080p button, got: %s", s)
+	}
+}
+
+func TestMaxTelegramUploadBytesCustomAPI(t *testing.T) {
+	tgMu.Lock()
+	orig := tgAPIBaseURL
+	tgAPIBaseURL = "https://api.telegram.org"
+	tgMu.Unlock()
+	defer func() {
+		tgMu.Lock()
+		tgAPIBaseURL = orig
+		tgMu.Unlock()
+	}()
+
+	if got := maxTelegramUploadBytes(); got != tgDefaultUploadLimitBytes {
+		t.Fatalf("expected default 49MB limit, got %d", got)
+	}
+
+	tgMu.Lock()
+	tgAPIBaseURL = "http://127.0.0.1:8081"
+	tgMu.Unlock()
+
+	if got := maxTelegramUploadBytes(); got != tgLocalAPIUploadLimit {
+		t.Fatalf("expected local API 1950MB limit, got %d", got)
+	}
+}
+
+func TestSendTelegramVideoAndDocumentStreaming(t *testing.T) {
+	var lastMethod string
+	var lastSupportsStreaming string
+	var lastFileField string
+	var lastFileData []byte
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastMethod = filepath.Base(r.URL.Path)
+		if err := r.ParseMultipartForm(10 << 20); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		lastSupportsStreaming = r.FormValue("supports_streaming")
+		for _, field := range []string{"video", "document"} {
+			if f, _, err := r.FormFile(field); err == nil {
+				lastFileField = field
+				lastFileData, _ = io.ReadAll(f)
+				f.Close()
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	tgMu.Lock()
+	origBase := tgAPIBaseURL
+	tgAPIBaseURL = srv.URL
+	tgMu.Unlock()
+	defer func() {
+		tgMu.Lock()
+		tgAPIBaseURL = origBase
+		tgMu.Unlock()
+	}()
+
+	tmpFile := filepath.Join(t.TempDir(), "sample.mp4")
+	payload := []byte("fake-mp4-binary-payload")
+	if err := os.WriteFile(tmpFile, payload, 0644); err != nil {
+		t.Fatalf("write temp file: %v", err)
+	}
+
+	if err := sendTelegramVideoFileStreaming(context.Background(), "tok", 12345, tmpFile, "clip.mp4", 95, "<b>Clip</b>", []byte("jpg")); err != nil {
+		t.Fatalf("sendTelegramVideoFileStreaming failed: %v", err)
+	}
+	if lastMethod != "sendVideo" || lastFileField != "video" || lastSupportsStreaming != "true" || string(lastFileData) != string(payload) {
+		t.Fatalf("unexpected sendVideo capture: method=%q field=%q streaming=%q data=%q", lastMethod, lastFileField, lastSupportsStreaming, string(lastFileData))
+	}
+
+	if err := sendTelegramDocumentFileStreaming(context.Background(), "tok", 12345, tmpFile, "clip.mp4", "<b>Clip</b>", nil); err != nil {
+		t.Fatalf("sendTelegramDocumentFileStreaming failed: %v", err)
+	}
+	if lastMethod != "sendDocument" || lastFileField != "document" || lastSupportsStreaming != "" || string(lastFileData) != string(payload) {
+		t.Fatalf("unexpected sendDocument capture: method=%q field=%q streaming=%q data=%q", lastMethod, lastFileField, lastSupportsStreaming, string(lastFileData))
+	}
+}
