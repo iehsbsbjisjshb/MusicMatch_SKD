@@ -145,7 +145,7 @@ class LikedTracksNotifier extends StateNotifier<LikedTracksState> {
     final now = DateTime.now();
     final last = _lastToggleAt[key];
     if (_inFlightTracks.contains(key) ||
-        (last != null && now.difference(last) < const Duration(milliseconds: 500))) {
+        (last != null && now.difference(last) < const Duration(milliseconds: 200))) {
       return currentlyLiked;
     }
     _lastToggleAt[key] = now;
