@@ -14,6 +14,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -79,6 +81,20 @@ class MainActivity : AudioServiceActivity() {
                                 }
                             }
                         }.start()
+                    }
+
+                    "installApk" -> {
+                        val apkPath = call.argument<String>("path")
+                        if (apkPath.isNullOrEmpty()) {
+                            result.error("INVALID_ARGS", "Missing apk path", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val status = installApkFile(File(apkPath))
+                            result.success(status)
+                        } catch (e: Exception) {
+                            result.error("INSTALL_FAILED", e.message ?: "Ошибка установки APK", null)
+                        }
                     }
 
                     else -> result.notImplemented()
@@ -219,5 +235,32 @@ class MainActivity : AudioServiceActivity() {
             src.copyTo(dest, overwrite = true)
             return Pair(dest.absolutePath, null)
         }
+    }
+
+    private fun installApkFile(apkFile: File): String {
+        if (!apkFile.exists() || apkFile.length() < 1024 * 100) {
+            throw IllegalStateException("Файл обновления повреждён или не найден")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(permIntent)
+            return "needs_permission"
+        }
+
+        val apkUri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+        } else {
+            Uri.fromFile(apkFile)
+        }
+
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(installIntent)
+        return "launched"
     }
 }

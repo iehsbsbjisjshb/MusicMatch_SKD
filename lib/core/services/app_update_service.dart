@@ -8,14 +8,16 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api_config.dart';
 
 /// Текущая версия сборки (обновляйте при выпуске нового релиза).
-const String kAppVersion = '1.1.1';
+const String kAppVersion = '1.2.2';
 
 final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
@@ -126,10 +128,50 @@ class AppUpdateService {
     );
   }
 
+  static const _installerChannel = MethodChannel('musicmatch/downloads');
+
   Future<bool> openDownload(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return false;
     return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  /// Скачивает APK прямо в кэш приложения с прогрессом (без браузера!).
+  Future<String> downloadApkToCache({
+    required String url,
+    required String version,
+    CancelToken? cancelToken,
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final dir = await getTemporaryDirectory();
+    final safeVer = version.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+    final destPath = '${dir.path}/musicmatch_update_$safeVer.apk';
+    final downloadDio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 20),
+        receiveTimeout: const Duration(minutes: 5),
+        followRedirects: true,
+        maxRedirects: 8,
+      ),
+    );
+    await downloadDio.download(
+      url,
+      destPath,
+      cancelToken: cancelToken,
+      onReceiveProgress: onProgress,
+      deleteOnError: true,
+    );
+    return destPath;
+  }
+
+  /// Запускает нативный системный установщик Android для скачанного APK.
+  /// Возвращает `'launched'` или `'needs_permission'`.
+  Future<String> triggerNativeInstall(String apkPath) async {
+    final res = await _installerChannel.invokeMethod<String>(
+      'installApk',
+      {'path': apkPath},
+    );
+    return res ?? 'launched';
   }
 }
 
@@ -143,21 +185,141 @@ Future<void> showAppUpdateDialog(
     context: context,
     useRootNavigator: true,
     barrierDismissible: !info.isMandatory,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: const Color(0xFF171529),
+    builder: (ctx) => _AppUpdateDialog(service: service, info: info),
+  );
+}
+
+class _AppUpdateDialog extends StatefulWidget {
+  final AppUpdateService service;
+  final AppUpdateInfo info;
+
+  const _AppUpdateDialog({
+    required this.service,
+    required this.info,
+  });
+
+  @override
+  State<_AppUpdateDialog> createState() => _AppUpdateDialogState();
+}
+
+class _AppUpdateDialogState extends State<_AppUpdateDialog> {
+  bool _downloading = false;
+  double _progress = 0;
+  int _totalBytes = 0;
+  String? _downloadedApkPath;
+  String? _statusMessage;
+  String? _errorMessage;
+  CancelToken? _cancelToken;
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+
+  String _formatMb(int bytes) => (bytes / (1024 * 1024)).toStringAsFixed(1);
+
+  Future<void> _startInAppUpdate() async {
+    if (kIsWeb) {
+      await widget.service.openDownload(widget.info.downloadUrl);
+      if (mounted && !widget.info.isMandatory) Navigator.of(context).pop();
+      return;
+    }
+
+    // Если файл уже скачан (например, после выдачи разрешения), сразу открываем установщик
+    if (_downloadedApkPath != null) {
+      await _installDownloaded(_downloadedApkPath!);
+      return;
+    }
+
+    final token = CancelToken();
+    setState(() {
+      _cancelToken = token;
+      _downloading = true;
+      _progress = 0;
+      _totalBytes = 0;
+      _errorMessage = null;
+      _statusMessage = 'Подключаемся к серверу обновлений...';
+    });
+
+    try {
+      final path = await widget.service.downloadApkToCache(
+        url: widget.info.downloadUrl,
+        version: widget.info.latestVersion,
+        cancelToken: token,
+        onProgress: (received, total) {
+          if (!mounted) return;
+          setState(() {
+            _totalBytes = total;
+            _progress = total > 0 ? (received / total).clamp(0.0, 1.0) : 0;
+            _statusMessage = total > 0
+                ? 'Скачивание ${(_progress * 100).round()}% · ${_formatMb(received)} / ${_formatMb(total)} МБ'
+                : 'Скачивание · ${_formatMb(received)} МБ';
+          });
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _downloadedApkPath = path;
+        _progress = 1.0;
+        _statusMessage = 'Загрузка завершена, открываем установщик...';
+      });
+      await _installDownloaded(path);
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e) || !mounted) return;
+      setState(() {
+        _downloading = false;
+        _errorMessage =
+            'Не удалось скачать обновление. Проверьте интернет и попробуйте снова.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _errorMessage = 'Ошибка обновления: $e';
+      });
+    }
+  }
+
+  Future<void> _installDownloaded(String path) async {
+    try {
+      final status = await widget.service.triggerNativeInstall(path);
+      if (!mounted) return;
+      if (status == 'needs_permission') {
+        setState(() {
+          _statusMessage =
+              'Разрешите установку для MusicMatch в настройках Android и нажмите «Установить».';
+        });
+      } else if (!widget.info.isMandatory) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Не удалось открыть установщик: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = widget.info;
+    return AlertDialog(
+      backgroundColor: const Color(0xFF141624),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
       ),
       title: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(9),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
               ),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: const Icon(
               Icons.system_update_rounded,
@@ -206,7 +368,7 @@ Future<void> showAppUpdateDialog(
             ),
             const SizedBox(height: 6),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220),
+              constraints: const BoxConstraints(maxHeight: 190),
               child: SingleChildScrollView(
                 child: Text(
                   info.changelog,
@@ -223,17 +385,59 @@ Future<void> showAppUpdateDialog(
               'Доступна новая сборка MusicMatch с улучшениями и исправлениями.',
               style: TextStyle(color: Colors.white70, fontSize: 13),
             ),
+          if (_downloading || _statusMessage != null) ...[
+            const SizedBox(height: 16),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: _downloading && _totalBytes <= 0 ? null : _progress,
+                minHeight: 6,
+                backgroundColor: Colors.white.withValues(alpha: 0.10),
+                valueColor:
+                    const AlwaysStoppedAnimation<Color>(Color(0xFF00E5FF)),
+              ),
+            ),
+            if (_statusMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _statusMessage!,
+                style: const TextStyle(
+                  color: Color(0xFF8EF4FF),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ],
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _errorMessage!,
+              style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+            ),
+          ],
         ],
       ),
       actions: [
-        if (!info.isMandatory)
+        if (_downloading)
+          TextButton(
+            onPressed: () {
+              _cancelToken?.cancel();
+              setState(() {
+                _downloading = false;
+                _statusMessage = null;
+              });
+            },
+            child: const Text('Отмена', style: TextStyle(color: Colors.white60)),
+          )
+        else if (!info.isMandatory)
           TextButton(
             onPressed: () {
               if (Hive.isBoxOpen('user_prefs')) {
                 Hive.box('user_prefs')
                     .put('dismissed_update_version', info.latestVersion);
               }
-              Navigator.of(ctx).pop();
+              Navigator.of(context).pop();
             },
             child: const Text(
               'Позже',
@@ -242,21 +446,33 @@ Future<void> showAppUpdateDialog(
           ),
         FilledButton.icon(
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFF7C4DFF),
-            foregroundColor: Colors.white,
+            backgroundColor: _downloadedApkPath != null
+                ? const Color(0xFF1ED760)
+                : const Color(0xFF7C4DFF),
+            foregroundColor: _downloadedApkPath != null
+                ? const Color(0xFF06130B)
+                : Colors.white,
           ),
-          icon: const Icon(Icons.download_rounded, size: 18),
-          label: Text(kIsWeb ? 'Скачать APK' : 'Скачать и установить'),
-          onPressed: () async {
-            await service.openDownload(info.downloadUrl);
-            if (ctx.mounted && !info.isMandatory) {
-              Navigator.of(ctx).pop();
-            }
-          },
+          icon: Icon(
+            _downloadedApkPath != null
+                ? Icons.install_mobile_rounded
+                : Icons.download_rounded,
+            size: 18,
+          ),
+          label: Text(
+            kIsWeb
+                ? 'Скачать APK'
+                : _downloadedApkPath != null
+                    ? 'Установить'
+                    : _downloading
+                        ? '${(_progress * 100).round()}%'
+                        : 'Обновить сейчас',
+          ),
+          onPressed: _downloading ? null : _startInAppUpdate,
         ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 bool _startupUpdateCheckStarted = false;
