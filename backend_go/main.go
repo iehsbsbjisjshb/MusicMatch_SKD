@@ -199,6 +199,8 @@ func main() {
 	mux.HandleFunc("/music/recommendations", apiLimiter.Limit(handlers.MusicRecommendationsHandler))
 	mux.HandleFunc("/music/for-you", apiLimiter.Limit(handlers.MusicForYouHandler))
 	mux.HandleFunc("/music/lyrics", apiLimiter.Limit(handlers.MusicLyricsHandler))
+	mux.HandleFunc("/music/lyrics/submit", apiLimiter.Limit(handlers.MusicLyricsSubmitHandler))
+	mux.HandleFunc("/music/lyrics/transcribe", apiLimiter.Limit(handlers.MusicLyricsTranscribeHandler))
 	mux.HandleFunc("/music/radio", apiLimiter.Limit(handlers.MusicRadioHandler))
 	mux.HandleFunc("/music/preferences", apiLimiter.Limit(handlers.MusicPreferencesHandler))
 	mux.HandleFunc("/music/trending", apiLimiter.Limit(handlers.MusicTrendingHandler))
@@ -215,6 +217,10 @@ func main() {
 	// Центр обновлений и постоянная точка скачивания APK
 	mux.HandleFunc("/app/version", apiLimiter.Limit(handlers.AppVersionHandler))
 	mux.HandleFunc("/app/download/latest", apiLimiter.Limit(handlers.AppDownloadLatestHandler))
+
+	// Модерация пользовательских текстов песен владельцем
+	mux.HandleFunc("/admin/lyrics/pending", apiLimiter.Limit(handlers.AdminLyricsPendingHandler))
+	mux.HandleFunc("/admin/lyrics/review", apiLimiter.Limit(handlers.AdminLyricsReviewHandler))
 
 	// Админ-панель владельца (защищена JWT + ADMIN_USER_IDS / ADMIN_EMAILS / ADMIN_ACCESS_KEY из Railway)
 	mux.HandleFunc("/admin/me", apiLimiter.Limit(handlers.AdminMeHandler))

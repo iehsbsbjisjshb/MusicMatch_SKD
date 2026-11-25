@@ -1,8 +1,14 @@
 package handlers
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"musicmatch-backend/db"
 	"musicmatch-backend/models"
 )
 
@@ -131,5 +137,76 @@ func TestExtractAllArtistsAndPageTitleMatch(t *testing.T) {
 	wrongPage := `<html><head><title>Совершенно другая песня — Другой артист</title></head></html>`
 	if pageTitleMatchesTrack(wrongPage, "Nightcall", "Kavinsky") {
 		t.Error("expected unrelated page title to be rejected")
+	}
+}
+
+func TestTransliterationAndSQLiteLyricsStore(t *testing.T) {
+	if got := transliterateRuToLat("Кишлак"); got != "kishlak" {
+		t.Fatalf("transliterateRuToLat(Кишлак) = %q, want kishlak", got)
+	}
+	if got := transliterateLatToRu("kishlak"); got != "кишлак" {
+		t.Fatalf("transliterateLatToRu(kishlak) = %q, want кишлак", got)
+	}
+
+	dbPath := filepath.Join(t.TempDir(), "test_lyrics.db")
+	if err := db.InitDB(dbPath); err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+	defer db.DB.Close()
+
+	want := LyricsResponse{
+		Found:         true,
+		Synced:        true,
+		Lines:         []LyricsLine{{TimeMs: 1000, Text: "Hello world"}},
+		Plain:         "Hello world",
+		Source:        "lrclib",
+		MatchedTitle:  "Test",
+		MatchedArtist: "Artist",
+	}
+	saveLyricsToDB("artist|test", want)
+	got, ok := loadLyricsFromDB("artist|test")
+	if !ok || !got.Synced || len(got.Lines) != 1 || got.Lines[0].Text != "Hello world" {
+		t.Fatalf("loadLyricsFromDB mismatch: ok=%v got=%+v", ok, got)
+	}
+}
+
+func TestLyricsSubmitSpamAndPendingModeration(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "test_lyrics_sub.db")
+	if err := db.InitDB(dbPath); err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+	defer db.DB.Close()
+
+	t.Setenv("GEMINI_API_KEY", "") // Без ключа ИИ — должно уходить в pending на ручную модерацию
+	token, _ := createToken("u_lyrics_1", "user@test.local")
+
+	// 1. Спам со ссылкой -> rejected
+	spamBody := `{"title":"My Song","artist":"Artist","plain":"Купите подписку на https://spam.example.com\nСтрока два\nСтрока три\nСтрока четыре и ещё много текста для прохождения длины"}`
+	reqSpam := httptest.NewRequest(http.MethodPost, "/music/lyrics/submit", strings.NewReader(spamBody))
+	reqSpam.Header.Set("Authorization", "Bearer "+token)
+	recSpam := httptest.NewRecorder()
+	MusicLyricsSubmitHandler(recSpam, reqSpam)
+	if recSpam.Code != http.StatusOK {
+		t.Fatalf("expected 200 for spam verdict, got %d: %s", recSpam.Code, recSpam.Body.String())
+	}
+	var spamResp map[string]interface{}
+	_ = json.NewDecoder(recSpam.Body).Decode(&spamResp)
+	if spamResp["status"] != "rejected" {
+		t.Fatalf("expected spam to be rejected, got %+v", spamResp)
+	}
+
+	// 2. Нормальный текст без ИИ-ключа -> pending (очередь владельца)
+	goodBody := `{"title":"My Song","artist":"Artist","plain":"Первая строка красивой песни\nВторая строка красивой песни\nТретья строка красивой песни\nЧетвёртая строка красивой песни"}`
+	reqGood := httptest.NewRequest(http.MethodPost, "/music/lyrics/submit", strings.NewReader(goodBody))
+	reqGood.Header.Set("Authorization", "Bearer "+token)
+	recGood := httptest.NewRecorder()
+	MusicLyricsSubmitHandler(recGood, reqGood)
+	if recGood.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", recGood.Code, recGood.Body.String())
+	}
+	var goodResp map[string]interface{}
+	_ = json.NewDecoder(recGood.Body).Decode(&goodResp)
+	if goodResp["status"] != "pending" {
+		t.Fatalf("expected pending without GEMINI_API_KEY, got %+v", goodResp)
 	}
 }

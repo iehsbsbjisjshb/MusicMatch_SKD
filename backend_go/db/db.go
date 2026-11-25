@@ -198,6 +198,30 @@ func InitDB(dataSourceName string) error {
 		tracks_json TEXT NOT NULL,
 		expires_at INTEGER NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS lyrics_store (
+		cache_key TEXT PRIMARY KEY,
+		title TEXT NOT NULL DEFAULT '',
+		artist TEXT NOT NULL DEFAULT '',
+		synced INTEGER NOT NULL DEFAULT 0,
+		lines_json TEXT NOT NULL DEFAULT '[]',
+		plain TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT '',
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS lyrics_submissions (
+		id TEXT PRIMARY KEY,
+		cache_key TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT '',
+		artist TEXT NOT NULL DEFAULT '',
+		plain TEXT NOT NULL,
+		submitted_by TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'pending',
+		ai_verdict TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_lyrics_submissions_status ON lyrics_submissions(status, created_at DESC);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {

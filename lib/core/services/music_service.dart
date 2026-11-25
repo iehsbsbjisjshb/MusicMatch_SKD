@@ -502,6 +502,63 @@ class MusicService {
   }
 
   // -----------------------------------------------------------
+  // Отправить текст песни на ИИ/ручную модерацию
+  // -----------------------------------------------------------
+  Future<({String status, String reason})> submitLyrics({
+    required Track track,
+    required String plain,
+    required String token,
+  }) async {
+    final response = await _dio.post(
+      '/music/lyrics/submit',
+      data: {
+        'title': track.title,
+        'artist': track.artist,
+        'plain': plain,
+      },
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        receiveTimeout: const Duration(seconds: 15),
+      ),
+    );
+    final data = _parseMap(response.data);
+    return (
+      status: (data['status'] as String?) ?? 'pending',
+      reason: (data['reason'] as String?) ?? '',
+    );
+  }
+
+  // -----------------------------------------------------------
+  // ИИ-распознавание текста прямо по аудио трека (Gemini Audio)
+  // -----------------------------------------------------------
+  Future<TrackLyrics> transcribeLyricsFromAudio({
+    required Track track,
+    required String token,
+  }) async {
+    final response = await _dio.post(
+      '/music/lyrics/transcribe',
+      data: {
+        'video_id': track.youtubeId ?? track.id,
+        'title': track.title,
+        'artist': track.artist,
+      },
+      options: Options(
+        headers: {'Authorization': 'Bearer $token'},
+        receiveTimeout: const Duration(seconds: 40),
+      ),
+    );
+    final data = _parseMap(response.data);
+    final found = data['found'] == true;
+    final plain = (data['plain'] as String?) ?? '';
+    return TrackLyrics(
+      found: found && plain.isNotEmpty,
+      synced: false,
+      plain: plain,
+      source: (data['source'] as String?) ?? 'ai_audio',
+    );
+  }
+
+  // -----------------------------------------------------------
   // Похожие треки для «Радио по треку» / автопродолжения очереди
   // -----------------------------------------------------------
   Future<List<Track>> getRadioTracks(

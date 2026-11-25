@@ -362,9 +362,20 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 	}
 
 	// ========================================================
-	// ЭТАП 2 (Параллельно): Крупнейшие текстовые базы (Genius + Lyrics.ovh + Lyrist)
+	// ЭТАП 1.5: Повторный поиск в LRCLIB с транслитерацией (Кишлак ↔ Kishlak)
+	// ========================================================
+	if altTitle, altArtist, hasAlt := altScriptPair(title, primaryArtist); hasAlt {
+		if res, ok := queryLRCLIBSearch(ctx, client, ua, altArtist+" "+altTitle, altTitle, altArtist, durationSec); ok {
+			return res
+		}
+	}
+
+	// ========================================================
+	// ЭТАП 2 (Параллельно): Крупнейшие текстовые базы (Musixmatch + Genius + Lyrics.ovh + Lyrist)
 	// ========================================================
 	var (
+		mmRes     LyricsResponse
+		mmOk      bool
 		geniusRes LyricsResponse
 		geniusOk  bool
 		ovhRes    LyricsResponse
@@ -374,7 +385,17 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 		stage2W   sync.WaitGroup
 	)
 
-	stage2W.Add(3)
+	stage2W.Add(4)
+	go func() {
+		defer stage2W.Done()
+		if title == "" {
+			return
+		}
+		if res, ok := queryMusixmatchLyrics(ctx, client, primaryArtist, title); ok {
+			mmRes, mmOk = res, true
+		}
+	}()
+
 	go func() {
 		defer stage2W.Done()
 		if title == "" {
@@ -413,6 +434,9 @@ func fetchLyricsFromLRCLIB(ctx context.Context, title, artist string, durationSe
 
 	stage2W.Wait()
 
+	if mmOk {
+		return mmRes
+	}
 	if geniusOk {
 		return geniusRes
 	}
@@ -830,6 +854,15 @@ func MusicLyricsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	lyricsCacheMu.RUnlock()
 
+	// Проверяем постоянную базу SQLite (переживает редеплои, ответ за ~1 мс)
+	if stored, ok := loadLyricsFromDB(cacheKey); ok {
+		lyricsCacheMu.Lock()
+		lyricsCache[cacheKey] = lyricsCacheItem{resp: stored, expiresAt: time.Now().Add(24 * time.Hour)}
+		lyricsCacheMu.Unlock()
+		json.NewEncoder(w).Encode(stored)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
@@ -838,6 +871,9 @@ func MusicLyricsHandler(w http.ResponseWriter, r *http.Request) {
 	ttl := 24 * time.Hour
 	if !result.Found {
 		ttl = 20 * time.Minute
+	} else {
+		// Сохраняем найденный текст навсегда в нашу SQLite базу
+		saveLyricsToDB(cacheKey, result)
 	}
 	lyricsCacheMu.Lock()
 	if len(lyricsCache) > 600 {

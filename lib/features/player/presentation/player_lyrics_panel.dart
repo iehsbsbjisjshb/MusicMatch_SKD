@@ -2,8 +2,10 @@
 // ТЕКСТ ПЕСНИ (Apple Music Synced Karaoke Lyrics + Plain)
 // ============================================================
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/domain/track.dart';
@@ -75,6 +77,7 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
 
   String? _loadedTrackId;
   bool _isLoading = false;
+  bool _isTranscribing = false;
   TrackLyrics? _lyrics;
   int _lastScrolledIndex = -1;
   DateTime _userScrolledUntil = DateTime.fromMillisecondsSinceEpoch(0);
@@ -116,6 +119,249 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
       _lyrics = result;
       _isLoading = false;
     });
+  }
+
+  String _getAuthToken() {
+    if (!Hive.isBoxOpen('user_prefs')) return '';
+    return (Hive.box('user_prefs').get('token') as String?)?.trim() ?? '';
+  }
+
+  Future<void> _transcribeAudio(Track track) async {
+    final token = _getAuthToken();
+    if (token.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Войдите в аккаунт для ИИ-распознавания текста'),
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _isTranscribing = true);
+    try {
+      final result = await ref
+          .read(musicServiceProvider)
+          .transcribeLyricsFromAudio(track: track, token: token);
+      if (!mounted || _loadedTrackId != track.id) return;
+      if (result.found) {
+        _cache[track.id] = result;
+        setState(() {
+          _lyrics = result;
+          _isTranscribing = false;
+        });
+      } else {
+        setState(() => _isTranscribing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('ИИ не услышал вокал (возможно, это инструментал)'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isTranscribing = false);
+      String msg = 'Не удалось распознать текст по аудио';
+      if (e is DioException && e.response?.data is Map) {
+        final detail = (e.response!.data as Map)['detail']?.toString();
+        if (detail != null && detail.isNotEmpty) msg = detail;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _openSubmitLyricsDialog(Track track) async {
+    final token = _getAuthToken();
+    if (token.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Войдите в аккаунт, чтобы добавить текст песни'),
+        ),
+      );
+      return;
+    }
+
+    final controller = TextEditingController();
+    bool submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF171529),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Добавить текст песни',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${track.artist} — ${track.title}',
+                style: const TextStyle(
+                  color: Colors.white54,
+                  fontSize: 12,
+                  fontWeight: FontWeight.normal,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Текст автоматически проверит ИИ-модератор (или администратор) перед публикацией.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.58),
+                    fontSize: 11.5,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: controller,
+                  maxLines: 10,
+                  minLines: 6,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText: 'Вставьте текст песни (минимум 4 строки)…',
+                    hintStyle: const TextStyle(color: Colors.white30),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.05),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
+              child: const Text(
+                'Отмена',
+                style: TextStyle(color: Colors.white54),
+              ),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF7C4DFF),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final plain = controller.text.trim();
+                      if (plain.length < 80) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Слишком короткий текст (минимум 80 символов и 4 строки)',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      setDialogState(() => submitting = true);
+                      try {
+                        final res = await ref
+                            .read(musicServiceProvider)
+                            .submitLyrics(
+                              track: track,
+                              plain: plain,
+                              token: token,
+                            );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        if (res.status == 'approved') {
+                          final approvedLyrics = TrackLyrics(
+                            found: true,
+                            synced: false,
+                            plain: plain,
+                            source: 'community',
+                          );
+                          _cache[track.id] = approvedLyrics;
+                          setState(() => _lyrics = approvedLyrics);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Текст одобрен ИИ-модератором и опубликован!',
+                              ),
+                            ),
+                          );
+                        } else if (res.status == 'pending') {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Текст отправлен на проверку администратору.',
+                              ),
+                            ),
+                          );
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Отклонено модерацией: ${res.reason.isNotEmpty ? res.reason : 'не прошло проверку'}',
+                              ),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setDialogState(() => submitting = false);
+                        if (!mounted) return;
+                        String msg = 'Ошибка отправки текста';
+                        if (e is DioException && e.response?.data is Map) {
+                          final detail =
+                              (e.response!.data as Map)['detail']?.toString();
+                          if (detail != null && detail.isNotEmpty) msg = detail;
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(msg)),
+                        );
+                      }
+                    },
+              icon: submitting
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.send_rounded, size: 16),
+              label: const Text('Отправить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
   }
 
   int _findActiveLineIndex(List<LyricsLine> lines, int positionMs) {
@@ -279,6 +525,55 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
+              // Главные действия: ИИ-распознавание по аудио + добавить текст (с модерацией)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed:
+                        _isTranscribing ? null : () => _transcribeAudio(track),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF7C4DFF),
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: _isTranscribing
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.graphic_eq_rounded, size: 16),
+                    label: Text(
+                      _isTranscribing
+                          ? 'ИИ слушает трек…'
+                          : 'Распознать по аудио (ИИ)',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _isTranscribing
+                        ? null
+                        : () => _openSubmitLyricsDialog(track),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF00E5FF),
+                      side: BorderSide(
+                        color: const Color(0xFF00E5FF).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    icon: const Icon(Icons.edit_note_rounded, size: 16),
+                    label: const Text(
+                      'Добавить текст',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -289,7 +584,7 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                     icon: const Icon(Icons.refresh_rounded, size: 16),
                     label: const Text('Повторить'),
                     style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFF00E5FF),
+                      foregroundColor: Colors.white70,
                     ),
                   ),
                   OutlinedButton.icon(
@@ -437,11 +732,14 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
     return switch (src.toLowerCase()) {
       'lrclib' => 'LRCLIB',
       'netease' => 'NetEase Music',
+      'musixmatch' => 'Musixmatch',
       'genius' => 'Genius',
       'lyrist' => 'Lyrist',
       'lyrics.ovh' => 'Lyrics.ovh',
       'duckduckgo' => 'DuckDuckGo',
       'gemini' => 'Gemini AI',
+      'ai_audio' => 'ИИ-расшифровка аудио',
+      'community' => 'Сообщество MusicMatch',
       _ => src,
     };
   }
