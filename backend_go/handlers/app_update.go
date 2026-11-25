@@ -127,6 +127,51 @@ func fetchGitHubLatestRelease(ctx context.Context, repo string) (*AppVersionInfo
 	}, nil
 }
 
+// fetchGitHubLatestByRedirect узнаёт последний тег через HTTP-редирект /releases/latest
+// (не подвержен лимиту 60 req/h GitHub REST API на общих IP Railway).
+func fetchGitHubLatestByRedirect(ctx context.Context, repo string) (*AppVersionInfo, error) {
+	endpoint := fmt.Sprintf("https://github.com/%s/releases/latest", repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "MusicMatch-UpdateCenter/1.0")
+
+	noRedirectClient := &http.Client{
+		Timeout: 6 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := noRedirectClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	loc := strings.TrimSpace(resp.Header.Get("Location"))
+	idx := strings.Index(loc, "/releases/tag/")
+	if idx < 0 {
+		return nil, fmt.Errorf("no release tag redirect (status=%d)", resp.StatusCode)
+	}
+	rawTag := strings.TrimSpace(loc[idx+len("/releases/tag/"):])
+	version := normalizeSemver(rawTag)
+	if version == "" {
+		return nil, fmt.Errorf("empty tag version")
+	}
+
+	pageURL := fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, rawTag)
+	directAPK := fmt.Sprintf("https://github.com/%s/releases/download/%s/MusicMatch-android.apk", repo, rawTag)
+	return &AppVersionInfo{
+		LatestVersion:  version,
+		MinVersion:     normalizeSemver(os.Getenv("APP_MIN_VERSION")),
+		Changelog:      "",
+		DownloadURL:    directAPK,
+		ReleasePageURL: pageURL,
+		Source:         "github_redirect",
+	}, nil
+}
+
 func resolveAppVersionInfo(ctx context.Context) AppVersionInfo {
 	// 1. Явное переопределение через переменные окружения Railway (если задано)
 	envVer := normalizeSemver(os.Getenv("APP_LATEST_VERSION"))
@@ -164,6 +209,22 @@ func resolveAppVersionInfo(ctx context.Context) AppVersionInfo {
 	appVersionCacheMu.RUnlock()
 
 	if info, err := fetchGitHubLatestRelease(ctx, repo); err == nil && info != nil {
+		if envURL != "" {
+			info.DownloadURL = envURL
+		}
+		if envChangelog != "" {
+			info.Changelog = envChangelog
+		}
+		appVersionCacheMu.Lock()
+		cp := *info
+		appVersionCache = &cp
+		appVersionExpires = time.Now().Add(5 * time.Minute)
+		appVersionCacheMu.Unlock()
+		return *info
+	}
+
+	// 2b. Запасной метод без лимитов GitHub API: 302 редирект с /releases/latest -> /releases/tag/vX.Y.Z
+	if info, err := fetchGitHubLatestByRedirect(ctx, repo); err == nil && info != nil {
 		if envURL != "" {
 			info.DownloadURL = envURL
 		}
