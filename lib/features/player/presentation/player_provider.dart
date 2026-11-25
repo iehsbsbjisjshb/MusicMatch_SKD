@@ -181,18 +181,6 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     }
 
     try {
-      // Фиксируем прослушанного исполнителя в музыкальном профиле для знакомств
-      final token = Hive.isBoxOpen('user_prefs')
-          ? (Hive.box('user_prefs').get('token') as String? ?? '')
-          : '';
-      if (token.isNotEmpty) {
-        _musicService.reportListen(
-          artist: track.artist,
-          genres: track.genres,
-          token: token,
-        );
-      }
-
       final streamUrl = _musicService.getStreamProxyUrl(
         track.youtubeId!,
         title: track.title,

@@ -31,6 +31,7 @@ class _MusicPreferencesScreenState
   final _customArtistCtrl = TextEditingController();
   final Set<String> _selectedGenres = {};
   final Set<String> _selectedArtists = {};
+  String _artistQuery = '';
   bool _loadingRemote = false;
   bool _userModified = false;
   bool _saving = false;
@@ -43,10 +44,18 @@ class _MusicPreferencesScreenState
     super.initState();
     _entryCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 620),
-      reverseDuration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 560),
+      reverseDuration: const Duration(milliseconds: 240),
     )..forward();
+    _customArtistCtrl.addListener(_onArtistQueryChanged);
     _loadInitial();
+  }
+
+  void _onArtistQueryChanged() {
+    final next = _customArtistCtrl.text.trim();
+    if (next != _artistQuery && mounted) {
+      setState(() => _artistQuery = next);
+    }
   }
 
   Future<void> _loadInitial() async {
@@ -88,6 +97,7 @@ class _MusicPreferencesScreenState
 
   @override
   void dispose() {
+    _customArtistCtrl.removeListener(_onArtistQueryChanged);
     _entryCtrl.dispose();
     _customArtistCtrl.dispose();
     super.dispose();
@@ -180,6 +190,7 @@ class _MusicPreferencesScreenState
       _userModified = true;
       _selectedArtists.add(canonical);
       _customArtistCtrl.clear();
+      _artistQuery = '';
     });
     return true;
   }
@@ -190,6 +201,7 @@ class _MusicPreferencesScreenState
       _selectedGenres.clear();
       _selectedArtists.clear();
       _customArtistCtrl.clear();
+      _artistQuery = '';
     });
   }
 
@@ -280,12 +292,18 @@ class _MusicPreferencesScreenState
     final customArtists = _selectedArtists
         .where((a) => _findSuggestionIgnoreCase(a) == null)
         .toList();
-    final hasSelection =
-        _selectedGenres.isNotEmpty || _selectedArtists.isNotEmpty;
-
-    final cardContent = _buildAnimatedCard(customArtists);
+    final totalSelected = _selectedGenres.length + _selectedArtists.length;
+    final hasSelection = totalSelected > 0;
 
     if (widget.asOverlayCard) {
+      final screenH = MediaQuery.sizeOf(context).height;
+      final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
+      final maxCardHeight = (screenH - 40 - keyboardBottom).clamp(320.0, 820.0);
+      final cardContent = _buildOverlayCardContainer(
+        customArtists: customArtists,
+        totalSelected: totalSelected,
+        maxHeight: maxCardHeight,
+      );
       return IgnorePointer(
         ignoring: _exiting,
         child: AnimatedBuilder(
@@ -299,28 +317,26 @@ class _MusicPreferencesScreenState
                   behavior: HitTestBehavior.opaque,
                   onTap: () {},
                   child: Container(
-                    color: Colors.black.withValues(alpha: 0.72 * t),
+                    color: Colors.black.withValues(alpha: 0.76 * t),
                   ),
                 ),
                 SafeArea(
-                  child: Center(
-                    child: SingleChildScrollView(
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        20,
-                        16,
-                        20 + MediaQuery.viewInsetsOf(context).bottom,
-                      ),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      16,
+                      16,
+                      16 + keyboardBottom,
+                    ),
+                    child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 560),
+                        constraints: const BoxConstraints(maxWidth: 640),
                         child: Opacity(
                           opacity: t.clamp(0.0, 1.0),
                           child: Transform.translate(
-                            offset: Offset(0, (1 - t) * 28),
+                            offset: Offset(0, (1 - t) * 26),
                             child: Transform.scale(
-                              scale: 0.94 + 0.06 * t,
+                              scale: 0.95 + 0.05 * t,
                               child: child,
                             ),
                           ),
@@ -337,15 +353,19 @@ class _MusicPreferencesScreenState
       );
     }
 
+    final isWide = MediaQuery.sizeOf(context).width >= 640;
+
     return Scaffold(
       backgroundColor: const Color(0xFF070811),
+      extendBodyBehindAppBar: false,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: const Color(0xFF070811),
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         automaticallyImplyLeading: !widget.isOnboarding,
         title: Text(
           widget.isOnboarding ? 'Музыкальные вкусы' : 'Мои предпочтения',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         actions: [
           if (widget.isOnboarding)
@@ -357,42 +377,101 @@ class _MusicPreferencesScreenState
               ),
             )
           else if (hasSelection)
-            TextButton(
+            TextButton.icon(
               onPressed: _saving ? null : _clearAll,
-              child: const Text(
+              icon: const Icon(
+                Icons.restart_alt_rounded,
+                size: 16,
+                color: Colors.white54,
+              ),
+              label: const Text(
                 'Сбросить',
-                style: TextStyle(color: Colors.white54, fontSize: 13),
+                style: TextStyle(color: Colors.white60, fontSize: 13),
               ),
             ),
+          const SizedBox(width: 4),
         ],
       ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: AnimatedBuilder(
-                animation: _entryCtrl,
-                builder: (_, child) {
-                  final t = Curves.easeOutCubic.transform(_entryCtrl.value);
-                  return Opacity(
-                    opacity: t.clamp(0.0, 1.0),
-                    child: Transform.translate(
-                      offset: Offset(0, (1 - t) * 24),
-                      child: Transform.scale(
-                        scale: 0.95 + 0.05 * t,
-                        child: child,
-                      ),
-                    ),
-                  );
-                },
-                child: cardContent,
+      body: Stack(
+        children: [
+          // Лёгкое атмосферное свечение фона без тяжёлых GPU-фильтров
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(-0.7, -0.85),
+                    radius: 1.15,
+                    colors: [
+                      const Color(0xFF7C4DFF).withValues(alpha: 0.14),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0.85, 0.35),
+                    radius: 1.05,
+                    colors: [
+                      const Color(0xFF00E5FF).withValues(alpha: 0.09),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.fromLTRB(
+                      isWide ? 28 : 16,
+                      8,
+                      isWide ? 28 : 16,
+                      24,
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: AnimatedBuilder(
+                          animation: _entryCtrl,
+                          builder: (_, child) {
+                            final t =
+                                Curves.easeOutCubic.transform(_entryCtrl.value);
+                            return Opacity(
+                              opacity: t.clamp(0.0, 1.0),
+                              child: Transform.translate(
+                                offset: Offset(0, (1 - t) * 18),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: _buildPreferenceCard(
+                            customArtists: customArtists,
+                            totalSelected: totalSelected,
+                            includeInlineAction: false,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                _buildStickyActionDock(totalSelected),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -411,7 +490,7 @@ class _MusicPreferencesScreenState
       opacity: curve,
       child: SlideTransition(
         position: Tween<Offset>(
-          begin: const Offset(0, 0.05),
+          begin: const Offset(0, 0.04),
           end: Offset.zero,
         ).animate(curve),
         child: child,
@@ -419,153 +498,269 @@ class _MusicPreferencesScreenState
     );
   }
 
-  Widget _buildAnimatedCard(List<String> customArtists) {
+  Widget _buildOverlayCardContainer({
+    required List<String> customArtists,
+    required int totalSelected,
+    required double maxHeight,
+  }) {
+    final isWide = MediaQuery.sizeOf(context).width >= 600;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF141728), Color(0xFF0C0E1A)],
+          ),
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.12),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF7C4DFF).withValues(alpha: 0.18),
+              blurRadius: 36,
+              offset: const Offset(-8, -6),
+            ),
+            BoxShadow(
+              color: const Color(0xFF00E5FF).withValues(alpha: 0.12),
+              blurRadius: 36,
+              offset: const Offset(10, 14),
+            ),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.56),
+              blurRadius: 28,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(26),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    isWide ? 24 : 18,
+                    isWide ? 22 : 18,
+                    isWide ? 24 : 18,
+                    16,
+                  ),
+                  child: _buildPreferenceSections(
+                    customArtists: customArtists,
+                    totalSelected: totalSelected,
+                  ),
+                ),
+              ),
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                  isWide ? 24 : 18,
+                  12,
+                  isWide ? 24 : 18,
+                  12,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0A0C16).withValues(alpha: 0.92),
+                  border: Border(
+                    top: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                ),
+                child: _buildActionButtons(totalSelected),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreferenceCard({
+    required List<String> customArtists,
+    required int totalSelected,
+    required bool includeInlineAction,
+  }) {
     final isWide = MediaQuery.sizeOf(context).width >= 600;
     return Container(
-      padding: EdgeInsets.all(isWide ? 26 : 20),
+      padding: EdgeInsets.all(isWide ? 26 : 18),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF151829), Color(0xFF0E101C)],
+          colors: [Color(0xFF141728), Color(0xFF0C0E1A)],
         ),
         borderRadius: BorderRadius.circular(26),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.14),
+          color: Colors.white.withValues(alpha: 0.11),
           width: 1,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF7C4DFF).withValues(alpha: 0.22),
-            blurRadius: 44,
-            offset: const Offset(-10, -8),
+            color: const Color(0xFF7C4DFF).withValues(alpha: 0.16),
+            blurRadius: 36,
+            offset: const Offset(-8, -6),
           ),
           BoxShadow(
-            color: const Color(0xFF00E5FF).withValues(alpha: 0.14),
-            blurRadius: 44,
-            offset: const Offset(12, 16),
+            color: const Color(0xFF00E5FF).withValues(alpha: 0.10),
+            blurRadius: 36,
+            offset: const Offset(10, 14),
           ),
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.6),
-            blurRadius: 32,
+            color: Colors.black.withValues(alpha: 0.52),
+            blurRadius: 28,
           ),
         ],
       ),
-      child: Column(
+      child: _buildPreferenceSections(
+        customArtists: customArtists,
+        totalSelected: totalSelected,
+        includeInlineAction: includeInlineAction,
+      ),
+    );
+  }
+
+  Widget _buildPreferenceSections({
+    required List<String> customArtists,
+    required int totalSelected,
+    bool includeInlineAction = false,
+  }) {
+    final queryLower = _artistQuery.toLowerCase();
+    final filteredSuggestions = queryLower.isEmpty
+        ? preferredArtistSuggestions
+        : preferredArtistSuggestions
+            .where((a) => a.toLowerCase().contains(queryLower))
+            .toList();
+
+    return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _staggerSection(
-            begin: 0.05,
-            end: 0.50,
-            child: Row(
+            begin: 0.04,
+            end: 0.45,
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                      colors: [
-                        Color(0xFF7C4DFF),
-                        Color(0xFF00E5FF),
-                        Color(0xFF1ED760),
-                      ],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF00E5FF).withValues(alpha: 0.32),
-                        blurRadius: 18,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xFF7C4DFF),
+                            Color(0xFF00D4FF),
+                            Color(0xFF1ED760),
+                          ],
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color:
+                                const Color(0xFF00D4FF).withValues(alpha: 0.30),
+                            blurRadius: 16,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                  child: const Icon(
-                    Icons.auto_awesome_rounded,
-                    color: Colors.white,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.isOnboarding
-                            ? 'Какая музыка вам по душе?'
-                            : 'Настройте рекомендации',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
+                      child: const Icon(
+                        Icons.auto_awesome_rounded,
+                        color: Colors.white,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.isOnboarding
+                                ? 'Какая музыка вам по душе?'
+                                : 'Настройте свой вкус',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Подберём персональные треки и радио в ленте «Для вас»',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.62),
+                              fontSize: 13,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_loadingRemote)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 10, left: 6),
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF00E5FF),
+                          ),
+                        ),
+                      )
+                    else if (widget.asOverlayCard && widget.isOnboarding)
+                      IconButton(
+                        tooltip: 'Пропустить',
+                        onPressed: _saving ? null : _skip,
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: Colors.white.withValues(alpha: 0.55),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Подберём персональные треки и радио в ленте «Для вас»',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.62),
-                          fontSize: 12.5,
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
-                if (_loadingRemote)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 10, left: 6),
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFF00E5FF),
-                      ),
-                    ),
-                  )
-                else if (widget.asOverlayCard && widget.isOnboarding)
-                  IconButton(
-                    tooltip: 'Пропустить',
-                    onPressed: _saving ? null : _skip,
-                    icon: Icon(
-                      Icons.close_rounded,
-                      color: Colors.white.withValues(alpha: 0.55),
-                    ),
-                  ),
+                const SizedBox(height: 16),
+                _TasteReadinessBar(totalSelected: totalSelected),
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 22),
+          // Секция жанров — цветные тактильные карточки в стиле Spotify / Яндекс Музыки
           _staggerSection(
-            begin: 0.18,
-            end: 0.68,
+            begin: 0.16,
+            end: 0.65,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _SectionHeaderRow(
+                  icon: Icons.album_rounded,
                   title: 'Любимые жанры',
                   count: _selectedGenres.length,
                   accent: const Color(0xFF00E5FF),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 9,
+                  runSpacing: 9,
                   children: [
                     for (final genre in {
                       ...preferredGenreOptions,
                       ..._selectedGenres,
                     })
-                      _AnimatedTasteChip(
+                      _GenreColorTile(
                         label: genre,
                         selected: _selectedGenres.contains(genre),
-                        accentGradient: const [
-                          Color(0xFF7C4DFF),
-                          Color(0xFF00C2FF),
-                        ],
+                        palette: _genrePalette(genre),
                         onTap: () => _toggleGenre(genre),
                       ),
                   ],
@@ -573,45 +768,19 @@ class _MusicPreferencesScreenState
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
+          // Секция исполнителей — аватары-диски в стиле Spotify / Apple Music + живой поиск
           _staggerSection(
-            begin: 0.30,
+            begin: 0.28,
             end: 0.84,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _SectionHeaderRow(
+                  icon: Icons.mic_external_on_rounded,
                   title: 'Любимые исполнители',
                   count: _selectedArtists.length,
                   accent: const Color(0xFF1ED760),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final artist in preferredArtistSuggestions)
-                      _AnimatedTasteChip(
-                        label: artist,
-                        selected: _containsIgnoreCase(_selectedArtists, artist),
-                        accentGradient: const [
-                          Color(0xFF00C2FF),
-                          Color(0xFF1ED760),
-                        ],
-                        onTap: () => _toggleArtist(artist),
-                      ),
-                    for (final artist in customArtists)
-                      _AnimatedTasteChip(
-                        label: artist,
-                        selected: true,
-                        removable: true,
-                        accentGradient: const [
-                          Color(0xFF7C4DFF),
-                          Color(0xFF00E5FF),
-                        ],
-                        onTap: () => _toggleArtist(artist),
-                      ),
-                  ],
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -621,33 +790,52 @@ class _MusicPreferencesScreenState
                         controller: _customArtistCtrl,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 13,
+                          fontSize: 13.5,
                         ),
                         textInputAction: TextInputAction.done,
                         onSubmitted: (_) => _addCustomArtist(),
                         decoration: InputDecoration(
-                          hintText: 'Добавить своего исполнителя...',
+                          hintText: 'Найти или добавить исполнителя...',
                           hintStyle: const TextStyle(
                             color: Colors.white38,
                             fontSize: 13,
                           ),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 18,
+                            color: Colors.white38,
+                          ),
+                          suffixIcon: _artistQuery.isNotEmpty
+                              ? IconButton(
+                                  tooltip: 'Очистить',
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                    color: Colors.white54,
+                                  ),
+                                  onPressed: () {
+                                    _customArtistCtrl.clear();
+                                    setState(() => _artistQuery = '');
+                                  },
+                                )
+                              : null,
                           isDense: true,
                           filled: true,
-                          fillColor: const Color(0xFF0A0C15),
+                          fillColor: const Color(0xFF0A0C16),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 13,
                             vertical: 12,
                           ),
                           enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                             borderSide: BorderSide(
-                              color: Colors.white.withValues(alpha: 0.12),
+                              color: Colors.white.withValues(alpha: 0.11),
                             ),
                           ),
                           focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                             borderSide: const BorderSide(
-                              color: Color(0xFF00E5FF),
+                              color: Color(0xFF1ED760),
                               width: 1.3,
                             ),
                           ),
@@ -656,96 +844,270 @@ class _MusicPreferencesScreenState
                     ),
                     const SizedBox(width: 8),
                     SizedBox(
-                      height: 42,
-                      child: OutlinedButton(
+                      height: 44,
+                      child: FilledButton(
                         onPressed: _addCustomArtist,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF00E5FF),
-                          side: const BorderSide(
-                            color: Color(0xFF00E5FF),
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              const Color(0xFF1ED760).withValues(alpha: 0.16),
+                          foregroundColor: const Color(0xFF1ED760),
+                          side: BorderSide(
+                            color:
+                                const Color(0xFF1ED760).withValues(alpha: 0.45),
                           ),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        child: const Text('Добавить'),
+                        child: const Text(
+                          'Добавить',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ),
                   ],
                 ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 9,
+                  runSpacing: 9,
+                  children: [
+                    for (final artist in customArtists)
+                      _ArtistDiscChip(
+                        label: artist,
+                        selected: true,
+                        removable: true,
+                        onTap: () => _toggleArtist(artist),
+                      ),
+                    for (final artist in filteredSuggestions)
+                      _ArtistDiscChip(
+                        label: artist,
+                        selected: _containsIgnoreCase(_selectedArtists, artist),
+                        onTap: () => _toggleArtist(artist),
+                      ),
+                  ],
+                ),
+                if (filteredSuggestions.isEmpty && _artistQuery.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Нажмите «Добавить», чтобы сохранить «$_artistQuery» в любимых исполнителей',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          const SizedBox(height: 22),
-          _staggerSection(
-            begin: 0.44,
-            end: 1.0,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: 48,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
+          if (includeInlineAction) ...[
+            const SizedBox(height: 24),
+            _staggerSection(
+              begin: 0.42,
+              end: 1.0,
+              child: _buildActionButtons(totalSelected),
+            ),
+          ],
+        ],
+      );
+  }
+
+  Widget _buildStickyActionDock(int totalSelected) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A0C16).withValues(alpha: 0.96),
+        border: Border(
+          top: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: _buildActionButtons(totalSelected),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionButtons(int totalSelected) {
+    final buttonText = widget.isOnboarding
+        ? 'Сохранить и слушать'
+        : totalSelected > 0
+            ? 'Сохранить предпочтения · $totalSelected'
+            : 'Сохранить предпочтения';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 50,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
+              ),
+              borderRadius: BorderRadius.circular(15),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF00C2FF).withValues(alpha: 0.28),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: ElevatedButton(
+              onPressed: _saving ? null : _save,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+              ),
+              child: _saving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
                       ),
-                      borderRadius: BorderRadius.circular(14),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF00C2FF).withValues(alpha: 0.26),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
+                    )
+                  : Text(
+                      buttonText,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.1,
+                      ),
                     ),
-                    child: ElevatedButton(
-                      onPressed: _saving ? null : _save,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.transparent,
-                        shadowColor: Colors.transparent,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
+            ),
+          ),
+        ),
+        if (widget.isOnboarding) ...[
+          const SizedBox(height: 6),
+          Center(
+            child: TextButton(
+              onPressed: _saving ? null : _skip,
+              child: const Text(
+                'Пропустить пока — настрою позже',
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _TasteReadinessBar extends StatelessWidget {
+  final int totalSelected;
+
+  const _TasteReadinessBar({required this.totalSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = (totalSelected / 3.0).clamp(0.0, 1.0);
+    final ready = totalSelected >= 3;
+    final label = ready
+        ? 'Отличный набор — рекомендации готовы!'
+        : totalSelected == 0
+            ? 'Выберите от 3 вкусов для точной ленты'
+            : 'Ещё ${3 - totalSelected} — и лента станет максимально точной';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A0C16).withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: ready
+              ? const Color(0xFF1ED760).withValues(alpha: 0.35)
+              : Colors.white.withValues(alpha: 0.08),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                ready ? Icons.verified_rounded : Icons.tune_rounded,
+                size: 15,
+                color: ready
+                    ? const Color(0xFF1ED760)
+                    : const Color(0xFF00E5FF),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: Align(
+                    key: ValueKey(label),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color: ready
+                            ? const Color(0xFF8FF5B0)
+                            : Colors.white.withValues(alpha: 0.72),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
                       ),
-                      child: _saving
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : Text(
-                              widget.isOnboarding
-                                  ? 'Сохранить и слушать'
-                                  : 'Сохранить предпочтения',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
                     ),
                   ),
                 ),
-                if (widget.isOnboarding) ...[
-                  const SizedBox(height: 8),
-                  Center(
-                    child: TextButton(
-                      onPressed: _saving ? null : _skip,
-                      child: const Text(
-                        'Пропустить пока — настрою позже',
-                        style: TextStyle(
-                          color: Colors.white54,
-                          fontSize: 12.5,
+              ),
+              Text(
+                '$totalSelected',
+                style: TextStyle(
+                  color: ready
+                      ? const Color(0xFF1ED760)
+                      : Colors.white.withValues(alpha: 0.55),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: SizedBox(
+              height: 5,
+              child: Stack(
+                children: [
+                  Container(color: Colors.white.withValues(alpha: 0.08)),
+                  TweenAnimationBuilder<double>(
+                    tween: Tween<double>(end: progress),
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, value, __) => FractionallySizedBox(
+                      widthFactor: value,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: ready
+                                ? const [Color(0xFF00E5FF), Color(0xFF1ED760)]
+                                : const [Color(0xFF7C4DFF), Color(0xFF00E5FF)],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
           ),
         ],
@@ -755,11 +1117,13 @@ class _MusicPreferencesScreenState
 }
 
 class _SectionHeaderRow extends StatelessWidget {
+  final IconData icon;
   final String title;
   final int count;
   final Color accent;
 
   const _SectionHeaderRow({
+    required this.icon,
     required this.title,
     required this.count,
     required this.accent,
@@ -771,28 +1135,48 @@ class _SectionHeaderRow extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Flexible(
-          child: Text(
-            title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 17, color: accent),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          transitionBuilder: (child, anim) => FadeTransition(
-            opacity: anim,
-            child: ScaleTransition(scale: anim, child: child),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: count > 0 ? 0.16 : 0.08),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: accent.withValues(alpha: count > 0 ? 0.42 : 0.18),
+            ),
           ),
-          child: Text(
-            'Выбрано: $count',
-            key: ValueKey(count),
-            style: TextStyle(
-              color: accent,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: ScaleTransition(scale: anim, child: child),
+            ),
+            child: Text(
+              'Выбрано: $count',
+              key: ValueKey(count),
+              style: TextStyle(
+                color: count > 0 ? accent : Colors.white54,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ),
@@ -801,103 +1185,359 @@ class _SectionHeaderRow extends StatelessWidget {
   }
 }
 
-class _AnimatedTasteChip extends StatefulWidget {
+/// Цветная тактильная карточка жанра с уникальной палитрой и пружинной анимацией.
+class _GenreColorTile extends StatefulWidget {
   final String label;
   final bool selected;
-  final bool removable;
-  final List<Color> accentGradient;
+  final List<Color> palette;
   final VoidCallback onTap;
 
-  const _AnimatedTasteChip({
+  const _GenreColorTile({
     required this.label,
     required this.selected,
-    this.removable = false,
-    required this.accentGradient,
+    required this.palette,
     required this.onTap,
   });
 
   @override
-  State<_AnimatedTasteChip> createState() => _AnimatedTasteChipState();
+  State<_GenreColorTile> createState() => _GenreColorTileState();
 }
 
-class _AnimatedTasteChipState extends State<_AnimatedTasteChip> {
+class _GenreColorTileState extends State<_GenreColorTile> {
   bool _pressed = false;
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final s = widget.selected;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.94 : (s ? 1.02 : 1.0),
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            gradient: s ? LinearGradient(colors: widget.accentGradient) : null,
-            color: s ? null : const Color(0xFF0A0C15).withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: s
-                  ? Colors.white.withValues(alpha: 0.35)
-                  : Colors.white.withValues(alpha: 0.13),
-            ),
-            boxShadow: s
-                ? [
-                    BoxShadow(
-                      color: widget.accentGradient.first.withValues(alpha: 0.28),
-                      blurRadius: 12,
-                      offset: const Offset(0, 3),
+    final c1 = widget.palette[0];
+    final c2 = widget.palette[1];
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _pressed ? 0.93 : (s ? 1.03 : (_hovered ? 1.02 : 1.0)),
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutBack,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              gradient: s
+                  ? LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [c1, c2],
+                    )
+                  : LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        c1.withValues(alpha: _hovered ? 0.22 : 0.13),
+                        const Color(0xFF0B0D18).withValues(alpha: 0.94),
+                      ],
                     ),
-                  ]
-                : const [],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedSize(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                child: s
-                    ? const Padding(
-                        padding: EdgeInsets.only(right: 5),
-                        child: Icon(
-                          Icons.check_rounded,
-                          size: 14,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: s
+                    ? Colors.white.withValues(alpha: 0.45)
+                    : c1.withValues(alpha: _hovered ? 0.48 : 0.26),
+                width: s ? 1.2 : 1,
               ),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: s
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: 0.78),
-                  fontSize: 12.5,
-                  fontWeight: s ? FontWeight.w600 : FontWeight.w500,
+              boxShadow: s
+                  ? [
+                      BoxShadow(
+                        color: c1.withValues(alpha: 0.34),
+                        blurRadius: 14,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : const [],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: s
+                        ? Colors.white
+                        : Colors.white.withValues(alpha: 0.88),
+                    fontSize: 13,
+                    fontWeight: s ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
-              ),
-              if (widget.removable) ...[
-                const SizedBox(width: 5),
-                Icon(
-                  Icons.close_rounded,
-                  size: 14,
-                  color: Colors.white.withValues(alpha: 0.85),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: s
+                      ? Container(
+                          margin: const EdgeInsets.only(left: 7),
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.black.withValues(alpha: 0.24),
+                          ),
+                          child: const Icon(
+                            Icons.check_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
               ],
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// Чип исполнителя с круглым аватаром-монограммой в стиле Spotify / Apple Music.
+class _ArtistDiscChip extends StatefulWidget {
+  final String label;
+  final bool selected;
+  final bool removable;
+  final VoidCallback onTap;
+
+  const _ArtistDiscChip({
+    required this.label,
+    required this.selected,
+    this.removable = false,
+    required this.onTap,
+  });
+
+  @override
+  State<_ArtistDiscChip> createState() => _ArtistDiscChipState();
+}
+
+class _ArtistDiscChipState extends State<_ArtistDiscChip> {
+  bool _pressed = false;
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.selected;
+    final palette = _artistPalette(widget.label);
+    final initials = _artistInitials(widget.label);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _pressed ? 0.93 : (s ? 1.03 : (_hovered ? 1.02 : 1.0)),
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutBack,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.fromLTRB(6, 6, 13, 6),
+            decoration: BoxDecoration(
+              gradient: s
+                  ? LinearGradient(
+                      colors: [
+                        palette[0].withValues(alpha: 0.36),
+                        palette[1].withValues(alpha: 0.24),
+                      ],
+                    )
+                  : null,
+              color: s
+                  ? null
+                  : const Color(0xFF0C0F1C)
+                      .withValues(alpha: _hovered ? 0.96 : 0.85),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: s
+                    ? palette[0].withValues(alpha: 0.78)
+                    : Colors.white.withValues(alpha: _hovered ? 0.24 : 0.11),
+                width: s ? 1.3 : 1,
+              ),
+              boxShadow: s
+                  ? [
+                      BoxShadow(
+                        color: palette[0].withValues(alpha: 0.26),
+                        blurRadius: 12,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : const [],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: s
+                          ? const [Color(0xFF1ED760), Color(0xFF00C2FF)]
+                          : palette,
+                    ),
+                  ),
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      transitionBuilder: (child, anim) => ScaleTransition(
+                        scale: anim,
+                        child: FadeTransition(opacity: anim, child: child),
+                      ),
+                      child: s
+                          ? const Icon(
+                              Icons.check_rounded,
+                              key: ValueKey('check'),
+                              size: 16,
+                              color: Colors.white,
+                            )
+                          : Text(
+                              initials,
+                              key: ValueKey('init_$initials'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: s
+                        ? Colors.white
+                        : Colors.white.withValues(alpha: 0.86),
+                    fontSize: 13,
+                    fontWeight: s ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+                if (widget.removable) ...[
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.close_rounded,
+                    size: 15,
+                    color: Colors.white.withValues(alpha: 0.78),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+List<Color> _genrePalette(String genre) {
+  final lower = stripGenreDecorations(genre).toLowerCase();
+  if (lower.contains('фонк')) {
+    return const [Color(0xFFFF2E63), Color(0xFF9C27B0)];
+  }
+  if (lower.contains('инди')) {
+    return const [Color(0xFFFF7A18), Color(0xFFE53935)];
+  }
+  if (lower.contains('электрон')) {
+    return const [Color(0xFF00B4DB), Color(0xFF5C27FE)];
+  }
+  if (lower.contains('хип-хоп')) {
+    return const [Color(0xFFF7971E), Color(0xFFB721FF)];
+  }
+  if (lower.contains('пост-панк')) {
+    return const [Color(0xFF536976), Color(0xFF4A2F7A)];
+  }
+  if (lower.contains('джаз')) {
+    return const [Color(0xFFD97706), Color(0xFF9A3412)];
+  }
+  if (lower.contains('k-pop')) {
+    return const [Color(0xFFEC4899), Color(0xFF38BDF8)];
+  }
+  if (lower.contains('метал')) {
+    return const [Color(0xFFDC2626), Color(0xFF3F1D38)];
+  }
+  if (lower.contains('lo-fi')) {
+    return const [Color(0xFF14B8A6), Color(0xFF6366F1)];
+  }
+  if (lower.contains('техно')) {
+    return const [Color(0xFF06B6D4), Color(0xFF2563EB)];
+  }
+  if (lower.contains('классик')) {
+    return const [Color(0xFFA855F7), Color(0xFF4F46E5)];
+  }
+  if (lower.contains('поп')) {
+    return const [Color(0xFFF43F5E), Color(0xFFFB7185)];
+  }
+  if (lower.contains('r&b')) {
+    return const [Color(0xFFC026D3), Color(0xFF7C3AED)];
+  }
+  if (lower.contains('synthwave')) {
+    return const [Color(0xFFFF0080), Color(0xFF7928CA)];
+  }
+  if (lower.contains('drum')) {
+    return const [Color(0xFF10B981), Color(0xFF0284C7)];
+  }
+  if (lower.contains('рэп')) {
+    return const [Color(0xFFF97316), Color(0xFF7C3AED)];
+  }
+  if (lower.contains('альтернатив')) {
+    return const [Color(0xFF059669), Color(0xFF0891B2)];
+  }
+  return _artistPalette(genre);
+}
+
+const _fallbackPalettes = <List<Color>>[
+  [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
+  [Color(0xFFFF4D8D), Color(0xFF7C4DFF)],
+  [Color(0xFF00C2FF), Color(0xFF1ED760)],
+  [Color(0xFFFF8A00), Color(0xFFE52E71)],
+  [Color(0xFF6366F1), Color(0xFFEC4899)],
+  [Color(0xFF14B8A6), Color(0xFF3B82F6)],
+];
+
+List<Color> _artistPalette(String name) {
+  var hash = 0;
+  for (final code in name.toLowerCase().codeUnits) {
+    hash = (hash * 31 + code) & 0x7fffffff;
+  }
+  return _fallbackPalettes[hash % _fallbackPalettes.length];
+}
+
+String _artistInitials(String name) {
+  final parts = name
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return '♪';
+  if (parts.length == 1) {
+    final chars = parts.first.runes.toList();
+    return String.fromCharCode(chars.first).toUpperCase();
+  }
+  return (String.fromCharCode(parts[0].runes.first) +
+          String.fromCharCode(parts[1].runes.first))
+      .toUpperCase();
 }
