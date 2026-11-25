@@ -312,6 +312,8 @@ class _TrackTile extends ConsumerWidget {
     final isCurrentTrack = ref.watch(
       playerProvider.select((s) => s.currentTrack?.id == track.id),
     );
+    final isPlayingCurrent = isCurrentTrack &&
+        ref.watch(playerProvider.select((s) => s.isPlaying));
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -379,7 +381,7 @@ class _TrackTile extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (isCurrentTrack)
-            MiniEqualizerBars(isPlaying: playerState.isPlaying, size: 15),
+            MiniEqualizerBars(isPlaying: isPlayingCurrent, size: 15),
           const SizedBox(width: 6),
           Text(
             _formatDuration(track.duration),
