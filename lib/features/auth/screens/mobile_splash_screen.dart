@@ -51,7 +51,7 @@ class _MobileSplashScreenState extends ConsumerState<MobileSplashScreen>
     if (isLoggedIn) {
       context.go('/home');
     } else {
-      context.go('/login?mode=register');
+      context.go('/login?mode=register&fromSplash=1');
     }
   }
 
@@ -461,7 +461,10 @@ class _MobileSplashScreenState extends ConsumerState<MobileSplashScreen>
                       child: IgnorePointer(
                         child: ClipPath(
                           clipper: _CircularPortalClipper(radius: revealRadius),
-                          child: const LoginScreen(initialTab: 1),
+                          child: const LoginScreen(
+                            initialTab: 1,
+                            skipEntranceAnimation: true,
+                          ),
                         ),
                       ),
                     ),

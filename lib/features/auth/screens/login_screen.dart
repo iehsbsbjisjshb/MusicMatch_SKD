@@ -12,8 +12,13 @@ import 'package:musicmatch/core/services/music_preferences_service.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   final int initialTab;
+  final bool skipEntranceAnimation;
 
-  const LoginScreen({super.key, this.initialTab = 0});
+  const LoginScreen({
+    super.key,
+    this.initialTab = 0,
+    this.skipEntranceAnimation = false,
+  });
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -50,7 +55,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _entranceCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 680),
-    )..forward();
+      value: widget.skipEntranceAnimation ? 1.0 : 0.0,
+    );
+    if (!widget.skipEntranceAnimation) {
+      _entranceCtrl.forward();
+    }
 
     _pulseCtrl = AnimationController(
       vsync: this,

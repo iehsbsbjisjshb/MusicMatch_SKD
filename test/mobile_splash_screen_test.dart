@@ -47,7 +47,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1700));
     await tester.pumpAndSettle();
 
-    expect(navigatedTo, '/login?mode=register');
+    expect(navigatedTo, '/login?mode=register&fromSplash=1');
     expect(find.text('REGISTER_TARGET'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

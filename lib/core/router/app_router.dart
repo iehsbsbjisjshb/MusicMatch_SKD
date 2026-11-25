@@ -107,9 +107,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/login',
         pageBuilder: (context, state) {
           final isReg = state.uri.queryParameters['mode'] == 'register';
+          final fromSplash = state.uri.queryParameters['fromSplash'] == '1';
+          final screen = LoginScreen(
+            initialTab: isReg ? 1 : 0,
+            skipEntranceAnimation: fromSplash,
+          );
+          if (fromSplash) {
+            return NoTransitionPage<void>(
+              key: state.pageKey,
+              child: screen,
+            );
+          }
           return CustomTransitionPage(
             key: state.pageKey,
-            child: LoginScreen(initialTab: isReg ? 1 : 0),
+            child: screen,
             transitionDuration: const Duration(milliseconds: 120),
             reverseTransitionDuration: const Duration(milliseconds: 100),
             transitionsBuilder: (context, animation, _, child) =>
