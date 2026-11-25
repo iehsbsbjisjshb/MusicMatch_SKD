@@ -88,3 +88,9 @@ MusicMatch-main/
 discord_bot/node_modules/
 discord_bot/.env
 
+# Android release signing keys & built APKs (NEVER commit!)
+*.jks
+*.keystore
+android/key.properties
+*.apk
+
