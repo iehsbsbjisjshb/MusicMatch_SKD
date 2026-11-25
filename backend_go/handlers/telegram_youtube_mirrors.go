@@ -24,7 +24,7 @@ var (
 	ytInvidiousNodes   []string
 	ytMirrorsFetchedAt time.Time
 
-	ytMirrorHTTPClient = &http.Client{Timeout: 8 * time.Second}
+	ytMirrorHTTPClient = &http.Client{Timeout: 15 * time.Second}
 	ytStreamDLClient   = &http.Client{Timeout: 3 * time.Minute}
 )
 
@@ -251,7 +251,7 @@ func probeYouTubeViaMirrors(ctx context.Context, videoID string) (*ytMirrorProbe
 		}
 		batch := tasks[start:end]
 
-		batchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		batchCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		resCh := make(chan *ytMirrorProbeResult, len(batch))
 		var wg sync.WaitGroup
 		for _, t := range batch {
@@ -281,7 +281,7 @@ func probeYouTubeViaMirrors(ctx context.Context, videoID string) (*ytMirrorProbe
 				continue
 			}
 			merged = mergeMirrorProbeResults(merged, res)
-			if len(merged.Qualities) >= 4 && merged.AudioURL != "" {
+			if len(merged.Qualities) >= 3 && merged.AudioURL != "" {
 				cancel()
 				log.Printf("[TelegramYT] mirror probe OK via %s (%d qualities)", merged.Source, len(merged.Qualities))
 				return merged, nil
