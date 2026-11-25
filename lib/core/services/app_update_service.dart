@@ -15,7 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api_config.dart';
 
 /// Текущая версия сборки (обновляйте при выпуске нового релиза).
-const String kAppVersion = '1.1.0';
+const String kAppVersion = '1.1.1';
 
 final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
