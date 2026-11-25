@@ -3,6 +3,7 @@
 // Управляет воспроизведением, очередью, громкостью
 // ============================================================
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:just_audio/just_audio.dart';
@@ -174,6 +175,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
     // Если это последний трек в очереди и включено «Радио по треку» — заранее подкидываем похожие
     if (state.autoRadio &&
+        !track.isLocal &&
         state.loopMode == LoopMode.off &&
         currentIndex >= 0 &&
         currentIndex >= effectiveQueue.length - 1) {
@@ -181,25 +183,29 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     }
 
     try {
-      final streamUrl = _musicService.getStreamProxyUrl(
-        track.youtubeId!,
+      final mediaTag = MediaItem(
+        id: track.id,
+        album: track.isLocal ? 'С телефона' : 'MusicMatch',
         title: track.title,
         artist: track.artist,
+        artUri: track.thumbnailUrl != null
+            ? Uri.tryParse(track.thumbnailUrl!)
+            : null,
       );
-      final setUrlFuture = _player.setAudioSource(
-        AudioSource.uri(
-          Uri.parse(streamUrl),
-          tag: MediaItem(
-            id: track.id,
-            album: 'MusicMatch',
-            title: track.title,
-            artist: track.artist,
-            artUri: track.thumbnailUrl != null
-                ? Uri.tryParse(track.thumbnailUrl!)
-                : null,
-          ),
-        ),
-      );
+
+      final AudioSource source;
+      if (track.isLocal && !kIsWeb && track.localPath != null) {
+        source = AudioSource.file(track.localPath!, tag: mediaTag);
+      } else {
+        final streamUrl = _musicService.getStreamProxyUrl(
+          track.youtubeId!,
+          title: track.title,
+          artist: track.artist,
+        );
+        source = AudioSource.uri(Uri.parse(streamUrl), tag: mediaTag);
+      }
+
+      final setUrlFuture = _player.setAudioSource(source);
       // Немедленно переводим плеер в статус воспроизведения без ожидания
       _player.play();
       await setUrlFuture;

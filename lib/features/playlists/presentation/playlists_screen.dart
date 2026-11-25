@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,8 @@ import '../../../core/presentation/liquid_glass.dart';
 import '../../../core/services/discord_service.dart';
 import '../../../core/services/music_service.dart';
 import '../../../core/services/telegram_service.dart';
+import '../../local_music/local_tracks_provider.dart';
+import '../../local_music/local_tracks_sheet.dart';
 import '../../player/presentation/liked_tracks_provider.dart';
 import '../../player/presentation/player_provider.dart';
 import '../../player/presentation/track_actions_sheet.dart';
@@ -112,6 +115,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
   Widget build(BuildContext context) {
     final plState = ref.watch(playlistsProvider);
     final likedState = ref.watch(likedTracksProvider);
+    final localState = ref.watch(localTracksProvider);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -246,7 +250,139 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
 
                 const SizedBox(height: 12),
 
-                // 2. ИИ-подбор плейлиста по настроению
+                // 2. Эксклюзив для APK: Локальная музыка с телефона (офлайн-медиатека)
+                if (!kIsWeb) ...[
+                  GestureDetector(
+                    onTap: () => showLocalTracksSheet(context),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            const Color(0xFF1ED760).withValues(alpha: 0.20),
+                            const Color(0xFF00C2FF).withValues(alpha: 0.12),
+                            const Color(0xFF111320).withValues(alpha: 0.94),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color:
+                              const Color(0xFF1ED760).withValues(alpha: 0.36),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 54,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [Color(0xFF1ED760), Color(0xFF00C2FF)],
+                              ),
+                              borderRadius: BorderRadius.circular(15),
+                            ),
+                            child: const Icon(
+                              Icons.smartphone_rounded,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Flexible(
+                                      child: Text(
+                                        'Музыка с телефона',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: -0.2,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF1ED760)
+                                            .withValues(alpha: 0.18),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                      child: const Text(
+                                        'APK',
+                                        style: TextStyle(
+                                          color: Color(0xFF1ED760),
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  localState.entries.isEmpty
+                                      ? 'Загружайте свои MP3/FLAC • Играет без интернета'
+                                      : '${_pluralTracks(localState.entries.length)} · ${localState.formattedSize} • Офлайн',
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.66),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (localState.entries.isNotEmpty)
+                            IconButton(
+                              tooltip: 'Слушать локальные треки',
+                              icon: const Icon(
+                                Icons.play_circle_filled,
+                                color: Color(0xFF1ED760),
+                                size: 34,
+                              ),
+                              onPressed: () {
+                                final list = localState.tracks;
+                                ref
+                                    .read(playerProvider.notifier)
+                                    .play(list.first, queue: list);
+                              },
+                            )
+                          else
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white.withValues(alpha: 0.10),
+                              ),
+                              child: const Icon(
+                                Icons.add_rounded,
+                                color: Color(0xFF1ED760),
+                                size: 20,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
+                // 3. ИИ-подбор плейлиста по настроению
                 GestureDetector(
                   onTap: () => showAiPlaylistGeneratorSheet(context),
                   child: Container(

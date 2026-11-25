@@ -32,6 +32,12 @@ class Track {
     this.isPreview = false,
   });
 
+  bool get isLocal =>
+      source == 'local' && (youtubeId?.startsWith('local://') ?? false);
+
+  String? get localPath =>
+      isLocal ? youtubeId!.substring('local://'.length) : null;
+
   Track copyWith({
     String? id,
     String? title,
