@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/presentation/music_animations.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../playlists/presentation/playlists_provider.dart';
 import '../../../playlists/presentation/widgets/ai_playlist_sheet.dart';
@@ -45,41 +44,30 @@ class HomeWaveHeroSection extends ConsumerWidget {
     final name = user?.effectiveName ?? '';
     final greetingText = name.isNotEmpty ? '${_greeting()}, $name' : _greeting();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 1. Hero-карточка «Моя Волна»
-        Container(
-          width: double.infinity,
-          padding: EdgeInsets.all(isWide ? 22 : 16),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Color(0xFF17142B),
-                Color(0xFF11121B),
-                Color(0xFF0E1420),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.08),
-              width: 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF7C4DFF).withValues(alpha: 0.14),
-                blurRadius: 28,
-                offset: const Offset(-6, -4),
+    return RepaintBoundary(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 1. Hero-карточка «Моя Волна» (без тяжёлых размытых теней при скролле)
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.all(isWide ? 22 : 16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF17142B),
+                  Color(0xFF11121B),
+                  Color(0xFF0E1420),
+                ],
               ),
-              BoxShadow(
-                color: const Color(0xFF00E5FF).withValues(alpha: 0.08),
-                blurRadius: 28,
-                offset: const Offset(8, 10),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.09),
+                width: 1,
               ),
-            ],
-          ),
+            ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -147,10 +135,7 @@ class HomeWaveHeroSection extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  _WavePlayButton(
-                    isPlaying: isPlaying,
-                    onTap: onStartWave,
-                  ),
+                  _WavePlayButton(onTap: onStartWave),
                 ],
               ),
               const SizedBox(height: 14),
@@ -254,73 +239,28 @@ class HomeWaveHeroSection extends ConsumerWidget {
             return Wrap(
               spacing: spacing,
               runSpacing: spacing,
-              children: [
-                for (var i = 0; i < tiles.length; i++)
-                  StaggeredReveal(
-                    index: i,
-                    stepMs: 42,
-                    offsetY: 10,
-                    child: tiles[i],
-                  ),
-              ],
+              children: tiles,
             );
           },
         ),
       ],
+      ),
     );
   }
 }
 
 class _WavePlayButton extends StatefulWidget {
-  final bool isPlaying;
   final VoidCallback onTap;
 
-  const _WavePlayButton({
-    required this.isPlaying,
-    required this.onTap,
-  });
+  const _WavePlayButton({required this.onTap});
 
   @override
   State<_WavePlayButton> createState() => _WavePlayButtonState();
 }
 
-class _WavePlayButtonState extends State<_WavePlayButton>
-    with SingleTickerProviderStateMixin {
+class _WavePlayButtonState extends State<_WavePlayButton> {
   bool _pressed = false;
   bool _hovered = false;
-  late final AnimationController _breathCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _breathCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2800),
-    );
-    if (widget.isPlaying) {
-      _breathCtrl.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _WavePlayButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isPlaying && !_breathCtrl.isAnimating) {
-      _breathCtrl.repeat(reverse: true);
-    } else if (!widget.isPlaying && _breathCtrl.isAnimating) {
-      _breathCtrl.animateTo(
-        0.0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
-  @override
-  void dispose() {
-    _breathCtrl.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -333,54 +273,36 @@ class _WavePlayButtonState extends State<_WavePlayButton>
         onTapUp: (_) => setState(() => _pressed = false),
         onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
-        child: AnimatedBuilder(
-          animation: _breathCtrl,
-          builder: (_, child) {
-            final pulse = Curves.easeInOut.transform(_breathCtrl.value);
-            return AnimatedScale(
-              scale: _pressed
-                  ? 0.92
-                  : (_hovered ? 1.04 : (1.0 + pulse * 0.025)),
-              duration: const Duration(milliseconds: 150),
-              curve: Curves.easeOutBack,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFF7C4DFF), Color(0xFF00D4FF)],
+        child: AnimatedScale(
+          scale: _pressed ? 0.93 : (_hovered ? 1.04 : 1.0),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF7C4DFF), Color(0xFF00D4FF)],
+              ),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
+                SizedBox(width: 4),
+                Text(
+                  'Волна',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.1,
                   ),
-                  borderRadius: BorderRadius.circular(999),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF00D4FF)
-                          .withValues(alpha: 0.28 + pulse * 0.22),
-                      blurRadius: 16 + pulse * 10,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
                 ),
-                child: child,
-              ),
-            );
-          },
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
-              SizedBox(width: 4),
-              Text(
-                'Волна',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.1,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
