@@ -55,6 +55,9 @@ class MusicMatchApp extends ConsumerWidget {
       theme: AppTheme.dark,
       scrollBehavior: const _AppScrollBehavior(),
       routerConfig: router,
+      builder: (context, child) => SelectionArea(
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }
@@ -72,7 +75,6 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
   @override
   Set<PointerDeviceKind> get dragDevices => const {
         PointerDeviceKind.touch,
-        PointerDeviceKind.mouse,
         PointerDeviceKind.trackpad,
         PointerDeviceKind.stylus,
         PointerDeviceKind.unknown,
