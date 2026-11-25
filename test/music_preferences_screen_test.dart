@@ -93,4 +93,43 @@ void main() {
     expect(find.text('Сохранить и слушать'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'MusicPreferencesScreen deduplicates custom artist case-insensitively and removes custom chip',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [authUserProvider.overrideWith((ref) => null)],
+        child: const MaterialApp(
+          home: MusicPreferencesScreen(isOnboarding: false),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    // Typing "miyagi" should select existing "Miyagi" suggestion without creating a duplicate chip
+    await tester.enterText(find.byType(TextField), 'miyagi');
+    await tester.tap(find.text('Добавить'));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('Miyagi'), findsOneWidget);
+    expect(find.text('Выбрано: 1'), findsOneWidget);
+
+    // Typing a brand-new custom artist adds it and tapping it removes it cleanly
+    await tester.enterText(find.byType(TextField), 'Kavinsky');
+    await tester.tap(find.text('Добавить'));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('Kavinsky'), findsOneWidget);
+    expect(find.text('Выбрано: 2'), findsOneWidget);
+
+    await tester.tap(find.text('Kavinsky'));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('Kavinsky'), findsNothing);
+    expect(find.text('Выбрано: 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -62,4 +62,12 @@ void main() {
     expect(service.searchedQueries, ['Daft Punk', 'Фонк музыка']);
     expect(tracks.map((t) => t.id).toList(), ['t_1_1', 't_2_1', 'dup_id']);
   });
+
+  test('sanitizePreferenceList trims, deduplicates case-insensitively, and caps size', () {
+    final cleaned = sanitizePreferenceList(
+      ['  Miyagi ', 'miyagi', 'MIYAGI', '', '   ', 'Daft Punk', 'Кино'],
+      maxCount: 2,
+    );
+    expect(cleaned, ['Miyagi', 'Daft Punk']);
+  });
 }

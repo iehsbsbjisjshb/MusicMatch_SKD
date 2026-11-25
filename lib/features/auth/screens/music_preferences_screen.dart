@@ -31,6 +31,8 @@ class _MusicPreferencesScreenState
   final _customArtistCtrl = TextEditingController();
   final Set<String> _selectedGenres = {};
   final Set<String> _selectedArtists = {};
+  bool _loadingRemote = false;
+  bool _userModified = false;
   bool _saving = false;
   bool _exiting = false;
 
@@ -57,20 +59,30 @@ class _MusicPreferencesScreenState
         _selectedGenres.addAll(local.genres);
         _selectedArtists.addAll(local.artists);
       });
+    } else if (mounted) {
+      setState(() => _loadingRemote = true);
     }
-    final remote = await svc.fetchPreferences(
-      userId: user.userId,
-      token: user.token,
-    );
-    if (mounted && remote.isNotEmpty) {
-      setState(() {
-        _selectedGenres
-          ..clear()
-          ..addAll(remote.genres);
-        _selectedArtists
-          ..clear()
-          ..addAll(remote.artists);
-      });
+
+    try {
+      final remote = await svc.fetchPreferences(
+        userId: user.userId,
+        token: user.token,
+      );
+      if (!mounted || _userModified) return;
+      if (remote.isNotEmpty) {
+        setState(() {
+          _selectedGenres
+            ..clear()
+            ..addAll(remote.genres);
+          _selectedArtists
+            ..clear()
+            ..addAll(remote.artists);
+        });
+      }
+    } finally {
+      if (mounted && _loadingRemote) {
+        setState(() => _loadingRemote = false);
+      }
     }
   }
 
@@ -81,11 +93,102 @@ class _MusicPreferencesScreenState
     super.dispose();
   }
 
-  void _addCustomArtist() {
-    final name = _customArtistCtrl.text.trim();
-    if (name.isEmpty) return;
+  String? _findSuggestionIgnoreCase(String value) {
+    final lower = value.toLowerCase();
+    for (final suggestion in preferredArtistSuggestions) {
+      if (suggestion.toLowerCase() == lower) return suggestion;
+    }
+    return null;
+  }
+
+  bool _containsIgnoreCase(Iterable<String> items, String value) {
+    final lower = value.toLowerCase();
+    return items.any((item) => item.toLowerCase() == lower);
+  }
+
+  void _toggleGenre(String genre) {
     setState(() {
-      _selectedArtists.add(name);
+      _userModified = true;
+      if (_selectedGenres.contains(genre)) {
+        _selectedGenres.remove(genre);
+      } else {
+        if (_selectedGenres.length >= maxPreferredGenres) {
+          AppToast.show(
+            context,
+            'Можно выбрать до $maxPreferredGenres жанров',
+            type: AppToastType.info,
+          );
+          return;
+        }
+        _selectedGenres.add(genre);
+      }
+    });
+  }
+
+  void _toggleArtist(String artist) {
+    setState(() {
+      _userModified = true;
+      final existing = _selectedArtists.cast<String?>().firstWhere(
+            (a) => a != null && a.toLowerCase() == artist.toLowerCase(),
+            orElse: () => null,
+          );
+      if (existing != null) {
+        _selectedArtists.remove(existing);
+      } else {
+        if (_selectedArtists.length >= maxPreferredArtists) {
+          AppToast.show(
+            context,
+            'Можно выбрать до $maxPreferredArtists исполнителей',
+            type: AppToastType.info,
+          );
+          return;
+        }
+        _selectedArtists.add(artist);
+      }
+    });
+  }
+
+  bool _addCustomArtist({bool showFeedback = true}) {
+    final raw = _customArtistCtrl.text.trim();
+    if (raw.isEmpty) return false;
+
+    final canonical = _findSuggestionIgnoreCase(raw) ?? raw;
+    if (_containsIgnoreCase(_selectedArtists, canonical)) {
+      _customArtistCtrl.clear();
+      if (showFeedback) {
+        AppToast.show(
+          context,
+          '«$canonical» уже добавлен',
+          type: AppToastType.info,
+        );
+      }
+      return false;
+    }
+
+    if (_selectedArtists.length >= maxPreferredArtists) {
+      if (showFeedback) {
+        AppToast.show(
+          context,
+          'Можно выбрать до $maxPreferredArtists исполнителей',
+          type: AppToastType.info,
+        );
+      }
+      return false;
+    }
+
+    setState(() {
+      _userModified = true;
+      _selectedArtists.add(canonical);
+      _customArtistCtrl.clear();
+    });
+    return true;
+  }
+
+  void _clearAll() {
+    setState(() {
+      _userModified = true;
+      _selectedGenres.clear();
+      _selectedArtists.clear();
       _customArtistCtrl.clear();
     });
   }
@@ -111,7 +214,14 @@ class _MusicPreferencesScreenState
 
   Future<void> _save() async {
     if (_saving || _exiting) return;
-    if (_selectedGenres.isEmpty && _selectedArtists.isEmpty) {
+    // Автоматически добавляем введённого, но не подтверждённого кнопкой исполнителя.
+    if (_customArtistCtrl.text.trim().isNotEmpty) {
+      _addCustomArtist(showFeedback: false);
+    }
+
+    if (widget.isOnboarding &&
+        _selectedGenres.isEmpty &&
+        _selectedArtists.isEmpty) {
       AppToast.show(
         context,
         'Выберите хотя бы один жанр или исполнителя',
@@ -123,16 +233,33 @@ class _MusicPreferencesScreenState
     setState(() => _saving = true);
     try {
       final user = ref.read(authUserProvider);
+      UserMusicPreferences? savedPrefs;
       if (user != null) {
-        await ref.read(musicPreferencesServiceProvider).savePreferences(
-              userId: user.userId,
-              token: user.token,
-              genres: _selectedGenres.toList(),
-              artists: _selectedArtists.toList(),
-            );
+        savedPrefs =
+            await ref.read(musicPreferencesServiceProvider).savePreferences(
+                  userId: user.userId,
+                  token: user.token,
+                  genres: _selectedGenres.toList(),
+                  artists: _selectedArtists.toList(),
+                );
+        ref.read(musicPreferencesRevisionProvider.notifier).state++;
       }
       if (!mounted) return;
-      AppToast.success(context, 'Предпочтения сохранены! Подбираем музыку');
+      if (_selectedGenres.isEmpty && _selectedArtists.isEmpty) {
+        AppToast.show(
+          context,
+          'Предпочтения сброшены',
+          type: AppToastType.info,
+        );
+      } else if (savedPrefs != null && !savedPrefs.syncedWithServer) {
+        AppToast.show(
+          context,
+          'Сохранено на устройстве (нет связи с сервером)',
+          type: AppToastType.info,
+        );
+      } else {
+        AppToast.success(context, 'Предпочтения сохранены! Подбираем музыку');
+      }
       await _finishOnboardingSmoothly(saved: true);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -151,8 +278,10 @@ class _MusicPreferencesScreenState
   @override
   Widget build(BuildContext context) {
     final customArtists = _selectedArtists
-        .where((a) => !preferredArtistSuggestions.contains(a))
+        .where((a) => _findSuggestionIgnoreCase(a) == null)
         .toList();
+    final hasSelection =
+        _selectedGenres.isNotEmpty || _selectedArtists.isNotEmpty;
 
     final cardContent = _buildAnimatedCard(customArtists);
 
@@ -176,9 +305,13 @@ class _MusicPreferencesScreenState
                 SafeArea(
                   child: Center(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 20,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        20,
+                        16,
+                        20 + MediaQuery.viewInsetsOf(context).bottom,
                       ),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 560),
@@ -222,13 +355,22 @@ class _MusicPreferencesScreenState
                 'Пропустить',
                 style: TextStyle(color: Colors.white60, fontSize: 13),
               ),
+            )
+          else if (hasSelection)
+            TextButton(
+              onPressed: _saving ? null : _clearAll,
+              child: const Text(
+                'Сбросить',
+                style: TextStyle(color: Colors.white54, fontSize: 13),
+              ),
             ),
         ],
       ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
               child: AnimatedBuilder(
@@ -362,7 +504,7 @@ class _MusicPreferencesScreenState
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Подберём персональные треки в ленте «Для вас» и подходящих собеседников',
+                        'Подберём персональные треки и радио в ленте «Для вас»',
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.62),
                           fontSize: 12.5,
@@ -372,7 +514,19 @@ class _MusicPreferencesScreenState
                     ],
                   ),
                 ),
-                if (widget.asOverlayCard && widget.isOnboarding)
+                if (_loadingRemote)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10, left: 6),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFF00E5FF),
+                      ),
+                    ),
+                  )
+                else if (widget.asOverlayCard && widget.isOnboarding)
                   IconButton(
                     tooltip: 'Пропустить',
                     onPressed: _saving ? null : _skip,
@@ -412,15 +566,7 @@ class _MusicPreferencesScreenState
                           Color(0xFF7C4DFF),
                           Color(0xFF00C2FF),
                         ],
-                        onTap: () {
-                          setState(() {
-                            if (_selectedGenres.contains(genre)) {
-                              _selectedGenres.remove(genre);
-                            } else {
-                              _selectedGenres.add(genre);
-                            }
-                          });
-                        },
+                        onTap: () => _toggleGenre(genre),
                       ),
                   ],
                 ),
@@ -447,38 +593,23 @@ class _MusicPreferencesScreenState
                     for (final artist in preferredArtistSuggestions)
                       _AnimatedTasteChip(
                         label: artist,
-                        selected: _selectedArtists.contains(artist),
+                        selected: _containsIgnoreCase(_selectedArtists, artist),
                         accentGradient: const [
                           Color(0xFF00C2FF),
                           Color(0xFF1ED760),
                         ],
-                        onTap: () {
-                          setState(() {
-                            if (_selectedArtists.contains(artist)) {
-                              _selectedArtists.remove(artist);
-                            } else {
-                              _selectedArtists.add(artist);
-                            }
-                          });
-                        },
+                        onTap: () => _toggleArtist(artist),
                       ),
                     for (final artist in customArtists)
-                      InputChip(
-                        label: Text(
-                          artist,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.white,
-                          ),
-                        ),
-                        backgroundColor:
-                            const Color(0xFF7C4DFF).withValues(alpha: 0.50),
-                        deleteIconColor: Colors.white70,
-                        side: BorderSide(
-                          color: const Color(0xFF00E5FF).withValues(alpha: 0.5),
-                        ),
-                        onDeleted: () =>
-                            setState(() => _selectedArtists.remove(artist)),
+                      _AnimatedTasteChip(
+                        label: artist,
+                        selected: true,
+                        removable: true,
+                        accentGradient: const [
+                          Color(0xFF7C4DFF),
+                          Color(0xFF00E5FF),
+                        ],
+                        onTap: () => _toggleArtist(artist),
                       ),
                   ],
                 ),
@@ -673,12 +804,14 @@ class _SectionHeaderRow extends StatelessWidget {
 class _AnimatedTasteChip extends StatefulWidget {
   final String label;
   final bool selected;
+  final bool removable;
   final List<Color> accentGradient;
   final VoidCallback onTap;
 
   const _AnimatedTasteChip({
     required this.label,
     required this.selected,
+    this.removable = false,
     required this.accentGradient,
     required this.onTap,
   });
@@ -753,6 +886,14 @@ class _AnimatedTasteChipState extends State<_AnimatedTasteChip> {
                   fontWeight: s ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),
+              if (widget.removable) ...[
+                const SizedBox(width: 5),
+                Icon(
+                  Icons.close_rounded,
+                  size: 14,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ],
             ],
           ),
         ),

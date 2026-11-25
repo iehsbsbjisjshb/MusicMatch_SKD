@@ -155,14 +155,23 @@ func extractBearerUserID(r *http.Request) string {
 
 func sanitizeStringSlice(items []string, maxCount, maxItemLen int) []string {
 	out := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		cleaned := sanitizeServerPayload(item)
 		if cleaned == "" {
 			continue
 		}
-		if len(cleaned) > maxItemLen {
-			cleaned = cleaned[:maxItemLen]
+		if runes := []rune(cleaned); len(runes) > maxItemLen {
+			cleaned = strings.TrimSpace(string(runes[:maxItemLen]))
 		}
+		if cleaned == "" {
+			continue
+		}
+		key := strings.ToLower(cleaned)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
 		out = append(out, cleaned)
 		if len(out) >= maxCount {
 			break

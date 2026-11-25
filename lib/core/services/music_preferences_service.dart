@@ -77,16 +77,38 @@ List<String> buildClientRecommendationQueries(
   return queries;
 }
 
+/// Максимальное количество выбранных жанров и исполнителей (синхронно с бэкендом).
+const maxPreferredGenres = 20;
+const maxPreferredArtists = 20;
+
+/// Удаляет лишние пробелы и дубликаты (без учёта регистра), ограничивая размер списка.
+List<String> sanitizePreferenceList(List<String> items, {int maxCount = 20}) {
+  final seen = <String>{};
+  final out = <String>[];
+  for (final raw in items) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) continue;
+    final key = trimmed.toLowerCase();
+    if (seen.add(key)) {
+      out.add(trimmed);
+      if (out.length >= maxCount) break;
+    }
+  }
+  return out;
+}
+
 /// Сохранённые музыкальные предпочтения пользователя.
 class UserMusicPreferences {
   final List<String> genres;
   final List<String> artists;
   final bool onboarded;
+  final bool syncedWithServer;
 
   const UserMusicPreferences({
     this.genres = const [],
     this.artists = const [],
     this.onboarded = false,
+    this.syncedWithServer = true,
   });
 
   bool get isEmpty => genres.isEmpty && artists.isEmpty;
@@ -95,6 +117,10 @@ class UserMusicPreferences {
 
 /// Указывает роутеру, нужно ли после входа/регистрации показать выбор вкусов.
 final needsTasteOnboardingProvider = StateProvider<bool>((ref) => false);
+
+/// Ревизия сохранённых вкусов — инкрементируется при каждом сохранении,
+/// чтобы Главная и Профиль мгновенно обновлялись синхронно.
+final musicPreferencesRevisionProvider = StateProvider<int>((ref) => 0);
 
 final musicPreferencesServiceProvider = Provider<MusicPreferencesService>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
@@ -166,15 +192,27 @@ class MusicPreferencesService {
       final data = resp.data is Map
           ? Map<String, dynamic>.from(resp.data as Map)
           : <String, dynamic>{};
-      final genres = (data['genres'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[];
-      final artists = (data['artists'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[];
+      final genres = sanitizePreferenceList(
+        (data['genres'] as List?)?.map((e) => e.toString()).toList() ??
+            const <String>[],
+        maxCount: maxPreferredGenres,
+      );
+      final artists = sanitizePreferenceList(
+        (data['artists'] as List?)?.map((e) => e.toString()).toList() ??
+            const <String>[],
+        maxCount: maxPreferredArtists,
+      );
       final hasPrefs = genres.isNotEmpty || artists.isNotEmpty;
       final merged = UserMusicPreferences(
-        genres: genres,
-        artists: artists,
+        genres: hasPrefs ? genres : (local.isNotEmpty ? local.genres : const []),
+        artists:
+            hasPrefs ? artists : (local.isNotEmpty ? local.artists : const []),
         onboarded: local.onboarded || hasPrefs,
+        syncedWithServer: true,
       );
-      if (hasPrefs) saveLocal(userId, merged);
+      if (hasPrefs) {
+        saveLocal(userId, merged);
+      }
       return merged;
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) {
@@ -232,33 +270,51 @@ class MusicPreferencesService {
     required List<String> genres,
     required List<String> artists,
   }) async {
-    final cleanGenres = genres.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
-    final cleanArtists = artists.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+    final cleanGenres = sanitizePreferenceList(
+      genres,
+      maxCount: maxPreferredGenres,
+    );
+    final cleanArtists = sanitizePreferenceList(
+      artists,
+      maxCount: maxPreferredArtists,
+    );
+
+    var synced = token.isEmpty;
+    if (token.isNotEmpty) {
+      try {
+        final resp = await _dio.post(
+          '/music/preferences',
+          data: {'genres': cleanGenres, 'artists': cleanArtists},
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        );
+        synced = (resp.statusCode ?? 0) >= 200 && (resp.statusCode ?? 0) < 300;
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404 &&
+            (cleanArtists.isNotEmpty || cleanGenres.isNotEmpty)) {
+          synced = await _saveViaMatchingFallback(
+            token,
+            cleanGenres,
+            cleanArtists,
+          );
+        } else {
+          synced = false;
+        }
+      } catch (_) {
+        synced = false;
+      }
+    }
 
     final prefs = UserMusicPreferences(
       genres: cleanGenres,
       artists: cleanArtists,
       onboarded: true,
+      syncedWithServer: synced,
     );
     saveLocal(userId, prefs);
-
-    if (token.isNotEmpty) {
-      try {
-        await _dio.post(
-          '/music/preferences',
-          data: {'genres': cleanGenres, 'artists': cleanArtists},
-          options: Options(headers: {'Authorization': 'Bearer $token'}),
-        );
-      } on DioException catch (e) {
-        if (e.response?.statusCode == 404 && (cleanArtists.isNotEmpty || cleanGenres.isNotEmpty)) {
-          await _saveViaMatchingFallback(token, cleanGenres, cleanArtists);
-        }
-      } catch (_) {}
-    }
     return prefs;
   }
 
-  Future<void> _saveViaMatchingFallback(
+  Future<bool> _saveViaMatchingFallback(
     String token,
     List<String> genres,
     List<String> artists,
@@ -275,7 +331,10 @@ class MusicPreferencesService {
           options: Options(headers: {'Authorization': 'Bearer $token'}),
         );
       }
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void markSkipped(String userId) {

@@ -293,20 +293,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     if (user == null) return;
     final svc = ref.read(musicPreferencesServiceProvider);
     final local = svc.loadLocal(user.userId);
-    if (mounted && local.isNotEmpty) {
+    if (mounted) {
       setState(() => _prefs = local);
     }
     final remote = await svc.fetchPreferences(
       userId: user.userId,
       token: user.token,
     );
-    if (mounted && remote.isNotEmpty) {
+    if (mounted) {
       setState(() => _prefs = remote);
     }
   }
 
   Future<void> _openPreferencesEditor() async {
-    final updated = await Navigator.of(context).push<bool>(
+    final updated = await Navigator.of(context, rootNavigator: true).push<bool>(
       MaterialPageRoute(
         builder: (_) => const MusicPreferencesScreen(isOnboarding: false),
       ),
@@ -549,6 +549,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(musicPreferencesRevisionProvider, (prev, next) {
+      if (prev != next && mounted) {
+        _loadMusicPrefs();
+      }
+    });
     final user = ref.watch(authUserProvider);
     final likedState = ref.watch(likedTracksProvider);
     final playlistsState = ref.watch(playlistsProvider);

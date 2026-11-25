@@ -183,3 +183,15 @@ func TestIsSoundCloudPreview(t *testing.T) {
 		t.Error("expected normal 210s public track NOT to be preview")
 	}
 }
+
+func TestSanitizeStringSliceUTF8AndDedup(t *testing.T) {
+	got := sanitizeStringSlice(
+		[]string{"  Miyagi ", "miyagi", "🔥 Фонк", "🔥 фонк", "ОченьДлинноеНазваниеИсполнителя"},
+		20,
+		10,
+	)
+	want := []string{"Miyagi", "🔥 Фонк", "ОченьДлинн"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sanitizeStringSlice() = %v, want %v", got, want)
+	}
+}

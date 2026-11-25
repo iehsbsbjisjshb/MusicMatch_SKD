@@ -175,7 +175,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _openPreferencesEditor() async {
-    final updated = await Navigator.of(context).push<bool>(
+    final updated = await Navigator.of(context, rootNavigator: true).push<bool>(
       MaterialPageRoute(
         builder: (_) => const MusicPreferencesScreen(isOnboarding: false),
       ),
@@ -261,6 +261,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     ref.listen<bool>(needsTasteOnboardingProvider, (prev, next) {
       if (prev == true && next == false && mounted) {
+        setState(() {
+          _forYouFuture = _fetchForYou();
+        });
+      }
+    });
+    ref.listen<int>(musicPreferencesRevisionProvider, (prev, next) {
+      if (prev != next && mounted) {
         setState(() {
           _forYouFuture = _fetchForYou();
         });
