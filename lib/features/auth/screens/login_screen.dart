@@ -445,134 +445,148 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     required bool isWide,
     required bool showBrandInCard,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF131522),
-            Color(0xFF0C0D15),
+    return _SpotlightCardWrapper(
+      borderRadius: 28,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF131522),
+              Color(0xFF0C0D15),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.10),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.52),
+              blurRadius: 34,
+              offset: const Offset(0, 18),
+            ),
           ],
         ),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.10),
-          width: 1,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.52),
-            blurRadius: 34,
-            offset: const Offset(0, 18),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Тонкая световая линия-акцент вверху карточки (Linear / Apple style)
-            Container(
-              height: 2.5,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Color(0xFF7C4DFF),
-                    Color(0xFF00E5FF),
-                    Color(0xFF1ED760),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Тонкая световая линия-акцент с плавным бликом (Linear / Apple style)
+              AnimatedBuilder(
+                animation: _pulseCtrl,
+                builder: (_, __) {
+                  final sweep = -1.2 + _pulseCtrl.value * 2.4;
+                  return Container(
+                    height: 2.5,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment(sweep - 0.8, 0),
+                        end: Alignment(sweep + 0.8, 0),
+                        colors: const [
+                          Color(0xFF7C4DFF),
+                          Color(0xFF00E5FF),
+                          Color(0xFFFFFFFF),
+                          Color(0xFF1ED760),
+                          Color(0xFF7C4DFF),
+                        ],
+                        stops: const [0.0, 0.36, 0.5, 0.64, 1.0],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              Padding(
+                padding: EdgeInsets.all(isWide ? 30 : 22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildHeader(showBrand: showBrandInCard),
+                    if (forcedReason != null && forcedReason.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      _buildForcedReasonBanner(forcedReason),
+                    ],
+                    const SizedBox(height: 22),
+                    _buildSegmentedTabs(),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      child: _error != null
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: _ShakeErrorBanner(
+                                key: ValueKey(_error),
+                                message: _error!,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    const SizedBox(height: 20),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, anim) {
+                          final isReg =
+                              child.key == const ValueKey('register-form');
+                          final beginOffset = isReg
+                              ? const Offset(0.06, 0)
+                              : const Offset(-0.06, 0);
+                          return FadeTransition(
+                            opacity: anim,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: beginOffset,
+                                end: Offset.zero,
+                              ).animate(anim),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: _activeTab == 0
+                            ? _LoginForm(
+                                key: const ValueKey('login-form'),
+                                emailCtrl: _loginEmail,
+                                passCtrl: _loginPass,
+                                obscure: _obscure,
+                                loading: _loading,
+                                onToggleObscure: () =>
+                                    setState(() => _obscure = !_obscure),
+                                onForgotPassword: _showForgotPasswordDialog,
+                                onSubmit: _doLogin,
+                              )
+                            : _RegisterForm(
+                                key: const ValueKey('register-form'),
+                                emailCtrl: _regEmail,
+                                nameCtrl: _regName,
+                                passCtrl: _regPass,
+                                pass2Ctrl: _regPass2,
+                                obscure: _obscure,
+                                loading: _loading,
+                                onToggleObscure: () =>
+                                    setState(() => _obscure = !_obscure),
+                                onOpenVerificationPreview: () =>
+                                    _showEmailVerificationDialog(
+                                  initialEmail: _regEmail.text.trim(),
+                                ),
+                                onSubmit: _doRegister,
+                              ),
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ),
-            Padding(
-              padding: EdgeInsets.all(isWide ? 30 : 22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildHeader(showBrand: showBrandInCard),
-                  if (forcedReason != null && forcedReason.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    _buildForcedReasonBanner(forcedReason),
-                  ],
-                  const SizedBox(height: 22),
-                  _buildSegmentedTabs(),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    child: _error != null
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 14),
-                            child: _ShakeErrorBanner(
-                              key: ValueKey(_error),
-                              message: _error!,
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  const SizedBox(height: 20),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.topCenter,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      transitionBuilder: (child, anim) {
-                        final isReg =
-                            child.key == const ValueKey('register-form');
-                        final beginOffset = isReg
-                            ? const Offset(0.06, 0)
-                            : const Offset(-0.06, 0);
-                        return FadeTransition(
-                          opacity: anim,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: beginOffset,
-                              end: Offset.zero,
-                            ).animate(anim),
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: _activeTab == 0
-                          ? _LoginForm(
-                              key: const ValueKey('login-form'),
-                              emailCtrl: _loginEmail,
-                              passCtrl: _loginPass,
-                              obscure: _obscure,
-                              loading: _loading,
-                              onToggleObscure: () =>
-                                  setState(() => _obscure = !_obscure),
-                              onForgotPassword: _showForgotPasswordDialog,
-                              onSubmit: _doLogin,
-                            )
-                          : _RegisterForm(
-                              key: const ValueKey('register-form'),
-                              emailCtrl: _regEmail,
-                              nameCtrl: _regName,
-                              passCtrl: _regPass,
-                              pass2Ctrl: _regPass2,
-                              obscure: _obscure,
-                              loading: _loading,
-                              onToggleObscure: () =>
-                                  setState(() => _obscure = !_obscure),
-                              onOpenVerificationPreview: () =>
-                                  _showEmailVerificationDialog(
-                                initialEmail: _regEmail.text.trim(),
-                              ),
-                              onSubmit: _doRegister,
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1385,7 +1399,7 @@ class _AuthTextField extends StatelessWidget {
   }
 }
 
-class _PrimaryAuthButton extends StatelessWidget {
+class _PrimaryAuthButton extends StatefulWidget {
   final String label;
   final bool loading;
   final VoidCallback onPressed;
@@ -1397,54 +1411,206 @@ class _PrimaryAuthButton extends StatelessWidget {
   });
 
   @override
+  State<_PrimaryAuthButton> createState() => _PrimaryAuthButtonState();
+}
+
+class _PrimaryAuthButtonState extends State<_PrimaryAuthButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _sheenCtrl;
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sheenCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 680),
+    );
+  }
+
+  @override
+  void dispose() {
+    _sheenCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 48,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
-          ),
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF00C2FF).withValues(alpha: 0.28),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: ElevatedButton(
-          onPressed: loading ? null : onPressed,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            shadowColor: Colors.transparent,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
+    return MouseRegion(
+      cursor: widget.loading
+          ? SystemMouseCursors.basic
+          : SystemMouseCursors.click,
+      onEnter: (_) {
+        setState(() => _hovered = true);
+        if (!widget.loading) _sheenCtrl.forward(from: 0);
+      },
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        child: AnimatedScale(
+          scale: _pressed ? 0.975 : (_hovered ? 1.012 : 1.0),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          child: SizedBox(
+            height: 48,
+            child: ClipRRect(
               borderRadius: BorderRadius.circular(14),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [Color(0xFF7C4DFF), Color(0xFF00C2FF)],
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  // Диагональный световой блик при наведении (Apple / Stripe style)
+                  IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: _sheenCtrl,
+                      builder: (_, __) {
+                        if (!_sheenCtrl.isAnimating) {
+                          return const SizedBox.shrink();
+                        }
+                        final t = Curves.easeOutCubic.transform(_sheenCtrl.value);
+                        final x = -1.6 + t * 3.2;
+                        return DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment(x - 0.45, -1),
+                              end: Alignment(x + 0.45, 1),
+                              colors: [
+                                Colors.white.withValues(alpha: 0.0),
+                                Colors.white.withValues(alpha: 0.24),
+                                Colors.white.withValues(alpha: 0.0),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  ElevatedButton(
+                    onPressed: widget.loading ? null : widget.onPressed,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: widget.loading
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            widget.label,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                  ),
+                ],
+              ),
             ),
           ),
-          child: loading
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: Colors.white,
-                  ),
-                )
-              : Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.2,
-                  ),
-                ),
         ),
       ),
     );
   }
+}
+
+/// Интерактивный курсорный свет (Linear / Vercel spotlight) поверх карточки без пересборки формы.
+class _SpotlightCardWrapper extends StatefulWidget {
+  final double borderRadius;
+  final Widget child;
+
+  const _SpotlightCardWrapper({
+    required this.borderRadius,
+    required this.child,
+  });
+
+  @override
+  State<_SpotlightCardWrapper> createState() => _SpotlightCardWrapperState();
+}
+
+class _SpotlightCardWrapperState extends State<_SpotlightCardWrapper> {
+  final ValueNotifier<Offset?> _cursorPos = ValueNotifier<Offset?>(null);
+
+  @override
+  void dispose() {
+    _cursorPos.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onHover: (e) => _cursorPos.value = e.localPosition,
+      onExit: (_) => _cursorPos.value = null,
+      child: Stack(
+        children: [
+          widget.child,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(widget.borderRadius),
+                child: RepaintBoundary(
+                  child: ValueListenableBuilder<Offset?>(
+                    valueListenable: _cursorPos,
+                    builder: (_, pos, __) => CustomPaint(
+                      painter: _CursorSpotlightPainter(pos),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CursorSpotlightPainter extends CustomPainter {
+  final Offset? position;
+
+  const _CursorSpotlightPainter(this.position);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pos = position;
+    if (pos == null) return;
+    final paint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          const Color(0xFF00E5FF).withValues(alpha: 0.085),
+          const Color(0xFF7C4DFF).withValues(alpha: 0.045),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.45, 1.0],
+      ).createShader(Rect.fromCircle(center: pos, radius: 190));
+    canvas.drawCircle(pos, 190, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CursorSpotlightPainter oldDelegate) =>
+      oldDelegate.position != position;
 }
 
 /// 2-step animated Forgot Password modal wired to /auth/forgot-password and /auth/reset-password.
@@ -2183,9 +2349,9 @@ class _AuthAuroraPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final basePaint = Paint()
       ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFF070811), Color(0xFF0C0E1B), Color(0xFF070811)],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF0B0C14), Color(0xFF09090D), Color(0xFF060609)],
       ).createShader(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, basePaint);
 
@@ -2201,51 +2367,105 @@ class _AuthAuroraPainter extends CustomPainter {
 
     drawOrb(
       Offset(
-        size.width * (0.20 + 0.05 * math.sin(angle)),
+        size.width * (0.18 + 0.05 * math.sin(angle)),
         size.height * (0.22 + 0.04 * math.cos(angle)),
       ),
-      size.shortestSide * 0.48,
+      size.shortestSide * 0.50,
       const Color(0xFF7C4DFF),
-      0.24,
+      0.16,
     );
     drawOrb(
       Offset(
-        size.width * (0.82 - 0.05 * math.cos(angle)),
-        size.height * (0.74 + 0.05 * math.sin(angle)),
+        size.width * (0.84 - 0.05 * math.cos(angle)),
+        size.height * (0.76 + 0.04 * math.sin(angle)),
       ),
-      size.shortestSide * 0.44,
+      size.shortestSide * 0.46,
       const Color(0xFF00E5FF),
-      0.18,
-    );
-    drawOrb(
-      Offset(
-        size.width * (0.76 + 0.03 * math.sin(angle)),
-        size.height * (0.20 - 0.03 * math.cos(angle)),
-      ),
-      size.shortestSide * 0.34,
-      const Color(0xFF1ED760),
-      0.13,
-    );
-    drawOrb(
-      Offset(
-        size.width * 0.25,
-        size.height * 0.85,
-      ),
-      size.shortestSide * 0.32,
-      const Color(0xFFFF4D9D),
-      0.10,
+      0.12,
     );
 
-    final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.025)
-      ..strokeWidth = 1;
-    const step = 64.0;
-    for (double x = 0; x < size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    // 1. Деликатная точечная матрица (Linear / Vercel dot-grid)
+    final dotPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.045)
+      ..style = PaintingStyle.fill;
+    const step = 34.0;
+    for (double x = step * 0.5; x < size.width; x += step) {
+      for (double y = step * 0.5; y < size.height; y += step) {
+        canvas.drawCircle(Offset(x, y), 1.0, dotPaint);
+      }
     }
-    for (double y = 0; y < size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+
+    // 2. Две тонкие звуковые волны, плавно плывущие в глубине фона
+    void drawWaveRibbon({
+      required double yFactor,
+      required double amp,
+      required double freq,
+      required double phaseOffset,
+      required Color c1,
+      required Color c2,
+      required double alpha,
+    }) {
+      final path = Path();
+      final baseY = size.height * yFactor;
+      const segments = 48;
+      for (int i = 0; i <= segments; i++) {
+        final frac = i / segments;
+        final x = frac * size.width;
+        final y = baseY +
+            math.sin(frac * math.pi * freq + angle + phaseOffset) * amp +
+            math.cos(frac * math.pi * (freq * 0.5) - angle) * (amp * 0.45);
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      final wavePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..shader = LinearGradient(
+          colors: [
+            c1.withValues(alpha: 0),
+            c1.withValues(alpha: alpha),
+            c2.withValues(alpha: alpha),
+            c2.withValues(alpha: 0),
+          ],
+          stops: const [0.0, 0.25, 0.75, 1.0],
+        ).createShader(Offset.zero & size);
+      canvas.drawPath(path, wavePaint);
     }
+
+    drawWaveRibbon(
+      yFactor: 0.36,
+      amp: 26,
+      freq: 2.2,
+      phaseOffset: 0,
+      c1: const Color(0xFF7C4DFF),
+      c2: const Color(0xFF00E5FF),
+      alpha: 0.14,
+    );
+    drawWaveRibbon(
+      yFactor: 0.68,
+      amp: 22,
+      freq: 1.8,
+      phaseOffset: 1.9,
+      c1: const Color(0xFF00E5FF),
+      c2: const Color(0xFF1ED760),
+      alpha: 0.10,
+    );
+
+    // 3. Кинематографическая виньетка по краям экрана
+    final vignettePaint = Paint()
+      ..shader = RadialGradient(
+        center: Alignment.center,
+        radius: 0.92,
+        colors: [
+          Colors.transparent,
+          Colors.black.withValues(alpha: 0.46),
+        ],
+        stops: const [0.55, 1.0],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, vignettePaint);
   }
 
   @override
