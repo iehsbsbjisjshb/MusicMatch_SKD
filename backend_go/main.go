@@ -214,6 +214,7 @@ func main() {
 	mux.HandleFunc("/music/like", apiLimiter.Limit(handlers.MusicLikeHandler))
 	mux.HandleFunc("/music/likes", apiLimiter.Limit(handlers.MusicLikesHandler))
 	mux.HandleFunc("/music/download/", apiLimiter.Limit(handlers.MusicStreamProxyHandler))
+	mux.HandleFunc("/music/yt-probe", apiLimiter.Limit(handlers.MusicYouTubeProbeHandler))
 
 	// Центр обновлений и постоянная точка скачивания APK
 	mux.HandleFunc("/app/version", apiLimiter.Limit(handlers.AppVersionHandler))

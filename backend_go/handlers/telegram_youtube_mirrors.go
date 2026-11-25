@@ -106,6 +106,8 @@ func mergeUniqueURLs(primary, fallback []string) []string {
 	return out
 }
 
+const mirrorBrowserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 func fetchPipedInstanceDirectory(ctx context.Context) []string {
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -113,7 +115,8 @@ func fetchPipedInstanceDirectory(ctx context.Context) []string {
 	if err != nil {
 		return nil
 	}
-	req.Header.Set("User-Agent", "MusicMatch/1.0")
+	req.Header.Set("User-Agent", mirrorBrowserUA)
+	req.Header.Set("Accept", "application/json")
 	resp, err := ytMirrorHTTPClient.Do(req)
 	if err != nil {
 		return nil
@@ -147,7 +150,8 @@ func fetchInvidiousInstanceDirectory(ctx context.Context) []string {
 	if err != nil {
 		return nil
 	}
-	req.Header.Set("User-Agent", "MusicMatch/1.0")
+	req.Header.Set("User-Agent", mirrorBrowserUA)
+	req.Header.Set("Accept", "application/json")
 	resp, err := ytMirrorHTTPClient.Do(req)
 	if err != nil {
 		return nil
@@ -184,7 +188,7 @@ func fetchInvidiousInstanceDirectory(ctx context.Context) []string {
 }
 
 // probeYouTubeViaMirrors опрашивает пул серверов Piped и Invidious (параллельными батчами)
-// и возвращает первый успешный результат с полным набором качеств и прямыми URL.
+// и объединяет результаты, чтобы получить полный набор качеств (360p–1080p) и прямые URL.
 func probeYouTubeViaMirrors(ctx context.Context, videoID string) (*ytMirrorProbeResult, error) {
 	piped, invidious := getLiveYouTubeMirrors(ctx)
 
@@ -205,12 +209,12 @@ func probeYouTubeViaMirrors(ctx context.Context, videoID string) (*ytMirrorProbe
 			tasks = append(tasks, probeTask{kind: "piped", base: piped[i]})
 		}
 	}
-	if len(tasks) > 10 {
-		tasks = tasks[:10]
+	if len(tasks) > 12 {
+		tasks = tasks[:12]
 	}
 
-	// Запускаем батчами по 4 сервера параллельно для минимальной задержки
-	const batchSize = 4
+	var merged *ytMirrorProbeResult
+	const batchSize = 6
 	for start := 0; start < len(tasks); start += batchSize {
 		end := start + batchSize
 		if end > len(tasks) {
@@ -218,7 +222,7 @@ func probeYouTubeViaMirrors(ctx context.Context, videoID string) (*ytMirrorProbe
 		}
 		batch := tasks[start:end]
 
-		batchCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+		batchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		resCh := make(chan *ytMirrorProbeResult, len(batch))
 		var wg sync.WaitGroup
 		for _, t := range batch {
@@ -233,10 +237,7 @@ func probeYouTubeViaMirrors(ctx context.Context, videoID string) (*ytMirrorProbe
 					res, err = probeInvidiousInstance(batchCtx, task.base, videoID)
 				}
 				if err == nil && res != nil && (len(res.Qualities) > 0 || res.AudioURL != "") {
-					select {
-					case resCh <- res:
-					default:
-					}
+					resCh <- res
 				}
 			}(t)
 		}
@@ -247,16 +248,72 @@ func probeYouTubeViaMirrors(ctx context.Context, videoID string) (*ytMirrorProbe
 		}()
 
 		for res := range resCh {
-			if res != nil {
+			if res == nil {
+				continue
+			}
+			merged = mergeMirrorProbeResults(merged, res)
+			if len(merged.Qualities) >= 4 && merged.AudioURL != "" {
 				cancel()
-				log.Printf("[TelegramYT] mirror probe OK via %s (%d qualities)", res.Source, len(res.Qualities))
-				return res, nil
+				log.Printf("[TelegramYT] mirror probe OK via %s (%d qualities)", merged.Source, len(merged.Qualities))
+				return merged, nil
 			}
 		}
 		cancel()
+
+		if merged != nil && len(merged.Qualities) >= 3 {
+			log.Printf("[TelegramYT] mirror probe OK via %s (%d qualities)", merged.Source, len(merged.Qualities))
+			return merged, nil
+		}
 	}
 
+	if merged != nil {
+		log.Printf("[TelegramYT] mirror probe partial via %s (%d qualities)", merged.Source, len(merged.Qualities))
+		return merged, nil
+	}
 	return nil, fmt.Errorf("all Piped/Invidious mirrors failed for %s", videoID)
+}
+
+func mergeMirrorProbeResults(a, b *ytMirrorProbeResult) *ytMirrorProbeResult {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	out := *a
+	if len(b.Qualities) > len(a.Qualities) {
+		out.Source = b.Source
+	}
+	if out.Title == "" {
+		out.Title = b.Title
+	}
+	if out.Uploader == "" {
+		out.Uploader = b.Uploader
+	}
+	if out.Duration <= 0 {
+		out.Duration = b.Duration
+	}
+	if out.ThumbnailURL == "" {
+		out.ThumbnailURL = b.ThumbnailURL
+	}
+	if out.AudioURL == "" && b.AudioURL != "" {
+		out.AudioURL = b.AudioURL
+		out.AudioEstBytes = b.AudioEstBytes
+	} else if out.AudioEstBytes <= 0 && b.AudioEstBytes > 0 {
+		out.AudioEstBytes = b.AudioEstBytes
+	}
+
+	byH := make(map[int]tgYTQualityOption)
+	for _, q := range a.Qualities {
+		byH[q.Height] = q
+	}
+	for _, q := range b.Qualities {
+		if prev, exists := byH[q.Height]; !exists || (prev.DirectVideoURL == "" && q.DirectVideoURL != "") || (prev.EstBytes <= 0 && q.EstBytes > 0) {
+			byH[q.Height] = q
+		}
+	}
+	out.Qualities = sortedQualityOptions(byH)
+	return &out
 }
 
 type pipedStreamsResponse struct {
@@ -289,7 +346,8 @@ func probePipedInstance(ctx context.Context, baseURL, videoID string) (*ytMirror
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "MusicMatch/1.0")
+	req.Header.Set("User-Agent", mirrorBrowserUA)
+	req.Header.Set("Accept", "application/json")
 	resp, err := ytMirrorHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -390,6 +448,24 @@ func parsePipedResponse(source string, data *pipedStreamsResponse) (*ytMirrorPro
 	}
 
 	qualities := sortedQualityOptions(bestByBucket)
+	// Если зеркало вернуло только объединённый MP4 без отдельного audioStreams, используем его для извлечения MP3 через ffmpeg
+	if bestAudioURL == "" {
+		for _, q := range qualities {
+			if q.CombinedStream && q.DirectVideoURL != "" {
+				bestAudioURL = q.DirectVideoURL
+				if data.Duration > 0 {
+					bestAudioBytes = int64(data.Duration) * 24 * 1024
+					if q.EstBytes > 0 && bestAudioBytes > (q.EstBytes*60)/100 {
+						bestAudioBytes = (q.EstBytes * 35) / 100
+					}
+				}
+				break
+			}
+		}
+	}
+	if bestAudioBytes <= 0 && data.Duration > 0 {
+		bestAudioBytes = int64(data.Duration) * 20 * 1024
+	}
 	return &ytMirrorProbeResult{
 		Source:        "piped:" + source,
 		Title:         strings.TrimSpace(data.Title),
@@ -435,7 +511,8 @@ func probeInvidiousInstance(ctx context.Context, baseURL, videoID string) (*ytMi
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "MusicMatch/1.0")
+	req.Header.Set("User-Agent", mirrorBrowserUA)
+	req.Header.Set("Accept", "application/json")
 	resp, err := ytMirrorHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -578,6 +655,18 @@ func parseInvidiousResponse(baseURL, videoID string, data *invidiousVideoRespons
 		}
 	}
 
+	qualities := sortedQualityOptions(bestByBucket)
+	if bestAudioURL == "" {
+		for _, q := range qualities {
+			if q.CombinedStream && q.DirectVideoURL != "" {
+				bestAudioURL = q.DirectVideoURL
+				break
+			}
+		}
+	}
+	if bestAudioBytes <= 0 && data.LengthSeconds > 0 {
+		bestAudioBytes = int64(data.LengthSeconds) * 20 * 1024
+	}
 	return &ytMirrorProbeResult{
 		Source:        "invidious:" + baseURL,
 		Title:         strings.TrimSpace(data.Title),
@@ -586,7 +675,7 @@ func parseInvidiousResponse(baseURL, videoID string, data *invidiousVideoRespons
 		ThumbnailURL:  thumb,
 		AudioURL:      bestAudioURL,
 		AudioEstBytes: bestAudioBytes,
-		Qualities:     sortedQualityOptions(bestByBucket),
+		Qualities:     qualities,
 	}, nil
 }
 

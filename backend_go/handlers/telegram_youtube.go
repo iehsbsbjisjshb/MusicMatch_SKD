@@ -289,13 +289,20 @@ func parseYouTubeQualities(info *ytDLPProbeJSON) (audioEst int64, qualities []tg
 	return audioEst, qualities
 }
 
-// ytDLPClientProfiles — упорядоченный список профилей клиентов YouTube для обхода bot-check / HTTP 403.
+// ytDLPClientProfiles — упорядоченный список профилей клиентов YouTube с поддержкой bgutil-pot PO-Token сервера.
 var ytDLPClientProfiles = []string{
-	"youtube:player_client=tv,web_safari",
-	"youtube:player_client=web_safari",
+	"", // дефолтный клиент yt-dlp + bgutil-pot HTTP (127.0.0.1:4416) + nodejs
+	"youtube:player_client=mweb,tv_simply,web_safari",
 	"youtube:player_client=android_vr",
-	"youtube:player_client=ios",
-	"", // дефолтный клиент yt-dlp (использует nodejs в Docker)
+	"youtube:player_client=web_embedded,tv",
+}
+
+func appendYTDLPPluginAndRuntimeArgs(args []string) []string {
+	args = append(args, "--js-runtimes", "node")
+	if fi, err := os.Stat("/etc/yt-dlp/plugins"); err == nil && fi.IsDir() {
+		args = append(args, "--plugin-dirs", "/etc/yt-dlp/plugins")
+	}
+	return args
 }
 
 func runYTDLPProbe(ctx context.Context, videoURL string) (*ytDLPProbeJSON, error) {
@@ -303,13 +310,13 @@ func runYTDLPProbe(ctx context.Context, videoURL string) (*ytDLPProbeJSON, error
 		pCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 
-		args := []string{
+		args := appendYTDLPPluginAndRuntimeArgs([]string{
 			"--dump-single-json",
 			"--no-playlist",
 			"--no-warnings",
 			"--force-ipv4",
 			"--socket-timeout", "10",
-		}
+		})
 		if clientArgs != "" {
 			args = append(args, "--extractor-args", clientArgs)
 		}
@@ -462,6 +469,80 @@ func cleanupOldYouTubeSessionsLocked(now time.Time) {
 	}
 }
 
+func resolveBestYouTubeProbe(ctx context.Context, videoID, canonicalURL string) (*ytMirrorProbeResult, error) {
+	type ytProbeRes struct {
+		res *ytMirrorProbeResult
+		err error
+	}
+	ytCh := make(chan ytProbeRes, 1)
+	mirCh := make(chan ytProbeRes, 1)
+
+	go func() {
+		info, err := runYTDLPProbe(ctx, canonicalURL)
+		if err != nil || info == nil {
+			ytCh <- ytProbeRes{err: err}
+			return
+		}
+		audioEst, quals := parseYouTubeQualities(info)
+		up := strings.TrimSpace(info.Uploader)
+		if up == "" {
+			up = strings.TrimSpace(info.Channel)
+		}
+		ytCh <- ytProbeRes{
+			res: &ytMirrorProbeResult{
+				Source:        "yt-dlp",
+				Title:         strings.TrimSpace(info.Title),
+				Uploader:      up,
+				Duration:      int(info.Duration),
+				ThumbnailURL:  strings.TrimSpace(info.Thumbnail),
+				AudioEstBytes: audioEst,
+				Qualities:     quals,
+			},
+		}
+	}()
+
+	go func() {
+		mRes, mErr := probeYouTubeViaMirrors(ctx, videoID)
+		mirCh <- ytProbeRes{res: mRes, err: mErr}
+	}()
+
+	ytOut := <-ytCh
+	mirOut := <-mirCh
+
+	if ytOut.res == nil && mirOut.res == nil {
+		if ytOut.err != nil {
+			return nil, ytOut.err
+		}
+		return nil, mirOut.err
+	}
+
+	// Объединяем данные yt-dlp (богатый список качеств через bgutil-pot) и зеркал (прямые резервные URL)
+	var combined *ytMirrorProbeResult
+	if ytOut.res != nil && mirOut.res != nil {
+		combined = mergeMirrorProbeResults(ytOut.res, mirOut.res)
+		// Сохраняем прямые URL зеркала внутри совпадающих по высоте опций yt-dlp
+		mirByH := make(map[int]tgYTQualityOption)
+		for _, mq := range mirOut.res.Qualities {
+			mirByH[mq.Height] = mq
+		}
+		for i := range combined.Qualities {
+			h := combined.Qualities[i].Height
+			if mq, ok := mirByH[h]; ok && combined.Qualities[i].DirectVideoURL == "" {
+				combined.Qualities[i].DirectVideoURL = mq.DirectVideoURL
+				combined.Qualities[i].DirectAudioURL = mq.DirectAudioURL
+				combined.Qualities[i].CombinedStream = mq.CombinedStream
+			}
+		}
+		combined.Source = ytOut.res.Source + "+" + mirOut.res.Source
+	} else if ytOut.res != nil {
+		combined = ytOut.res
+	} else {
+		combined = mirOut.res
+	}
+
+	return combined, nil
+}
+
 func handleTelegramYouTubeURL(ctx context.Context, token string, chatID int64, videoID, canonicalURL string) {
 	sendTelegramChatAction(token, chatID, "typing")
 	statusMsgID := sendTelegramHTMLMessageWithID(token, chatID,
@@ -469,46 +550,16 @@ func handleTelegramYouTubeURL(ctx context.Context, token string, chatID int64, v
 		nil,
 	)
 
-	var (
-		title          string
-		uploader       string
-		duration       int
-		thumbURL       string
-		directAudioURL string
-		audioEst       int64
-		qualities      []tgYTQualityOption
-	)
-
-	// 1. Сначала опрашиваем мульти-серверный пул Piped / Invidious (обходит антибот дата-центра Railway и даёт все качества 360p-1080p)
-	if mRes, mErr := probeYouTubeViaMirrors(ctx, videoID); mErr == nil && mRes != nil && (len(mRes.Qualities) > 0 || mRes.AudioURL != "") {
-		title = mRes.Title
-		uploader = mRes.Uploader
-		duration = mRes.Duration
-		thumbURL = mRes.ThumbnailURL
-		directAudioURL = mRes.AudioURL
-		audioEst = mRes.AudioEstBytes
-		qualities = mRes.Qualities
-	} else {
-		log.Printf("[TelegramYT] mirrors probe unavailable for %s (%v), falling back to yt-dlp", videoID, mErr)
-		info, err := runYTDLPProbe(ctx, canonicalURL)
-		if err != nil {
-			log.Printf("[TelegramYT] probe failed for %s: %v", videoID, err)
-			errText := "❌ Не удалось получить данные с YouTube.\n<i>Возможно, видео приватное, недоступно или YouTube временно ограничил запросы.</i>"
-			if statusMsgID > 0 {
-				editTelegramHTMLMessage(token, chatID, statusMsgID, errText, nil)
-			} else {
-				sendTelegramHTMLMessage(token, chatID, errText, nil)
-			}
-			return
+	probeRes, err := resolveBestYouTubeProbe(ctx, videoID, canonicalURL)
+	if err != nil || probeRes == nil {
+		log.Printf("[TelegramYT] probe failed for %s: %v", videoID, err)
+		errText := "❌ Не удалось получить данные с YouTube.\n<i>Возможно, видео приватное, недоступно или YouTube временно ограничил запросы.</i>"
+		if statusMsgID > 0 {
+			editTelegramHTMLMessage(token, chatID, statusMsgID, errText, nil)
+		} else {
+			sendTelegramHTMLMessage(token, chatID, errText, nil)
 		}
-		audioEst, qualities = parseYouTubeQualities(info)
-		title = strings.TrimSpace(info.Title)
-		uploader = strings.TrimSpace(info.Uploader)
-		if uploader == "" {
-			uploader = strings.TrimSpace(info.Channel)
-		}
-		duration = int(info.Duration)
-		thumbURL = strings.TrimSpace(info.Thumbnail)
+		return
 	}
 
 	sessID := generateRandomTokenHex(6)
@@ -518,13 +569,13 @@ func handleTelegramYouTubeURL(ctx context.Context, token string, chatID int64, v
 		MessageID:      statusMsgID,
 		VideoID:        videoID,
 		URL:            canonicalURL,
-		Title:          title,
-		Uploader:       uploader,
-		Duration:       duration,
-		ThumbnailURL:   thumbURL,
-		DirectAudioURL: directAudioURL,
-		AudioEstBytes:  audioEst,
-		Qualities:      qualities,
+		Title:          probeRes.Title,
+		Uploader:       probeRes.Uploader,
+		Duration:       probeRes.Duration,
+		ThumbnailURL:   probeRes.ThumbnailURL,
+		DirectAudioURL: probeRes.AudioURL,
+		AudioEstBytes:  probeRes.AudioEstBytes,
+		Qualities:      probeRes.Qualities,
 		AsDocument:     false,
 		CreatedAt:      time.Now(),
 	}
@@ -806,14 +857,14 @@ func downloadYouTubeMedia(ctx context.Context, videoURL, tmpDir, outTemplate str
 		dlCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
 
-		args := []string{
+		args := appendYTDLPPluginAndRuntimeArgs([]string{
 			"--no-playlist",
 			"--no-warnings",
 			"--no-part",
 			"--force-ipv4",
 			"--socket-timeout", "15",
 			"-o", outTemplate,
-		}
+		})
 		if clientArgs != "" {
 			args = append(args, "--extractor-args", clientArgs)
 		}
@@ -1031,4 +1082,131 @@ func sendTelegramMultipartStreaming(
 		return fmt.Errorf("%s status %d: %s", method, resp.StatusCode, string(errBytes))
 	}
 	return nil
+}
+
+// MusicYouTubeProbeHandler проверяет доступные качества YouTube (и статус локального POT-сервера)
+// и опционально выполняет тестовую загрузку (?v=VIDEO_ID&dl=720|audio) с немедленной очисткой временного файла.
+func MusicYouTubeProbeHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	rawV := strings.TrimSpace(r.URL.Query().Get("v"))
+	var videoID, canonicalURL string
+	if ytIDRegex.MatchString(rawV) {
+		videoID = rawV
+		canonicalURL = "https://www.youtube.com/watch?v=" + rawV
+	} else if vid, u, ok := extractYouTubeURLFromText(rawV); ok {
+		videoID, canonicalURL = vid, u
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "error": "invalid video id or url"})
+		return
+	}
+
+	potOK := false
+	if pingResp, err := (&http.Client{Timeout: 1500 * time.Millisecond}).Get("http://127.0.0.1:4416/ping"); err == nil {
+		potOK = pingResp.StatusCode == http.StatusOK
+		pingResp.Body.Close()
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+
+	res, err := resolveBestYouTubeProbe(ctx, videoID, canonicalURL)
+	if err != nil || res == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		errMsg := "probe failed"
+		if err != nil {
+			errMsg = err.Error()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":       false,
+			"pot_ok":   potOK,
+			"video_id": videoID,
+			"error":    errMsg,
+		})
+		return
+	}
+
+	type qItem struct {
+		Height    int   `json:"height"`
+		MaxHeight int   `json:"max_height"`
+		EstBytes  int64 `json:"est_bytes"`
+		HasMirror bool  `json:"has_mirror"`
+		Combined  bool  `json:"combined"`
+	}
+	qList := make([]qItem, 0, len(res.Qualities))
+	for _, q := range res.Qualities {
+		qList = append(qList, qItem{
+			Height:    q.Height,
+			MaxHeight: q.MaxHeight,
+			EstBytes:  q.EstBytes,
+			HasMirror: q.DirectVideoURL != "",
+			Combined:  q.CombinedStream,
+		})
+	}
+
+	out := map[string]interface{}{
+		"ok":              true,
+		"pot_ok":          potOK,
+		"video_id":        videoID,
+		"source":          res.Source,
+		"title":           res.Title,
+		"uploader":        res.Uploader,
+		"duration":        res.Duration,
+		"audio_est_bytes": res.AudioEstBytes,
+		"has_audio_url":   res.AudioURL != "",
+		"qualities":       qList,
+	}
+
+	if dlChoice := strings.TrimSpace(r.URL.Query().Get("dl")); dlChoice != "" {
+		tmpDir, tErr := os.MkdirTemp("", "mm-yt-probe-*")
+		if tErr == nil {
+			defer os.RemoveAll(tmpDir)
+			isAudio := dlChoice == "audio"
+			height, _ := strconv.Atoi(dlChoice)
+			if !isAudio && height <= 0 {
+				height = 720
+			}
+			maxH := height
+			var selOpt *tgYTQualityOption
+			for i := range res.Qualities {
+				if res.Qualities[i].Height == height {
+					cp := res.Qualities[i]
+					selOpt = &cp
+					if cp.MaxHeight > maxH {
+						maxH = cp.MaxHeight
+					}
+					break
+				}
+			}
+			limit := maxTelegramUploadBytes()
+			var dlErr error
+			if (isAudio && res.AudioURL != "") || (!isAudio && selOpt != nil && selOpt.DirectVideoURL != "") {
+				dlErr = downloadFromMirrorOption(ctx, tmpDir, isAudio, res.AudioURL, selOpt, limit)
+			} else {
+				dlErr = fmt.Errorf("no mirror url")
+			}
+			if dlErr != nil {
+				dlErr = downloadYouTubeMedia(ctx, canonicalURL, tmpDir, filepath.Join(tmpDir, "media.%(ext)s"), isAudio, maxH, limit)
+			}
+			if dlErr != nil {
+				out["dl_ok"] = false
+				out["dl_error"] = dlErr.Error()
+			} else if p, sz, fErr := findDownloadedMediaFile(tmpDir); fErr == nil {
+				out["dl_ok"] = true
+				out["dl_bytes"] = sz
+				out["dl_ext"] = filepath.Ext(p)
+			} else {
+				out["dl_ok"] = false
+				out["dl_error"] = "file missing"
+			}
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }

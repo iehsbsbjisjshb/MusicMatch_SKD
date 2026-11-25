@@ -298,5 +298,36 @@ func TestParsePipedAndInvidiousMirrorResponses(t *testing.T) {
 	if len(iRes.Qualities) != 2 || iRes.Qualities[1].Height != 720 || !strings.Contains(iRes.Qualities[1].DirectVideoURL, "/latest_version?id=O8E5CeoNbTs&itag=136&local=true") {
 		t.Fatalf("unexpected invidious qualities: %+v", iRes.Qualities)
 	}
+
+	// Проверяем слияние результатов зеркал и извлечение аудио из muxed MP4, если audioStreams пуст
+	only360 := &pipedStreamsResponse{
+		Title:    "Muxed Only",
+		Uploader: "OkiDoki",
+		Duration: 17,
+	}
+	only360.VideoStreams = append(only360.VideoStreams, struct {
+		URL           string `json:"url"`
+		Format        string `json:"format"`
+		Quality       string `json:"quality"`
+		MimeType      string `json:"mimeType"`
+		Width         int    `json:"width"`
+		Height        int    `json:"height"`
+		Bitrate       int    `json:"bitrate"`
+		ContentLength int64  `json:"contentLength"`
+		VideoOnly     bool   `json:"videoOnly"`
+	}{
+		URL: "https://piped.example/muxed360.mp4", Format: "MPEG_4", Quality: "360p", MimeType: "video/mp4", ContentLength: 1441343, VideoOnly: false,
+	})
+	m360, err := parsePipedResponse("https://piped.example", only360)
+	if err != nil {
+		t.Fatalf("parsePipedResponse muxed failed: %v", err)
+	}
+	if m360.AudioURL == "" || m360.AudioEstBytes <= 0 {
+		t.Fatalf("expected fallback AudioURL & AudioEstBytes from muxed MP4, got url=%q bytes=%d", m360.AudioURL, m360.AudioEstBytes)
+	}
+	merged := mergeMirrorProbeResults(m360, iRes)
+	if len(merged.Qualities) != 2 {
+		t.Fatalf("expected merged 360p+720p qualities, got %+v", merged.Qualities)
+	}
 }
 
