@@ -828,12 +828,19 @@ class TrackChangeSwitcher extends StatelessWidget {
       duration: const Duration(milliseconds: 240),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          ...previousChildren,
+          if (currentChild != null) currentChild,
+        ],
+      ),
       transitionBuilder: (widget, anim) {
         return FadeTransition(
           opacity: anim,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: const Offset(0.06, 0),
+              begin: const Offset(0.04, 0),
               end: Offset.zero,
             ).animate(anim),
             child: widget,

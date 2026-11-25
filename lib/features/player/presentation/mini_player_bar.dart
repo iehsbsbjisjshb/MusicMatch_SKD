@@ -428,16 +428,17 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Row(
                 children: [
-                  // 1. Левая зона: обложка + название + лайк
+                  // 1. Левая зона: обложка + название + лайк (компактно, как в Spotify)
                   Expanded(
                     flex: 4,
                     child: Row(
                       children: [
-                        Expanded(
+                        Flexible(
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () => context.push('/player'),
                             child: Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
                                 Hero(
                                   tag: 'track_cover_${track.id}',
@@ -448,7 +449,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                                   ),
                                 ),
                                 const SizedBox(width: 12),
-                                Expanded(
+                                Flexible(
                                   child: TrackChangeSwitcher(
                                     trackKey: ValueKey('dock_${track.id}'),
                                     child: Column(
