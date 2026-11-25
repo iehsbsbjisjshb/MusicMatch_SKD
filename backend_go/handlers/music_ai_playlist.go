@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -20,6 +22,7 @@ import (
 const (
 	aiPlaylistDailyLimit = 10
 	aiPlaylistMaxPrompt  = 160
+	aiPlaylistMaxTracks  = 30
 )
 
 type aiPlaylistQuota struct {
@@ -92,7 +95,6 @@ func parseAIPlaylistPlan(raw string) (aiPlaylistPlan, bool) {
 	if trimmed == "" {
 		return aiPlaylistPlan{}, false
 	}
-	// Снимаем возможную markdown-обёртку ```json ... ```
 	if start := strings.Index(trimmed, "{"); start >= 0 {
 		if end := strings.LastIndex(trimmed, "}"); end > start {
 			trimmed = trimmed[start : end+1]
@@ -110,14 +112,14 @@ func parseAIPlaylistPlan(raw string) (aiPlaylistPlan, bool) {
 	if runes := []rune(plan.Description); len(runes) > 120 {
 		plan.Description = strings.TrimSpace(string(runes[:120]))
 	}
-	plan.Queries = sanitizeStringSlice(plan.Queries, 14, 90)
+	plan.Queries = sanitizeStringSlice(plan.Queries, aiPlaylistMaxTracks, 90)
 	if len(plan.Queries) == 0 {
 		return aiPlaylistPlan{}, false
 	}
 	return plan, true
 }
 
-var aiTrackCountRegex = regexp.MustCompile(`(?i)(?:^|\s|из\s+)(\d{1,2})\s*(?:трек(?:а|ов)?|пес(?:ня|ни|ен)|композиц(?:ия|ии|ий)|штук(?:и|а)?|tracks?|songs?)(?:\s|[.,!?]|$)`)
+var aiTrackCountRegex = regexp.MustCompile(`(?i)(?:^|\s|из\s+)(\d{1,3})\s*(?:трек(?:а|ов)?|пес(?:ня|ни|ен)|композиц(?:ия|ии|ий)|штук(?:и|а)?|tracks?|songs?)(?:\s|[.,!?]|$)`)
 
 func extractRequestedTrackCount(prompt string) int {
 	m := aiTrackCountRegex.FindStringSubmatch(prompt)
@@ -128,8 +130,8 @@ func extractRequestedTrackCount(prompt string) int {
 	if err != nil || n < 1 {
 		return 0
 	}
-	if n > 20 {
-		return 20
+	if n > aiPlaylistMaxTracks {
+		return aiPlaylistMaxTracks
 	}
 	return n
 }
@@ -155,7 +157,105 @@ func isUnwantedAnimeTrack(t models.Track) bool {
 		strings.Contains(lower, " op 4") ||
 		strings.Contains(lower, " ed 1") ||
 		strings.Contains(lower, " ed 2") ||
-		strings.Contains(lower, "• ") && strings.Contains(lower, " op")
+		(strings.Contains(lower, "• ") && strings.Contains(lower, " op"))
+}
+
+// shouldRunDirectEntitySearch определяет, похож ли запрос на короткое имя группы/артиста
+// (например «ШГШ», «Кино», «Daft Punk»), а не на длинную команду вроде «Дай плейлист из эмбиента 50 треков».
+func shouldRunDirectEntitySearch(prompt string) bool {
+	words := strings.Fields(strings.ToLower(prompt))
+	if len(words) == 0 || len(words) > 3 {
+		return false
+	}
+	commandWords := []string{
+		"дай", "собери", "сделай", "создай", "подбери", "плейлист", "плелийст",
+		"сборник", "музык", "музик", "трек", "песен", "песн", "настроени",
+	}
+	for _, w := range words {
+		for _, cmd := range commandWords {
+			if strings.Contains(w, cmd) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// requestGeminiPlaylistJSON запрашивает у Gemini строгий JSON с responseMimeType=application/json
+// и достаточным maxOutputTokens (2048), чтобы списки до 30 треков никогда не обрезались.
+func requestGeminiPlaylistJSON(ctx context.Context, apiKey, sysPrompt, userText string) (string, error) {
+	modelsToTry := []string{
+		"gemini-2.5-flash",
+		"gemini-2.0-flash",
+		"gemini-flash-lite-latest",
+		"gemini-3.1-flash-lite-preview",
+	}
+	var lastErr error
+	for _, modelName := range modelsToTry {
+		payload := map[string]interface{}{
+			"systemInstruction": map[string]interface{}{
+				"parts": []map[string]string{{"text": sysPrompt}},
+			},
+			"contents": []map[string]interface{}{
+				{
+					"role":  "user",
+					"parts": []map[string]string{{"text": userText}},
+				},
+			},
+			"generationConfig": map[string]interface{}{
+				"temperature":      0.7,
+				"maxOutputTokens":  2048,
+				"responseMimeType": "application/json",
+			},
+		}
+		rawJSON, _ := json.Marshal(payload)
+		mCtx, cancel := context.WithTimeout(ctx, 14*time.Second)
+		endpoint := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", modelName, apiKey)
+		req, err := http.NewRequestWithContext(mCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		resp, err := aiProxyClient.Do(req)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+		resp.Body.Close()
+		cancel()
+
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("gemini %s status %d", modelName, resp.StatusCode)
+			continue
+		}
+		var parsed struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(bodyBytes, &parsed); err == nil && len(parsed.Candidates) > 0 {
+			var sb strings.Builder
+			for _, p := range parsed.Candidates[0].Content.Parts {
+				sb.WriteString(p.Text)
+			}
+			ans := strings.TrimSpace(sb.String())
+			if ans != "" {
+				return ans, nil
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("gemini empty response")
+	}
+	return "", lastErr
 }
 
 func requestAIPlaylistPlan(ctx context.Context, prompt string, count int, genres []string, directHints []string) (aiPlaylistPlan, bool) {
@@ -166,16 +266,16 @@ func requestAIPlaylistPlan(ctx context.Context, prompt string, count int, genres
 		return strings.TrimSpace(os.Getenv(key))
 	}
 
-	sysPrompt := `Ты — строгий музыкальный куратор MusicMatch.
+	sysPrompt := `Ты — профессиональный музыкальный куратор MusicMatch.
 Твоя единственная задача — подобрать реальные существующие музыкальные треки СТРОГО по запросу пользователя.
 Главные правила:
-- Запрос пользователя — АБСОЛЮТНЫЙ ПРИОРИТЕТ. Подбирай треки только в духе, жанре и языке этого запроса.
-- Если запрос — название группы, исполнителя, трека или аббревиатура (например «ШГШ», «ДК», «Кино», «Нервы», «Miyagi»), подбери треки этого исполнителя и близких по звучанию артистов той же сцены и языка.
-- НИКОГДА не подставляй аниме-опенинги, J-Pop или японский рок, если пользователь явно не просил аниме или японскую музыку.
+- Запрос пользователя — АБСОЛЮТНЫЙ ПРИОРИТЕТ. Подбирай треки только в нужном жанре, настроении и языке.
+- Понимай опечатки и разговорный русский (например «амбишент» = ambient/эмбиент, «плелийст» = плейлист, «музики» = музыки, «фонг» = фонк). Игнорируй служебные слова («дай», «собери», «сборник», «плейлист»).
+- Если запрос — название группы, исполнителя или аббревиатура (например «ШГШ», «ДК», «Кино», «Нервы», «Miyagi»), подбери треки этого исполнителя и близких по звучанию артистов той же сцены и языка.
+- НИКОГДА не подставляй аниме-опенинги, J-Pop или случайный русский рэп (MACAN и т.п.), если пользователь просил другой жанр (например эмбиент, рок, джаз, классику).
 - Отвечай СТРОГО одним JSON-объектом без пояснений и markdown.
-- Никакого общения, политики, рекламы, ссылок или нецензурного контента.
 Формат ответа:
-{"title":"Короткое точное название плейлиста на русском (до 40 символов)","description":"1 короткое предложение о звучании плейлиста на русском (до 100 символов)","queries":["Исполнитель - Название трека", "..."]}
+{"title":"Короткое красивое название плейлиста на русском (до 40 символов)","description":"1 короткое предложение о звучании плейлиста на русском (до 100 символов)","queries":["Исполнитель - Название трека", "..."]}
 Подбери ровно ` + fmt.Sprintf("%d", count) + ` разнообразных реальных треков (без часовых миксов, подкастов и 30-секундных превью).`
 
 	var userMsg strings.Builder
@@ -214,15 +314,15 @@ func requestAIPlaylistPlan(ctx context.Context, prompt string, count int, genres
 		return aiPlaylistPlan{}, false
 	}
 
-	for _, key := range splitAPIKeys(getSetting("GROQ_API_KEY")) {
-		ans, err := requestOpenAICompatibleReply(ctx, "https://api.groq.com/openai/v1/chat/completions", key, "llama-3.3-70b-versatile", sysPrompt, userMsg.String(), nil)
-		if plan, ok := tryReply(ans, err, "Groq"); ok {
+	for _, key := range splitAPIKeys(getSetting("GEMINI_API_KEY")) {
+		ans, err := requestGeminiPlaylistJSON(ctx, key, sysPrompt, userMsg.String())
+		if plan, ok := tryReply(ans, err, "Gemini"); ok {
 			return plan, true
 		}
 	}
-	for _, key := range splitAPIKeys(getSetting("GEMINI_API_KEY")) {
-		ans, err := requestDirectGeminiReply(ctx, key, sysPrompt, userMsg.String(), nil)
-		if plan, ok := tryReply(ans, err, "Gemini"); ok {
+	for _, key := range splitAPIKeys(getSetting("GROQ_API_KEY")) {
+		ans, err := requestOpenAICompatibleReply(ctx, "https://api.groq.com/openai/v1/chat/completions", key, "llama-3.3-70b-versatile", sysPrompt, userMsg.String(), nil)
+		if plan, ok := tryReply(ans, err, "Groq"); ok {
 			return plan, true
 		}
 	}
@@ -235,9 +335,70 @@ func requestAIPlaylistPlan(ctx context.Context, prompt string, count int, genres
 	return aiPlaylistPlan{}, false
 }
 
-func buildFallbackAIPlaylistPlan(prompt string, genres, artists []string) aiPlaylistPlan {
-	cleanPrompt := strings.TrimSpace(prompt)
-	title := cleanPrompt
+var fallbackNoiseRegex = regexp.MustCompile(`(?i)\b(?:дай|мне|собери|сделай|создай|подбери|пожалуйста|плейлист|плелийст|сборник|музыки|музики|музыка|из|для|треков|трека|трек|песен|песни|песня|\d+)\b`)
+
+func buildFallbackAIPlaylistPlan(prompt string, genres []string) aiPlaylistPlan {
+	lower := strings.ToLower(prompt)
+
+	// Умные курированные fallback-наборы для популярных жанров (включая опечатки)
+	switch {
+	case strings.Contains(lower, "амби") || strings.Contains(lower, "эмби") || strings.Contains(lower, "ambient"):
+		return aiPlaylistPlan{
+			Title:       "Атмосферный Ambient",
+			Description: "Глубокий и спокойный эмбиент для погружения и отдыха",
+			Queries: []string{
+				"Brian Eno - An Ending (Ascent)",
+				"Aphex Twin - #3 (Rhubarb)",
+				"Boards of Canada - Dayvan Cowboy",
+				"Tycho - Awake",
+				"Carbon Based Lifeforms - Photosynthesis",
+				"Hammock - Breathturn",
+				"Stars of the Lid - Requiem for Dying Mothers",
+				"Ólafur Arnalds - Near Light",
+				"Nils Frahm - Says",
+				"Grouper - Headache",
+				"Loscil - Endless Falls",
+				"Max Richter - On the Nature of Daylight",
+			},
+		}
+	case strings.Contains(lower, "фонк") || strings.Contains(lower, "phonk"):
+		return aiPlaylistPlan{
+			Title:       "Ночной Phonk",
+			Description: "Плотный дрифт-фонк и агрессивный бас",
+			Queries: []string{
+				"KORDHELL - MURDER IN MY MIND",
+				"DVRST - Close Eyes",
+				"INTERWORLD - METAMORPHOSIS",
+				"PlayaPhonk - PHONKY TOWN",
+				"KSLV Noh - Override",
+				"LXST CXNTURY - ODIUM",
+				"Hensonn - Sahara",
+				"Pharmacist - North Memphis",
+			},
+		}
+	case strings.Contains(lower, "lo-fi") || strings.Contains(lower, "lofi") || strings.Contains(lower, "лоуфай") || strings.Contains(lower, "лоу-фай"):
+		return aiPlaylistPlan{
+			Title:       "Тёплый Lo-Fi",
+			Description: "Спокойные lo-fi биты для учёбы и отдыха",
+			Queries: []string{
+				"Nujabes - Feather",
+				"Jinsang - Affection",
+				"Idealism - Controlla",
+				"eevee - Viola",
+				"Kupla - Kingdom in Blue",
+				"SwuM - Rick & Morty",
+				"L'Indécis - Soulful",
+				"potsu - Just Friends",
+			},
+		}
+	}
+
+	cleaned := strings.TrimSpace(fallbackNoiseRegex.ReplaceAllString(prompt, " "))
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if cleaned == "" {
+		cleaned = strings.TrimSpace(prompt)
+	}
+	title := cleaned
 	if runes := []rune(title); len(runes) > 36 {
 		title = strings.TrimSpace(string(runes[:36])) + "…"
 	}
@@ -245,35 +406,16 @@ func buildFallbackAIPlaylistPlan(prompt string, genres, artists []string) aiPlay
 		title = "Персональный микс"
 	}
 
-	queries := make([]string, 0, 6)
-	seen := make(map[string]struct{})
-	addQ := func(q string) {
-		q = strings.TrimSpace(q)
-		if q == "" {
-			return
-		}
-		k := strings.ToLower(q)
-		if _, dup := seen[k]; dup {
-			return
-		}
-		seen[k] = struct{}{}
-		queries = append(queries, q)
-	}
-
-	addQ(cleanPrompt)
-	addQ(cleanPrompt + " музыка")
-	for i, a := range artists {
-		if i >= 2 {
-			break
-		}
-		addQ(a)
+	queries := []string{cleaned}
+	if !strings.Contains(strings.ToLower(cleaned), "music") {
+		queries = append(queries, cleaned+" music")
 	}
 	for i, g := range genres {
 		if i >= 2 {
 			break
 		}
-		if clean := stripLeadingDecorations(g); clean != "" {
-			addQ(clean + " " + cleanPrompt)
+		if c := stripLeadingDecorations(g); c != "" {
+			queries = append(queries, c+" "+cleaned)
 		}
 	}
 
@@ -330,8 +472,8 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	if count < 1 {
 		count = 10
 	}
-	if count > 20 {
-		count = 20
+	if count > aiPlaylistMaxTracks {
+		count = aiPlaylistMaxTracks
 	}
 	if fromPrompt := extractRequestedTrackCount(prompt); fromPrompt > 0 {
 		count = fromPrompt
@@ -356,31 +498,33 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 
 	allowAnime := promptRequestsAnime(prompt)
 
-	// 1. Сначала делаем прямой поиск по самому запросу (например, если ввели группу «ШГШ» или артиста)
+	// 1. Прямой поиск только для коротких названий артистов/групп (например «ШГШ», «Кино»)
 	var directTracks []models.Track
 	var directHints []string
-	if found, err := aiPlaylistSearchFn(prompt, "all", 6); err == nil {
-		for _, t := range found {
-			if !isEligibleForRecommendation(t) {
-				continue
-			}
-			if !allowAnime && isUnwantedAnimeTrack(t) {
-				continue
-			}
-			directTracks = append(directTracks, t)
-			if len(directHints) < 4 {
-				hint := strings.TrimSpace(t.Artist) + " - " + strings.TrimSpace(t.Title)
-				directHints = append(directHints, hint)
+	if shouldRunDirectEntitySearch(prompt) {
+		if found, err := aiPlaylistSearchFn(prompt, "all", 6); err == nil {
+			for _, t := range found {
+				if !isEligibleForRecommendation(t) {
+					continue
+				}
+				if !allowAnime && isUnwantedAnimeTrack(t) {
+					continue
+				}
+				directTracks = append(directTracks, t)
+				if len(directHints) < 4 {
+					hint := strings.TrimSpace(t.Artist) + " - " + strings.TrimSpace(t.Title)
+					directHints = append(directHints, hint)
+				}
 			}
 		}
 	}
 
-	aiCtx, cancel := context.WithTimeout(r.Context(), 16*time.Second)
+	aiCtx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
 	defer cancel()
 
 	plan, aiPowered := requestAIPlaylistPlan(aiCtx, prompt, count, genres, directHints)
 	if !aiPowered || len(plan.Queries) == 0 {
-		plan = buildFallbackAIPlaylistPlan(prompt, genres, nil)
+		plan = buildFallbackAIPlaylistPlan(prompt, genres)
 		aiPowered = false
 	}
 	if plan.Title == "" {
@@ -392,12 +536,12 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Параллельно ищем реальные треки по каждому запросу из плана
 	queries := plan.Queries
-	if len(queries) > 12 {
-		queries = queries[:12]
+	if len(queries) > aiPlaylistMaxTracks {
+		queries = queries[:aiPlaylistMaxTracks]
 	}
 	buckets := make([][]models.Track, len(queries))
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 5)
+	sem := make(chan struct{}, 8)
 	for i, q := range queries {
 		wg.Add(1)
 		go func(idx int, query string) {
@@ -421,7 +565,6 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	wg.Wait()
 
-	// Собираем уникальные треки: сначала до 3 лучших прямых совпадений по запросу, затем подбор ИИ
 	seenIDs := make(map[string]struct{})
 	seenKeys := make(map[string]struct{})
 	result := make([]models.Track, 0, count)

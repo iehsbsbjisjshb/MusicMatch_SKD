@@ -140,11 +140,22 @@ func TestExtractRequestedTrackCount(t *testing.T) {
 		{"собери 12 треков фонка", 12},
 		{"give me 7 tracks chill", 7},
 		{"ночная поездка", 0},
-		{"99 треков", 20},
+		{"99 треков", aiPlaylistMaxTracks},
 	}
 	for _, tc := range cases {
 		if got := extractRequestedTrackCount(tc.prompt); got != tc.want {
 			t.Errorf("extractRequestedTrackCount(%q) = %d, want %d", tc.prompt, got, tc.want)
 		}
+	}
+
+	if shouldRunDirectEntitySearch("Дай плелийст из амбишент музики сборник 50 треков") {
+		t.Errorf("expected conversational prompt NOT to trigger direct entity search")
+	}
+	if !shouldRunDirectEntitySearch("ШГШ") {
+		t.Errorf("expected short band name 'ШГШ' to trigger direct entity search")
+	}
+	fb := buildFallbackAIPlaylistPlan("Дай плелийст из амбишент музики сборник 50 треков", nil)
+	if fb.Title != "Атмосферный Ambient" || len(fb.Queries) < 8 {
+		t.Fatalf("expected curated ambient fallback, got %+v", fb)
 	}
 }

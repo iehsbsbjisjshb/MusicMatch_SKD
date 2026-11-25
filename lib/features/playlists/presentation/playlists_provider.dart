@@ -356,7 +356,7 @@ class PlaylistsNotifier extends StateNotifier<PlaylistsState> {
           'use_tastes': useTastes,
         },
         options: _authOptions.copyWith(
-          receiveTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 45),
         ),
       );
       final data = _parseMap(resp.data);
