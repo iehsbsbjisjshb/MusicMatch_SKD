@@ -9,6 +9,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/domain/track.dart';
+import '../../../core/presentation/app_toast.dart';
 import '../../../core/services/music_service.dart';
 import 'player_provider.dart';
 
@@ -130,10 +131,10 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
     final token = _getAuthToken();
     if (token.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Войдите в аккаунт для ИИ-распознавания текста'),
-          ),
+        AppToast.show(
+          context,
+          'Войдите в аккаунт для ИИ-распознавания текста',
+          type: AppToastType.info,
         );
       }
       return;
@@ -151,12 +152,13 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
           _lyrics = result;
           _isTranscribing = false;
         });
+        AppToast.success(context, 'Текст распознан с помощью ИИ!');
       } else {
         setState(() => _isTranscribing = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('ИИ не услышал вокал (возможно, это инструментал)'),
-          ),
+        AppToast.show(
+          context,
+          'ИИ не услышал вокал (возможно, это инструментал)',
+          type: AppToastType.info,
         );
       }
     } catch (e) {
@@ -167,17 +169,17 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
         final detail = (e.response!.data as Map)['detail']?.toString();
         if (detail != null && detail.isNotEmpty) msg = detail;
       }
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      AppToast.error(context, msg);
     }
   }
 
   Future<void> _openSubmitLyricsDialog(Track track) async {
     final token = _getAuthToken();
     if (token.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Войдите в аккаунт, чтобы добавить текст песни'),
-        ),
+      AppToast.show(
+        context,
+        'Войдите в аккаунт, чтобы добавить текст песни',
+        type: AppToastType.info,
       );
       return;
     }
@@ -278,12 +280,10 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                   : () async {
                       final plain = controller.text.trim();
                       if (plain.length < 80) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Слишком короткий текст (минимум 80 символов и 4 строки)',
-                            ),
-                          ),
+                        AppToast.show(
+                          context,
+                          'Слишком короткий текст (минимум 80 символов и 4 строки)',
+                          type: AppToastType.info,
                         );
                         return;
                       }
@@ -307,28 +307,20 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                           );
                           _cache[track.id] = approvedLyrics;
                           setState(() => _lyrics = approvedLyrics);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Текст одобрен ИИ-модератором и опубликован!',
-                              ),
-                            ),
+                          AppToast.success(
+                            context,
+                            'Текст одобрен ИИ-модератором и опубликован!',
                           );
                         } else if (res.status == 'pending') {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Текст отправлен на проверку администратору.',
-                              ),
-                            ),
+                          AppToast.show(
+                            context,
+                            'Текст отправлен на проверку администратору.',
+                            type: AppToastType.info,
                           );
                         } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Отклонено модерацией: ${res.reason.isNotEmpty ? res.reason : 'не прошло проверку'}',
-                              ),
-                            ),
+                          AppToast.error(
+                            context,
+                            'Отклонено модерацией: ${res.reason.isNotEmpty ? res.reason : 'не прошло проверку'}',
                           );
                         }
                       } catch (e) {
@@ -340,9 +332,7 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
                               (e.response!.data as Map)['detail']?.toString();
                           if (detail != null && detail.isNotEmpty) msg = detail;
                         }
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(msg)),
-                        );
+                        AppToast.error(context, msg);
                       }
                     },
               icon: submitting

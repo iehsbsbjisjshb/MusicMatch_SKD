@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -519,6 +520,109 @@ func AdminLyricsReviewHandler(w http.ResponseWriter, r *http.Request) {
 // 5. ИИ-РАСПОЗНАВАНИЕ ТЕКСТА ПО АУДИО (Gemini Audio — по запросу, кэшируется навсегда в SQLite)
 // ============================================================
 
+func fetchAudioForTranscribe(ctx context.Context, directURL string) ([]byte, string, error) {
+	const maxAudioBytes = 8 * 1024 * 1024
+	const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+	if strings.HasPrefix(directURL, "file://") {
+		localPath := strings.TrimPrefix(directURL, "file://")
+		f, err := os.Open(localPath)
+		if err != nil {
+			return nil, "", err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, maxAudioBytes))
+		if err != nil || len(data) < 4096 {
+			return nil, "", fmt.Errorf("cached audio too small")
+		}
+		mime := "audio/mp4"
+		lower := strings.ToLower(localPath)
+		if strings.HasSuffix(lower, ".mp3") {
+			mime = "audio/mpeg"
+		} else if strings.HasSuffix(lower, ".webm") {
+			mime = "audio/webm"
+		}
+		return data, mime, nil
+	}
+
+	transcodeViaFFmpeg := func() ([]byte, string, error) {
+		ffCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(
+			ffCtx,
+			"ffmpeg",
+			"-y",
+			"-v", "error",
+			"-user_agent", ua,
+			"-i", directURL,
+			"-t", "240",
+			"-vn",
+			"-ac", "1",
+			"-ar", "16000",
+			"-b:a", "48k",
+			"-f", "mp3",
+			"pipe:1",
+		)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if err := cmd.Run(); err != nil {
+			return nil, "", err
+		}
+		data := out.Bytes()
+		if len(data) > maxAudioBytes {
+			data = data[:maxAudioBytes]
+		}
+		if len(data) < 4096 {
+			return nil, "", fmt.Errorf("ffmpeg output too small")
+		}
+		return data, "audio/mpeg", nil
+	}
+
+	lowerURL := strings.ToLower(directURL)
+	isHLS := strings.Contains(lowerURL, ".m3u8") ||
+		strings.Contains(lowerURL, "/hls/") ||
+		strings.Contains(lowerURL, "hls_mp3") ||
+		strings.Contains(lowerURL, "vkuseraudio")
+
+	if isHLS {
+		return transcodeViaFFmpeg()
+	}
+
+	// Сначала пробуем прямой HTTP-запрос (с нормальным User-Agent и проверкой Content-Type)
+	dlCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	aReq, err := http.NewRequestWithContext(dlCtx, http.MethodGet, directURL, nil)
+	if err == nil {
+		aReq.Header.Set("User-Agent", ua)
+		aReq.Header.Set("Accept", "*/*")
+		client := &http.Client{Timeout: 18 * time.Second}
+		if aResp, doErr := client.Do(aReq); doErr == nil {
+			ct := strings.ToLower(aResp.Header.Get("Content-Type"))
+			data, readErr := io.ReadAll(io.LimitReader(aResp.Body, maxAudioBytes))
+			aResp.Body.Close()
+			isTextOrManifest := strings.Contains(ct, "mpegurl") ||
+				strings.Contains(ct, "text/") ||
+				strings.Contains(ct, "html") ||
+				strings.Contains(ct, "json") ||
+				bytes.HasPrefix(bytes.TrimSpace(data), []byte("#EXTM3U"))
+			if readErr == nil && aResp.StatusCode >= 200 && aResp.StatusCode < 300 && len(data) >= 4096 && !isTextOrManifest {
+				mime := "audio/mp4"
+				if strings.Contains(ct, "mpeg") || strings.Contains(ct, "mp3") {
+					mime = "audio/mpeg"
+				} else if strings.Contains(ct, "webm") {
+					mime = "audio/webm"
+				} else if strings.Contains(ct, "ogg") {
+					mime = "audio/ogg"
+				}
+				return data, mime, nil
+			}
+		}
+	}
+
+	// Fallback: ffmpeg умеет скачивать и перекодировать любые потоки (HLS, YouTube, SoundCloud, VK)
+	return transcodeViaFFmpeg()
+}
+
 // POST /music/lyrics/transcribe
 func MusicLyricsTranscribeHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -531,11 +635,16 @@ func MusicLyricsTranscribeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
-	if apiKey == "" {
+	rawGemKeys := strings.TrimSpace(db.GetAdminSetting("GEMINI_API_KEY"))
+	if rawGemKeys == "" {
+		rawGemKeys = strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	}
+	gemKeys := splitAPIKeys(rawGemKeys)
+	if len(gemKeys) == 0 {
 		sendJSONError(w, "ИИ-распознавание не настроено на сервере", http.StatusServiceUnavailable)
 		return
 	}
+	apiKey := gemKeys[0]
 
 	var req struct {
 		VideoID string `json:"video_id"`
@@ -556,63 +665,17 @@ func MusicLyricsTranscribeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Получаем аудиофайл (локальный кэш или первые 7 МБ стрима)
+	// Получаем аудиофайл (локальный кэш, прямой поток или ffmpeg-перекодировка для HLS/VK/SoundCloud)
 	directURL, err := extractAudioURLWithHint(strings.TrimSpace(req.VideoID), req.Title, req.Artist)
 	if err != nil || strings.TrimSpace(directURL) == "" {
 		sendJSONError(w, "Не удалось получить аудио для распознавания", http.StatusBadGateway)
 		return
 	}
 
-	const maxAudioBytes = 7 * 1024 * 1024
-	var audioBytes []byte
-	mimeType := "audio/mp4"
-
-	if strings.HasPrefix(directURL, "file://") {
-		localPath := strings.TrimPrefix(directURL, "file://")
-		f, err := os.Open(localPath)
-		if err != nil {
-			sendJSONError(w, "Не удалось прочитать кэшированное аудио", http.StatusInternalServerError)
-			return
-		}
-		audioBytes, err = io.ReadAll(io.LimitReader(f, maxAudioBytes))
-		f.Close()
-		if err != nil || len(audioBytes) < 4096 {
-			sendJSONError(w, "Аудиофайл повреждён", http.StatusBadGateway)
-			return
-		}
-		if strings.HasSuffix(strings.ToLower(localPath), ".mp3") {
-			mimeType = "audio/mpeg"
-		}
-	} else {
-		dlCtx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		aReq, err := http.NewRequestWithContext(dlCtx, http.MethodGet, directURL, nil)
-		if err != nil {
-			cancel()
-			sendJSONError(w, "Ошибка загрузки аудио", http.StatusBadGateway)
-			return
-		}
-		aReq.Header.Set("User-Agent", "Mozilla/5.0")
-		aResp, err := http.DefaultClient.Do(aReq)
-		if err != nil {
-			cancel()
-			sendJSONError(w, "Не удалось скачать аудиопоток", http.StatusBadGateway)
-			return
-		}
-		audioBytes, err = io.ReadAll(io.LimitReader(aResp.Body, maxAudioBytes))
-		ct := strings.ToLower(aResp.Header.Get("Content-Type"))
-		aResp.Body.Close()
-		cancel()
-		if err != nil || len(audioBytes) < 4096 {
-			sendJSONError(w, "Не удалось прочитать аудиопоток", http.StatusBadGateway)
-			return
-		}
-		if strings.Contains(ct, "mpeg") || strings.Contains(ct, "mp3") {
-			mimeType = "audio/mpeg"
-		} else if strings.Contains(ct, "webm") {
-			mimeType = "audio/webm"
-		} else if strings.Contains(ct, "ogg") {
-			mimeType = "audio/ogg"
-		}
+	audioBytes, mimeType, dlErr := fetchAudioForTranscribe(r.Context(), directURL)
+	if dlErr != nil || len(audioBytes) < 4096 {
+		sendJSONError(w, "Не удалось скачать аудиопоток для распознавания", http.StatusBadGateway)
+		return
 	}
 
 	b64Audio := base64.StdEncoding.EncodeToString(audioBytes)
@@ -641,34 +704,45 @@ func MusicLyricsTranscribeHandler(w http.ResponseWriter, r *http.Request) {
 		},
 		"generationConfig": map[string]interface{}{
 			"temperature":     0.1,
-			"maxOutputTokens": 1500,
+			"maxOutputTokens": 2048,
 		},
 	}
 	rawJSON, _ := json.Marshal(payload)
 
-	gCtx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
-	defer cancel()
-	endpoint := fmt.Sprintf(
-		"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=%s",
-		apiKey,
-	)
-	gReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
-	if err != nil {
-		sendJSONError(w, "Ошибка запроса к ИИ", http.StatusInternalServerError)
-		return
-	}
-	gReq.Header.Set("Content-Type", "application/json; charset=utf-8")
+	modelsToTry := []string{"gemini-2.5-flash", "gemini-2.0-flash"}
+	var gBytes []byte
+	var gotOK bool
+	for _, modelName := range modelsToTry {
+		gCtx, cancel := context.WithTimeout(r.Context(), 36*time.Second)
+		endpoint := fmt.Sprintf(
+			"https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s",
+			modelName,
+			apiKey,
+		)
+		gReq, err := http.NewRequestWithContext(gCtx, http.MethodPost, endpoint, bytes.NewReader(rawJSON))
+		if err != nil {
+			cancel()
+			continue
+		}
+		gReq.Header.Set("Content-Type", "application/json; charset=utf-8")
 
-	client := &http.Client{Timeout: 28 * time.Second}
-	gResp, err := client.Do(gReq)
-	if err != nil {
-		sendJSONError(w, "ИИ не ответил вовремя", http.StatusGatewayTimeout)
-		return
+		client := &http.Client{Timeout: 36 * time.Second}
+		gResp, err := client.Do(gReq)
+		if err != nil {
+			cancel()
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(gResp.Body, 256*1024))
+		gResp.Body.Close()
+		cancel()
+		if readErr == nil && gResp.StatusCode == http.StatusOK {
+			gBytes = body
+			gotOK = true
+			break
+		}
 	}
-	gBytes, readErr := io.ReadAll(io.LimitReader(gResp.Body, 256*1024))
-	gResp.Body.Close()
-	if readErr != nil || gResp.StatusCode != http.StatusOK {
-		sendJSONError(w, "Ошибка ИИ-распознавания аудио", http.StatusBadGateway)
+	if !gotOK {
+		sendJSONError(w, "ИИ не смог распознать аудио, попробуйте позже", http.StatusBadGateway)
 		return
 	}
 
