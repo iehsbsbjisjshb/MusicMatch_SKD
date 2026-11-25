@@ -112,3 +112,20 @@ func TestMusicAIPlaylistQuotaAndFallback(t *testing.T) {
 		t.Fatalf("expected 429 on quota exhausted, got %d", rec429.Code)
 	}
 }
+
+func TestAIPlaylistAnimeFilter(t *testing.T) {
+	if promptRequestsAnime("ШГШ") {
+		t.Fatalf("expected 'ШГШ' NOT to request anime")
+	}
+	if !promptRequestsAnime("крутые аниме опенинги") {
+		t.Fatalf("expected 'крутые аниме опенинги' to request anime")
+	}
+	animeTrack := models.Track{Title: "Zankyosanka • Demon Slayer OP", Source: "anime"}
+	normalTrack := models.Track{Title: "Ночной город", Source: "youtube"}
+	if !isUnwantedAnimeTrack(animeTrack) {
+		t.Fatalf("expected anime track to be flagged as unwanted for non-anime prompts")
+	}
+	if isUnwantedAnimeTrack(normalTrack) {
+		t.Fatalf("expected normal track NOT to be flagged as anime")
+	}
+}

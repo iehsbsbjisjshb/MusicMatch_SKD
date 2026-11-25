@@ -85,7 +85,7 @@ class _AiPlaylistGeneratorSheetState
   final _titleCtrl = TextEditingController();
   late final AnimationController _pulseCtrl;
 
-  bool _useTastes = true;
+  bool _useTastes = false;
   bool _generating = false;
   bool _saving = false;
   int _remainingToday = 10;
