@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import '../../features/discover/presentation/discover_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/admin/presentation/admin_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
+import '../../features/auth/screens/mobile_splash_screen.dart';
 import '../../features/auth/screens/music_preferences_screen.dart';
 import '../../features/welcome/presentation/welcome_screen.dart';
 import '../services/auth_service.dart';
@@ -50,14 +52,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
   late final GoRouter router;
   router = GoRouter(
-    initialLocation: '/welcome',
+    initialLocation: kIsWeb ? '/welcome' : '/splash',
     redirect: (context, state) {
       final isLoggedIn = ref.read(authUserProvider) != null;
       final forcedReason = ref.read(forcedLogoutReasonProvider);
+      final isSplashPage = state.matchedLocation == '/splash';
       final isWelcomePage = state.matchedLocation == '/welcome';
       final isLoginPage = state.matchedLocation == '/login';
+      if (isSplashPage) return null;
       if (!isLoggedIn) {
         if (forcedReason != null && !isLoginPage) return '/login';
+        if (!kIsWeb) {
+          if (!isLoginPage) return '/login?mode=register';
+          return null;
+        }
         if (!isWelcomePage && !isLoginPage) return '/welcome';
         return null;
       }
@@ -68,7 +76,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(
         path: '/',
-        redirect: (_, __) => '/welcome',
+        redirect: (_, __) => kIsWeb ? '/welcome' : '/splash',
+      ),
+      GoRoute(
+        path: '/splash',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          key: state.pageKey,
+          child: const MobileSplashScreen(),
+          transitionDuration: const Duration(milliseconds: 220),
+          reverseTransitionDuration: const Duration(milliseconds: 160),
+          transitionsBuilder: (context, animation, _, child) =>
+              FadeTransition(opacity: animation, child: child),
+        ),
       ),
       GoRoute(
         path: '/welcome',
