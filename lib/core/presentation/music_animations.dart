@@ -282,44 +282,58 @@ class _AnimatedLikeButtonState extends State<AnimatedLikeButton>
         minWidth: widget.iconSize + 10,
         minHeight: widget.iconSize + 10,
       ),
+      style: IconButton.styleFrom(
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.white.withValues(alpha: 0.06),
+      ),
       tooltip: widget.tooltip ?? (widget.isLiked ? 'Убрать из любимых' : 'Нравится'),
       onPressed: () {
         _ctrl.forward(from: 0);
         widget.onPressed();
       },
-      icon: AnimatedBuilder(
-        animation: _ctrl,
-        builder: (_, __) {
-          return Stack(
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            children: [
-              if (_ctrl.isAnimating && widget.isLiked)
-                Opacity(
-                  opacity: (1.0 - _ring.value).clamp(0.0, 1.0),
-                  child: Container(
-                    width: widget.iconSize * (1.0 + _ring.value * 0.9),
-                    height: widget.iconSize * (1.0 + _ring.value * 0.9),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.pinkAccent,
-                        width: 1.8 * (1.0 - _ring.value) + 0.2,
+      icon: SizedBox(
+        width: widget.iconSize,
+        height: widget.iconSize,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (_, __) {
+            return Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                if (_ctrl.isAnimating && widget.isLiked)
+                  IgnorePointer(
+                    child: Opacity(
+                      opacity: (1.0 - _ring.value).clamp(0.0, 1.0),
+                      child: Transform.scale(
+                        scale: 1.0 + _ring.value * 0.75,
+                        child: Container(
+                          width: widget.iconSize,
+                          height: widget.iconSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.pinkAccent,
+                              width: 1.6 * (1.0 - _ring.value) + 0.2,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
+                Transform.scale(
+                  scale: _ctrl.isAnimating ? _scale.value : 1.0,
+                  child: Icon(
+                    widget.isLiked ? Icons.favorite : Icons.favorite_border,
+                    size: widget.iconSize,
+                    color: widget.isLiked ? Colors.pinkAccent : widget.inactiveColor,
+                  ),
                 ),
-              Transform.scale(
-                scale: _ctrl.isAnimating ? _scale.value : 1.0,
-                child: Icon(
-                  widget.isLiked ? Icons.favorite : Icons.favorite_border,
-                  size: widget.iconSize,
-                  color: widget.isLiked ? Colors.pinkAccent : widget.inactiveColor,
-                ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }
