@@ -38,26 +38,30 @@ var (
 )
 
 type tgYTQualityOption struct {
-	Height    int // отображаемое качество (360/480/720/1080 — по короткой стороне для Shorts)
-	MaxHeight int // реальная высота потока для фильтра yt-dlp
-	EstBytes  int64
+	Height         int    // отображаемое качество (360/480/720/1080 — по короткой стороне для Shorts)
+	MaxHeight      int    // реальная высота потока для фильтра yt-dlp
+	EstBytes       int64
+	DirectVideoURL string // прямой/проксированный URL видео с зеркала Piped/Invidious
+	DirectAudioURL string // прямой/проксированный URL аудио (если видео без звука)
+	CombinedStream bool   // true, если видео уже содержит аудиодорожку
 }
 
 type tgYouTubeSession struct {
-	ID            string
-	ChatID        int64
-	MessageID     int64
-	VideoID       string
-	URL           string
-	Title         string
-	Uploader      string
-	Duration      int
-	ThumbnailURL  string
-	AudioEstBytes int64
-	Qualities     []tgYTQualityOption
-	AsDocument    bool
-	Busy          bool
-	CreatedAt     time.Time
+	ID             string
+	ChatID         int64
+	MessageID      int64
+	VideoID        string
+	URL            string
+	Title          string
+	Uploader       string
+	Duration       int
+	ThumbnailURL   string
+	DirectAudioURL string
+	AudioEstBytes  int64
+	Qualities      []tgYTQualityOption
+	AsDocument     bool
+	Busy           bool
+	CreatedAt      time.Time
 }
 
 func maxTelegramUploadBytes() int64 {
@@ -461,43 +465,68 @@ func cleanupOldYouTubeSessionsLocked(now time.Time) {
 func handleTelegramYouTubeURL(ctx context.Context, token string, chatID int64, videoID, canonicalURL string) {
 	sendTelegramChatAction(token, chatID, "typing")
 	statusMsgID := sendTelegramHTMLMessageWithID(token, chatID,
-		"🔎 <b>Получаю информацию о видео с YouTube...</b>\n<i>Это займёт пару секунд</i>",
+		"🔎 <b>Получаю информацию о видео с YouTube...</b>\n<i>Проверяю доступные серверы и качества</i>",
 		nil,
 	)
 
-	info, err := runYTDLPProbe(ctx, canonicalURL)
-	if err != nil {
-		log.Printf("[TelegramYT] probe failed for %s: %v", videoID, err)
-		errText := "❌ Не удалось получить данные с YouTube.\n<i>Возможно, видео приватное, недоступно или YouTube временно ограничил запросы.</i>"
-		if statusMsgID > 0 {
-			editTelegramHTMLMessage(token, chatID, statusMsgID, errText, nil)
-		} else {
-			sendTelegramHTMLMessage(token, chatID, errText, nil)
-		}
-		return
-	}
+	var (
+		title          string
+		uploader       string
+		duration       int
+		thumbURL       string
+		directAudioURL string
+		audioEst       int64
+		qualities      []tgYTQualityOption
+	)
 
-	audioEst, qualities := parseYouTubeQualities(info)
-	uploader := strings.TrimSpace(info.Uploader)
-	if uploader == "" {
-		uploader = strings.TrimSpace(info.Channel)
+	// 1. Сначала опрашиваем мульти-серверный пул Piped / Invidious (обходит антибот дата-центра Railway и даёт все качества 360p-1080p)
+	if mRes, mErr := probeYouTubeViaMirrors(ctx, videoID); mErr == nil && mRes != nil && (len(mRes.Qualities) > 0 || mRes.AudioURL != "") {
+		title = mRes.Title
+		uploader = mRes.Uploader
+		duration = mRes.Duration
+		thumbURL = mRes.ThumbnailURL
+		directAudioURL = mRes.AudioURL
+		audioEst = mRes.AudioEstBytes
+		qualities = mRes.Qualities
+	} else {
+		log.Printf("[TelegramYT] mirrors probe unavailable for %s (%v), falling back to yt-dlp", videoID, mErr)
+		info, err := runYTDLPProbe(ctx, canonicalURL)
+		if err != nil {
+			log.Printf("[TelegramYT] probe failed for %s: %v", videoID, err)
+			errText := "❌ Не удалось получить данные с YouTube.\n<i>Возможно, видео приватное, недоступно или YouTube временно ограничил запросы.</i>"
+			if statusMsgID > 0 {
+				editTelegramHTMLMessage(token, chatID, statusMsgID, errText, nil)
+			} else {
+				sendTelegramHTMLMessage(token, chatID, errText, nil)
+			}
+			return
+		}
+		audioEst, qualities = parseYouTubeQualities(info)
+		title = strings.TrimSpace(info.Title)
+		uploader = strings.TrimSpace(info.Uploader)
+		if uploader == "" {
+			uploader = strings.TrimSpace(info.Channel)
+		}
+		duration = int(info.Duration)
+		thumbURL = strings.TrimSpace(info.Thumbnail)
 	}
 
 	sessID := generateRandomTokenHex(6)
 	sess := &tgYouTubeSession{
-		ID:            sessID,
-		ChatID:        chatID,
-		MessageID:     statusMsgID,
-		VideoID:       videoID,
-		URL:           canonicalURL,
-		Title:         strings.TrimSpace(info.Title),
-		Uploader:      uploader,
-		Duration:      int(info.Duration),
-		ThumbnailURL:  strings.TrimSpace(info.Thumbnail),
-		AudioEstBytes: audioEst,
-		Qualities:     qualities,
-		AsDocument:    false,
-		CreatedAt:     time.Now(),
+		ID:             sessID,
+		ChatID:         chatID,
+		MessageID:      statusMsgID,
+		VideoID:        videoID,
+		URL:            canonicalURL,
+		Title:          title,
+		Uploader:       uploader,
+		Duration:       duration,
+		ThumbnailURL:   thumbURL,
+		DirectAudioURL: directAudioURL,
+		AudioEstBytes:  audioEst,
+		Qualities:      qualities,
+		AsDocument:     false,
+		CreatedAt:      time.Now(),
 	}
 
 	tgYTSessionsMu.Lock()
@@ -564,11 +593,13 @@ func runTelegramYouTubeDownload(ctx context.Context, token string, chatID, messa
 		sess.MessageID = messageID
 	}
 	// Копируем поля сессии для безопасной работы вне мьютекса
+	videoID := sess.VideoID
 	videoURL := sess.URL
 	title := sess.Title
 	uploader := sess.Uploader
 	duration := sess.Duration
 	thumbURL := sess.ThumbnailURL
+	directAudioURL := sess.DirectAudioURL
 	asDoc := sess.AsDocument
 	targetMsgID := sess.MessageID
 	tgYTSessionsMu.Unlock()
@@ -602,6 +633,7 @@ func runTelegramYouTubeDownload(ctx context.Context, token string, chatID, messa
 	isAudio := choice == "audio"
 	height := 0
 	maxHeight := 0
+	var selectedOpt *tgYTQualityOption
 	if !isAudio {
 		height, _ = strconv.Atoi(choice)
 		if height <= 0 {
@@ -609,9 +641,15 @@ func runTelegramYouTubeDownload(ctx context.Context, token string, chatID, messa
 		}
 		maxHeight = height
 		tgYTSessionsMu.Lock()
-		for _, q := range sess.Qualities {
-			if q.Height == height && q.MaxHeight > maxHeight {
-				maxHeight = q.MaxHeight
+		for i := range sess.Qualities {
+			q := sess.Qualities[i]
+			if q.Height == height {
+				qCopy := q
+				selectedOpt = &qCopy
+				if q.MaxHeight > maxHeight {
+					maxHeight = q.MaxHeight
+				}
+				break
 			}
 		}
 		tgYTSessionsMu.Unlock()
@@ -643,7 +681,26 @@ func runTelegramYouTubeDownload(ctx context.Context, token string, chatID, messa
 	limitBytes := maxTelegramUploadBytes()
 	outTemplate := filepath.Join(tmpDir, "media.%(ext)s")
 
-	dlErr := downloadYouTubeMedia(ctx, videoURL, tmpDir, outTemplate, isAudio, maxHeight, limitBytes)
+	var dlErr error
+	// 1. Сначала пробуем прямую загрузку через зеркало Piped/Invidious (если есть готовый URL)
+	if (isAudio && directAudioURL != "") || (!isAudio && selectedOpt != nil && selectedOpt.DirectVideoURL != "") {
+		dlErr = downloadFromMirrorOption(ctx, tmpDir, isAudio, directAudioURL, selectedOpt, limitBytes)
+		if dlErr != nil {
+			log.Printf("[TelegramYT] mirror download failed (%s, %s): %v", videoID, choice, dlErr)
+		}
+	} else {
+		dlErr = fmt.Errorf("no mirror url")
+	}
+
+	// 2. Если зеркало не смогло (не из-за превышения лимита размера) — фоллбэк на yt-dlp
+	if dlErr != nil && !strings.Contains(strings.ToLower(dlErr.Error()), "max-filesize") {
+		ytErr := downloadYouTubeMedia(ctx, videoURL, tmpDir, outTemplate, isAudio, maxHeight, limitBytes)
+		if ytErr == nil {
+			dlErr = nil
+		} else {
+			dlErr = ytErr
+		}
+	}
 	if dlErr != nil {
 		log.Printf("[TelegramYT] download failed (%s, %s): %v", sess.VideoID, choice, dlErr)
 		if strings.Contains(strings.ToLower(dlErr.Error()), "max-filesize") || strings.Contains(strings.ToLower(dlErr.Error()), "too large") {

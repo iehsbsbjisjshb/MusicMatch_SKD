@@ -195,3 +195,108 @@ func TestSendTelegramVideoAndDocumentStreaming(t *testing.T) {
 		t.Fatalf("unexpected sendDocument capture: method=%q field=%q streaming=%q data=%q", lastMethod, lastFileField, lastSupportsStreaming, string(lastFileData))
 	}
 }
+
+func TestParsePipedAndInvidiousMirrorResponses(t *testing.T) {
+	pipedData := &pipedStreamsResponse{
+		Title:        "Shorts Edit",
+		Uploader:     "Duo Brando",
+		Duration:     22,
+		ThumbnailURL: "https://img.example/thumb.jpg",
+	}
+	pipedData.AudioStreams = append(pipedData.AudioStreams, struct {
+		URL           string `json:"url"`
+		Format        string `json:"format"`
+		MimeType      string `json:"mimeType"`
+		Bitrate       int    `json:"bitrate"`
+		ContentLength int64  `json:"contentLength"`
+	}{
+		URL: "https://piped.example/audio.m4a", Format: "M4A", MimeType: "audio/mp4", Bitrate: 128000, ContentLength: 400000,
+	})
+	pipedData.VideoStreams = append(pipedData.VideoStreams,
+		struct {
+			URL           string `json:"url"`
+			Format        string `json:"format"`
+			Quality       string `json:"quality"`
+			MimeType      string `json:"mimeType"`
+			Width         int    `json:"width"`
+			Height        int    `json:"height"`
+			Bitrate       int    `json:"bitrate"`
+			ContentLength int64  `json:"contentLength"`
+			VideoOnly     bool   `json:"videoOnly"`
+		}{
+			URL: "https://piped.example/360.mp4", Format: "MPEG_4", Quality: "360p", MimeType: "video/mp4", Width: 360, Height: 640, ContentLength: 900000, VideoOnly: false,
+		},
+		struct {
+			URL           string `json:"url"`
+			Format        string `json:"format"`
+			Quality       string `json:"quality"`
+			MimeType      string `json:"mimeType"`
+			Width         int    `json:"width"`
+			Height        int    `json:"height"`
+			Bitrate       int    `json:"bitrate"`
+			ContentLength int64  `json:"contentLength"`
+			VideoOnly     bool   `json:"videoOnly"`
+		}{
+			URL: "https://piped.example/1080.mp4", Format: "MPEG_4", Quality: "1080p", MimeType: "video/mp4", Width: 1080, Height: 1920, ContentLength: 4500000, VideoOnly: true,
+		},
+	)
+
+	pRes, err := parsePipedResponse("https://piped.example", pipedData)
+	if err != nil {
+		t.Fatalf("parsePipedResponse failed: %v", err)
+	}
+	if len(pRes.Qualities) != 2 || pRes.Qualities[0].Height != 360 || !pRes.Qualities[0].CombinedStream || pRes.Qualities[1].Height != 1080 || pRes.Qualities[1].DirectAudioURL == "" {
+		t.Fatalf("unexpected piped qualities: %+v", pRes.Qualities)
+	}
+
+	invData := &invidiousVideoResponse{
+		Title:         "Invidious Clip",
+		Author:        "Channel",
+		LengthSeconds: 60,
+	}
+	invData.FormatStreams = append(invData.FormatStreams, struct {
+		URL          string `json:"url"`
+		Itag         string `json:"itag"`
+		Type         string `json:"type"`
+		QualityLabel string `json:"qualityLabel"`
+		Container    string `json:"container"`
+		Size         string `json:"size"`
+	}{
+		Itag: "18", Type: "video/mp4", QualityLabel: "360p", Container: "mp4", Size: "640x360",
+	})
+	invData.AdaptiveFormats = append(invData.AdaptiveFormats,
+		struct {
+			URL          string `json:"url"`
+			Itag         string `json:"itag"`
+			Type         string `json:"type"`
+			QualityLabel string `json:"qualityLabel"`
+			Container    string `json:"container"`
+			Bitrate      string `json:"bitrate"`
+			CLen         string `json:"clen"`
+			Size         string `json:"size"`
+		}{
+			Itag: "140", Type: "audio/mp4", Container: "m4a", Bitrate: "128000", CLen: "960000",
+		},
+		struct {
+			URL          string `json:"url"`
+			Itag         string `json:"itag"`
+			Type         string `json:"type"`
+			QualityLabel string `json:"qualityLabel"`
+			Container    string `json:"container"`
+			Bitrate      string `json:"bitrate"`
+			CLen         string `json:"clen"`
+			Size         string `json:"size"`
+		}{
+			Itag: "136", Type: "video/mp4", QualityLabel: "720p", Container: "mp4", Bitrate: "1500000", CLen: "11000000", Size: "720x1280",
+		},
+	)
+
+	iRes, err := parseInvidiousResponse("https://inv.example", "O8E5CeoNbTs", invData)
+	if err != nil {
+		t.Fatalf("parseInvidiousResponse failed: %v", err)
+	}
+	if len(iRes.Qualities) != 2 || iRes.Qualities[1].Height != 720 || !strings.Contains(iRes.Qualities[1].DirectVideoURL, "/latest_version?id=O8E5CeoNbTs&itag=136&local=true") {
+		t.Fatalf("unexpected invidious qualities: %+v", iRes.Qualities)
+	}
+}
+
