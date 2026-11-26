@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../playlists/presentation/playlists_provider.dart';
 import '../../../playlists/presentation/widgets/ai_playlist_sheet.dart';
-import '../liked_tracks_provider.dart';
 import '../player_provider.dart';
 
 /// Флагманский Hero-блок «Моя Волна» + сетка быстрого доступа 2×3 в стиле
@@ -36,8 +35,6 @@ class HomeWaveHeroSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider);
     final playlists = ref.watch(playlistsProvider.select((s) => s.playlists));
-    final likedCount =
-        ref.watch(likedTracksProvider.select((s) => s.tracks.length));
     final isPlaying = ref.watch(playerProvider.select((s) => s.isPlaying));
     final isWide = MediaQuery.sizeOf(context).width >= 720;
 
@@ -183,14 +180,6 @@ class HomeWaveHeroSection extends ConsumerWidget {
             final tiles = <Widget>[
               _QuickAccessTile(
                 width: tileWidth,
-                title: 'Любимые треки',
-                subtitle: likedCount > 0 ? '$likedCount треков' : 'Твоя коллекция',
-                icon: Icons.favorite_rounded,
-                gradient: const [Color(0xFFFF3D7F), Color(0xFF7C4DFF)],
-                onTap: onOpenLiked,
-              ),
-              _QuickAccessTile(
-                width: tileWidth,
                 title: 'ИИ-плейлист',
                 subtitle: 'Под настроение',
                 icon: Icons.auto_awesome_rounded,
@@ -198,7 +187,7 @@ class HomeWaveHeroSection extends ConsumerWidget {
                 onTap: () => showAiPlaylistGeneratorSheet(context),
               ),
               if (playlists.isNotEmpty)
-                for (final pl in playlists.take(cols == 3 ? 4 : 2))
+                for (final pl in playlists.take(cols == 3 ? 5 : 3))
                   _QuickAccessTile(
                     width: tileWidth,
                     title: pl.name,
@@ -215,25 +204,15 @@ class HomeWaveHeroSection extends ConsumerWidget {
                       }
                     },
                   )
-              else ...[
+              else
                 _QuickAccessTile(
                   width: tileWidth,
-                  title: 'Мои вкусы',
-                  subtitle: 'Настроить ленту',
-                  icon: Icons.tune_rounded,
-                  gradient: const [Color(0xFF0EA5E9), Color(0xFF1ED760)],
-                  onTap: onOpenTastes,
+                  title: 'Плейлисты',
+                  subtitle: 'Создать или VK',
+                  icon: Icons.library_music_rounded,
+                  gradient: const [Color(0xFF3B82F6), Color(0xFF7C4DFF)],
+                  onTap: () => context.go('/playlists'),
                 ),
-                if (cols == 3)
-                  _QuickAccessTile(
-                    width: tileWidth,
-                    title: 'Плейлисты',
-                    subtitle: 'Создать или VK',
-                    icon: Icons.library_music_rounded,
-                    gradient: const [Color(0xFF3B82F6), Color(0xFF7C4DFF)],
-                    onTap: () => context.go('/playlists'),
-                  ),
-              ],
             ];
 
             return Wrap(

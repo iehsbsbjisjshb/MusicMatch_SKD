@@ -166,9 +166,11 @@ class MainScaffold extends ConsumerWidget {
                                                       _onNavigate(context, 1),
                                                 ),
                                                 _NavItem(
-                                                  icon: Icons.favorite_outline,
-                                                  selectedIcon: Icons.favorite,
-                                                  label: 'Знакомства',
+                                                  icon: Icons
+                                                      .leaderboard_outlined,
+                                                  selectedIcon:
+                                                      Icons.leaderboard_rounded,
+                                                  label: 'Рейтинг',
                                                   isSelected: currentIndex == 2,
                                                   onTap: () =>
                                                       _onNavigate(context, 2),
@@ -334,9 +336,9 @@ class _DesktopSidebar extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               _SidebarNavItem(
-                icon: Icons.favorite_outline_rounded,
-                selectedIcon: Icons.favorite_rounded,
-                label: 'Знакомства',
+                icon: Icons.leaderboard_outlined,
+                selectedIcon: Icons.leaderboard_rounded,
+                label: 'Рейтинг',
                 isSelected: currentIndex == 2,
                 onTap: () => onNavigate(2),
               ),

@@ -3,6 +3,8 @@
 // Управляет воспроизведением, очередью, громкостью
 // ============================================================
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -10,6 +12,8 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import '../../../core/domain/track.dart';
+import '../../../core/services/auth_service.dart';
+import '../../../core/services/leaderboard_service.dart';
 import '../../../core/services/music_service.dart';
 
 // Состояние плеера
@@ -90,6 +94,8 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   final Ref _ref;
   final MusicService _musicService;
   final AudioPlayer _player = AudioPlayer();
+  Timer? _listeningTimer;
+  int _pendingListeningSeconds = 0;
 
   PlayerNotifier(this._ref, this._musicService)
       : super(
@@ -100,6 +106,26 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
           ),
         ) {
     _initListeners();
+    _startListeningTracker();
+  }
+
+  void _startListeningTracker() {
+    _listeningTimer?.cancel();
+    _listeningTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (state.isPlaying && state.currentTrack != null && !state.isLoading) {
+        _pendingListeningSeconds += 5;
+        if (_pendingListeningSeconds >= 30) {
+          final toSend = _pendingListeningSeconds;
+          _pendingListeningSeconds = 0;
+          final token = _ref.read(authUserProvider)?.token ?? '';
+          if (token.isNotEmpty) {
+            _ref
+                .read(leaderboardServiceProvider)
+                .reportListeningTime(seconds: toSend, token: token);
+          }
+        }
+      }
+    });
   }
 
   void _initListeners() {
@@ -434,6 +460,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
   @override
   void dispose() {
+    _listeningTimer?.cancel();
     _player.dispose();
     super.dispose();
   }

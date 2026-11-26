@@ -387,30 +387,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
                 const PopupMenuItem<String>(
-                  value: 'liked',
-                  child: Row(
-                    children: [
-                      Icon(Icons.favorite_outline_rounded,
-                          size: 18, color: Color(0xFFFF4D9D)),
-                      SizedBox(width: 10),
-                      Text('Любимые треки',
-                          style: TextStyle(color: Colors.white, fontSize: 13)),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'tastes',
-                  child: Row(
-                    children: [
-                      Icon(Icons.auto_awesome_outlined,
-                          size: 18, color: Color(0xFF00E5FF)),
-                      SizedBox(width: 10),
-                      Text('Музыкальные вкусы',
-                          style: TextStyle(color: Colors.white, fontSize: 13)),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
                   value: 'settings',
                   child: Row(
                     children: [
@@ -583,6 +559,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       SearchHistorySection(
                         history: searchHistory,
                         compact: true,
+                        initiallyExpanded: false,
                         onSelect: (q) {
                           _searchCtrl.text = q;
                           _runSearch(q);

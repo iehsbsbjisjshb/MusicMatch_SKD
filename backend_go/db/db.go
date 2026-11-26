@@ -222,6 +222,14 @@ func InitDB(dataSourceName string) error {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_lyrics_submissions_status ON lyrics_submissions(status, created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS user_listening_daily (
+		user_id TEXT NOT NULL,
+		day TEXT NOT NULL,
+		seconds INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, day)
+	);
+	CREATE INDEX IF NOT EXISTS idx_listening_daily_day ON user_listening_daily(day, seconds DESC);
 	`
 
 	if _, err := DB.Exec(createTableQuery); err != nil {
@@ -244,6 +252,13 @@ func InitDB(dataSourceName string) error {
 		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN display_name TEXT DEFAULT ''")
 		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT ''")
 		_, _ = DB.Exec("UPDATE users SET display_name = username WHERE display_name = '' OR display_name IS NULL")
+	}
+
+	// Миграция: счётчик секунд прослушивания для рейтинга слушателей
+	var hasListeningSeconds int
+	_ = DB.QueryRow("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='listening_seconds'").Scan(&hasListeningSeconds)
+	if hasListeningSeconds == 0 {
+		_, _ = DB.Exec("ALTER TABLE users ADD COLUMN listening_seconds INTEGER NOT NULL DEFAULT 0")
 	}
 
 	// Миграция: расширение user_profiles для анкет поиска пар Tinder-формата

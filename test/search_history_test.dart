@@ -56,4 +56,30 @@ void main() {
     await tester.tap(find.text('Очистить'));
     expect(cleared, isTrue);
   });
+
+  testWidgets('SearchHistorySection collapses and expands on header tap', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SearchHistorySection(
+            history: const ['Daft Punk', 'Кино'],
+            compact: true,
+            initiallyExpanded: false,
+            onSelect: (_) {},
+            onRemove: (_) {},
+            onClearAll: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('История поиска'), findsOneWidget);
+    expect(find.text('Очистить'), findsNothing);
+
+    await tester.tap(find.text('История поиска'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Очистить'), findsOneWidget);
+    expect(find.text('Daft Punk'), findsOneWidget);
+  });
 }

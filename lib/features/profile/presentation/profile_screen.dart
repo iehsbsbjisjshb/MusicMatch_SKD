@@ -42,13 +42,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   String? _pendingAvatarDataUri;
   String? _pendingBannerDataUri;
 
+  /// 0..4 — градиенты (обратная совместимость), 5..10 — спокойные однотонные цвета для тёмной темы.
   static const List<List<Color>> _bannerGradients = [
     [Color(0xFF6B38FF), Color(0xFF0099CC), Color(0xFF14B866)],
     [Color(0xFF7C4DFF), Color(0xFFFF4D9D), Color(0xFFFF8A65)],
     [Color(0xFF0F2027), Color(0xFF203A43), Color(0xFF2C5364)],
     [Color(0xFF1DB954), Color(0xFF00C2FF), Color(0xFF191414)],
     [Color(0xFF4A00E0), Color(0xFF8E2DE2), Color(0xFF120C2B)],
+    // Спокойные однотонные баннеры для комфортного просмотра в тёмной теме
+    [Color(0xFF1A1D28), Color(0xFF1A1D28)], // Глубокий графит
+    [Color(0xFF1B1F34), Color(0xFF1B1F34)], // Приглушённый индиго
+    [Color(0xFF16242C), Color(0xFF16242C)], // Ночной сланец
+    [Color(0xFF162722), Color(0xFF162722)], // Тёмный изумруд
+    [Color(0xFF271B2B), Color(0xFF271B2B)], // Спокойная слива
+    [Color(0xFF23201E), Color(0xFF23201E)], // Тёплый уголь
   ];
+  static const int _solidBannerStartIndex = 5;
 
   @override
   void initState() {
@@ -403,39 +412,86 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                   ],
                 ),
                 const SizedBox(height: 12),
-                Row(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Цвет баннера:',
+                      'Спокойные однотонные баннеры:',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.55),
+                        color: Colors.white.withValues(alpha: 0.62),
                         fontSize: 12,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    for (int i = 0; i < _bannerGradients.length; i++)
-                      GestureDetector(
-                        onTap: () {
-                          _selectBannerGradient(i);
-                        },
-                        child: Container(
-                          width: 22,
-                          height: 22,
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(colors: _bannerGradients[i]),
-                            border: Border.all(
-                              color: _bannerBytes == null && _bannerGradientIndex == i
-                                  ? Colors.white
-                                  : Colors.white24,
-                              width: _bannerBytes == null && _bannerGradientIndex == i
-                                  ? 2
-                                  : 1,
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (int i = _solidBannerStartIndex;
+                            i < _bannerGradients.length;
+                            i++)
+                          GestureDetector(
+                            onTap: () => _selectBannerGradient(i),
+                            child: Container(
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: _bannerGradients[i].first,
+                                border: Border.all(
+                                  color: _bannerBytes == null &&
+                                          _bannerGradientIndex == i
+                                      ? Colors.white
+                                      : Colors.white30,
+                                  width: _bannerBytes == null &&
+                                          _bannerGradientIndex == i
+                                      ? 2.2
+                                      : 1,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Градиенты:',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.50),
+                        fontSize: 11.5,
                       ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (int i = 0; i < _solidBannerStartIndex; i++)
+                          GestureDetector(
+                            onTap: () => _selectBannerGradient(i),
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient:
+                                    LinearGradient(colors: _bannerGradients[i]),
+                                border: Border.all(
+                                  color: _bannerBytes == null &&
+                                          _bannerGradientIndex == i
+                                      ? Colors.white
+                                      : Colors.white24,
+                                  width: _bannerBytes == null &&
+                                          _bannerGradientIndex == i
+                                      ? 2.2
+                                      : 1,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -666,7 +722,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                           accent: const Color(0xFFFF4D9D),
                           value: '${likedState.tracks.length}',
                           label: 'Любимые',
-                          onTap: () => context.go('/home'),
+                          onTap: () => context.go('/playlists'),
                         ),
                       ),
                       const SizedBox(width: 10),
