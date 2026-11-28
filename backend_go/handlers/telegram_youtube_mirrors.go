@@ -53,6 +53,7 @@ type ytMirrorProbeResult struct {
 	Duration       int
 	ThumbnailURL   string
 	AudioURL       string
+	AltAudioURLs   []string
 	AudioUserAgent string
 	AudioEstBytes  int64
 	Qualities      []tgYTQualityOption
@@ -332,6 +333,13 @@ func mergeMirrorProbeResults(a, b *ytMirrorProbeResult) *ytMirrorProbeResult {
 	} else if out.AudioEstBytes <= 0 && b.AudioEstBytes > 0 {
 		out.AudioEstBytes = b.AudioEstBytes
 	}
+	var altCombined []string
+	altCombined = append(altCombined, a.AltAudioURLs...)
+	if b.AudioURL != "" && b.AudioURL != out.AudioURL {
+		altCombined = append(altCombined, b.AudioURL)
+	}
+	altCombined = append(altCombined, b.AltAudioURLs...)
+	out.AltAudioURLs = mergeUniqueURLs(altCombined, nil)
 
 	byH := make(map[int]tgYTQualityOption)
 	for _, q := range a.Qualities {
@@ -582,9 +590,13 @@ func parseInvidiousResponse(baseURL, videoID string, data *invidiousVideoRespons
 		return rawURL
 	}
 
-	var bestAudioURL string
-	var bestAudioBytes int64
-	var bestAudioScore int
+	type audioCand struct {
+		proxied string
+		direct  string
+		score   int
+		bytes   int64
+	}
+	var audioCands []audioCand
 	for _, af := range data.AdaptiveFormats {
 		if !strings.HasPrefix(strings.ToLower(af.Type), "audio/") {
 			continue
@@ -594,13 +606,43 @@ func parseInvidiousResponse(baseURL, videoID string, data *invidiousVideoRespons
 		if strings.Contains(strings.ToLower(af.Type), "mp4") || strings.EqualFold(af.Container, "m4a") {
 			score += 500000
 		}
-		if score > bestAudioScore {
-			bestAudioScore = score
-			bestAudioURL = proxiedURL(af.URL, af.Itag)
-			if clen, _ := strconv.ParseInt(af.CLen, 10, 64); clen > 0 {
-				bestAudioBytes = clen
-			} else if br > 0 && data.LengthSeconds > 0 {
-				bestAudioBytes = int64(br/8) * int64(data.LengthSeconds)
+		var est int64
+		if clen, _ := strconv.ParseInt(af.CLen, 10, 64); clen > 0 {
+			est = clen
+		} else if br > 0 && data.LengthSeconds > 0 {
+			est = int64(br/8) * int64(data.LengthSeconds)
+		}
+		direct := strings.TrimSpace(af.URL)
+		if strings.HasPrefix(direct, "/") {
+			direct = baseURL + direct
+		}
+		audioCands = append(audioCands, audioCand{
+			proxied: proxiedURL(af.URL, af.Itag),
+			direct:  direct,
+			score:   score,
+			bytes:   est,
+		})
+	}
+	sort.SliceStable(audioCands, func(i, j int) bool {
+		return audioCands[i].score > audioCands[j].score
+	})
+
+	var bestAudioURL string
+	var bestAudioBytes int64
+	var altAudioURLs []string
+	if len(audioCands) > 0 {
+		bestAudioURL = audioCands[0].proxied
+		bestAudioBytes = audioCands[0].bytes
+		// Добавляем запасные варианты: прямой URL (если local=true подвис/затроттлен) и другие аудио-потоки (например opus/251)
+		for idx, ac := range audioCands {
+			if idx > 0 && ac.proxied != "" && ac.proxied != bestAudioURL {
+				altAudioURLs = append(altAudioURLs, ac.proxied)
+			}
+			if ac.direct != "" && ac.direct != bestAudioURL && strings.HasPrefix(ac.direct, "https://") {
+				altAudioURLs = append(altAudioURLs, ac.direct)
+			}
+			if len(altAudioURLs) >= 5 {
+				break
 			}
 		}
 	}
@@ -698,12 +740,14 @@ func parseInvidiousResponse(baseURL, videoID string, data *invidiousVideoRespons
 	}
 
 	qualities := sortedQualityOptions(bestByBucket)
-	if bestAudioURL == "" {
-		for _, q := range qualities {
-			if q.CombinedStream && q.DirectVideoURL != "" {
+	for _, q := range qualities {
+		if q.CombinedStream && q.DirectVideoURL != "" {
+			if bestAudioURL == "" {
 				bestAudioURL = q.DirectVideoURL
-				break
+			} else if q.DirectVideoURL != bestAudioURL {
+				altAudioURLs = append(altAudioURLs, q.DirectVideoURL)
 			}
+			break
 		}
 	}
 	if bestAudioBytes <= 0 && data.LengthSeconds > 0 {
@@ -716,6 +760,7 @@ func parseInvidiousResponse(baseURL, videoID string, data *invidiousVideoRespons
 		Duration:      data.LengthSeconds,
 		ThumbnailURL:  thumb,
 		AudioURL:      bestAudioURL,
+		AltAudioURLs:  mergeUniqueURLs(altAudioURLs, nil),
 		AudioEstBytes: bestAudioBytes,
 		Qualities:     qualities,
 	}, nil

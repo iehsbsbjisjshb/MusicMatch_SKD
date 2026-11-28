@@ -143,7 +143,9 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 
 	// 5. Если IP сервера временно заблокирован YouTube анти-ботом, не тратим 5 секунд на заведомо падающий yt-dlp YouTube,
 	// а сразу пробуем зеркала Invidious/Piped (точное аудио видео), затем SoundCloud-кэш
+	mirrorAttempted := false
 	if time.Now().Unix() < atomic.LoadInt64(&youtubeBotBlockedUntil) {
+		mirrorAttempted = true
 		if mirrorRes, mErr := downloadYouTubeAudioViaMirrors(videoID, videoID); mErr == nil {
 			c.val = mirrorRes
 			return mirrorRes, nil
@@ -298,11 +300,13 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 			}
 		}
 		// Приоритетный фоллбэк: скачиваем точное аудио YouTube-ролика через пул зеркал Invidious/Piped
-		if mirrorRes, mErr := downloadYouTubeAudioViaMirrors(videoID, videoID); mErr == nil {
-			c.val = mirrorRes
-			return mirrorRes, nil
-		} else {
-			log.Printf("[Stream] YouTube mirror fallback для %s не удался: %v", videoID, mErr)
+		if !mirrorAttempted {
+			if mirrorRes, mErr := downloadYouTubeAudioViaMirrors(videoID, videoID); mErr == nil {
+				c.val = mirrorRes
+				return mirrorRes, nil
+			} else {
+				log.Printf("[Stream] YouTube mirror fallback для %s не удался: %v", videoID, mErr)
+			}
 		}
 		if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint); scErr == nil {
 			c.val = scRes
@@ -624,25 +628,49 @@ func downloadYouTubeAudioViaMirrors(ytVideoID, cacheID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("mirror probe %s: %w", ytVideoID, err)
 	}
-	if probe == nil || strings.TrimSpace(probe.AudioURL) == "" {
+	if probe == nil {
+		return "", fmt.Errorf("зеркала не вернули ответ для %s", ytVideoID)
+	}
+	var candidateURLs []string
+	if u := strings.TrimSpace(probe.AudioURL); u != "" {
+		candidateURLs = append(candidateURLs, u)
+	}
+	for _, u := range probe.AltAudioURLs {
+		u = strings.TrimSpace(u)
+		if u != "" && u != probe.AudioURL {
+			candidateURLs = append(candidateURLs, u)
+		}
+	}
+	if len(candidateURLs) == 0 {
 		return "", fmt.Errorf("зеркала не вернули аудиопоток для %s", ytVideoID)
 	}
 
-	tmpPath := filepath.Join(cacheDir, fmt.Sprintf("tmp_mirror_%s_%d.raw", cacheID, time.Now().UnixNano()))
-	defer removeTempArtifacts(tmpPath)
+	var lastErr error
+	for idx, candURL := range candidateURLs {
+		if idx >= 6 {
+			break
+		}
+		tmpPath := filepath.Join(cacheDir, fmt.Sprintf("tmp_mirror_%s_%d_%d.raw", cacheID, idx, time.Now().UnixNano()))
+		dlCtx, dlCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_, dlErr := downloadStreamFn(dlCtx, candURL, probe.AudioUserAgent, tmpPath, maxSingleAudioBytes)
+		dlCancel()
+		if dlErr != nil {
+			removeTempArtifacts(tmpPath)
+			lastErr = fmt.Errorf("mirror[%d] %s (%s): %w", idx, ytVideoID, probe.Source, dlErr)
+			log.Printf("[Stream] Попытка %d/%d mirror download для %s не удалась: %v", idx+1, len(candidateURLs), ytVideoID, dlErr)
+			continue
+		}
 
-	dlCtx, dlCancel := context.WithTimeout(context.Background(), 50*time.Second)
-	defer dlCancel()
-	if _, err := downloadStreamFn(dlCtx, probe.AudioURL, probe.AudioUserAgent, tmpPath, maxSingleAudioBytes); err != nil {
-		return "", fmt.Errorf("mirror download %s (%s): %w", ytVideoID, probe.Source, err)
+		resURL, finErr := finalizeCachedAudioFile(cacheID, tmpPath)
+		if finErr != nil {
+			removeTempArtifacts(tmpPath)
+			lastErr = finErr
+			continue
+		}
+		log.Printf("[Stream] YouTube mirror audio загружено для %s (yt=%s, source=%s, attempt=%d)", cacheID, ytVideoID, probe.Source, idx+1)
+		return resURL, nil
 	}
-
-	resURL, err := finalizeCachedAudioFile(cacheID, tmpPath)
-	if err != nil {
-		return "", err
-	}
-	log.Printf("[Stream] YouTube mirror audio загружено для %s (yt=%s, source=%s)", cacheID, ytVideoID, probe.Source)
-	return resURL, nil
+	return "", lastErr
 }
 
 // fetchSoundCloudTrackMeta извлекает title и artist трека SoundCloud даже при наличии DRM-защиты (Go+),
