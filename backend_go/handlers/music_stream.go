@@ -127,6 +127,13 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		rawID := strings.TrimPrefix(videoID, "sc_")
 		resURL, err := downloadAndCacheAudio(videoID, fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID))
 		if err != nil {
+			log.Printf("[Stream] SoundCloud %s напрямую не загрузился: %v — пробуем fallback", videoID, err)
+			if fbRes, fbErr := fallbackSoundCloudTrack(videoID, rawID, titleHint, artistHint); fbErr == nil {
+				c.val = fbRes
+				return fbRes, nil
+			} else {
+				log.Printf("[Stream] SoundCloud fallback для %s не удался: %v", videoID, fbErr)
+			}
 			c.err = err
 			return "", err
 		}
@@ -135,8 +142,14 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 	}
 
 	// 5. Если IP сервера временно заблокирован YouTube анти-ботом, не тратим 5 секунд на заведомо падающий yt-dlp YouTube,
-	// а сразу за 0 мс переключаемся на быстрый одношаговый SoundCloud-кэш
+	// а сразу пробуем зеркала Invidious/Piped (точное аудио видео), затем SoundCloud-кэш
 	if time.Now().Unix() < atomic.LoadInt64(&youtubeBotBlockedUntil) {
+		if mirrorRes, mErr := downloadYouTubeAudioViaMirrors(videoID, videoID); mErr == nil {
+			c.val = mirrorRes
+			return mirrorRes, nil
+		} else {
+			log.Printf("[Stream] YouTube mirror fallback для %s не удался: %v", videoID, mErr)
+		}
 		if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint); scErr == nil {
 			c.val = scRes
 			return scRes, nil
@@ -255,7 +268,7 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 			}
 		} else {
 			log.Printf("[Stream] yt-dlp YouTube (cookies) для %s: err=%v, stderr=%s", videoID, runErr, stderrStr)
-			if availCount == 0 && (strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm")) {
+			if availCount == 0 && (strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") || strings.Contains(stderrStr, "reloaded")) {
 				atomic.StoreInt64(&youtubeBotBlockedUntil, time.Now().Add(15*time.Minute).Unix())
 			}
 		}
@@ -269,7 +282,7 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 			probeOK = probeDirectAudioURL(directURL)
 		} else {
 			log.Printf("[Stream] yt-dlp YouTube (direct) для %s: err=%v, stderr=%s", videoID, runErr, stderrStr)
-			if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") {
+			if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") || strings.Contains(stderrStr, "reloaded") {
 				atomic.StoreInt64(&youtubeBotBlockedUntil, time.Now().Add(30*time.Minute).Unix())
 			}
 		}
@@ -283,6 +296,13 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 				c.val = ytLocal
 				return ytLocal, nil
 			}
+		}
+		// Приоритетный фоллбэк: скачиваем точное аудио YouTube-ролика через пул зеркал Invidious/Piped
+		if mirrorRes, mErr := downloadYouTubeAudioViaMirrors(videoID, videoID); mErr == nil {
+			c.val = mirrorRes
+			return mirrorRes, nil
+		} else {
+			log.Printf("[Stream] YouTube mirror fallback для %s не удался: %v", videoID, mErr)
 		}
 		if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint); scErr == nil {
 			c.val = scRes
@@ -515,6 +535,252 @@ func removeTempArtifacts(baseTmp string) {
 	}
 }
 
+var (
+	probeMirrorsFn   = probeYouTubeViaMirrors
+	downloadStreamFn = downloadStreamToFile
+	searchYTMusicFn  = searchYouTubeMusic
+	searchYTFallFn   = searchYouTubeFallback
+	searchSCFn       = searchSoundCloud
+	fetchSCMetaFn    = fetchSoundCloudTrackMeta
+	downloadAudioFn  = downloadAndCacheAudio
+)
+
+// finalizeCachedAudioFile проверяет скачанный временный аудиофайл, при необходимости
+// конвертирует webm/opus в AAC .m4a, перемещает в /app/data/audio_cache/<cacheID>.m4a
+// и сохраняет запись в RAM + SQLite кеш.
+func finalizeCachedAudioFile(cacheID, tmpPath string) (string, error) {
+	cacheDir := getAudioCacheDir()
+	localPath := filepath.Join(cacheDir, cacheID+".m4a")
+
+	if fi, err := os.Stat(tmpPath); err != nil || fi.Size() < 5000 {
+		removeTempArtifacts(tmpPath)
+		return "", fmt.Errorf("не удалось сохранить аудиопоток")
+	}
+
+	// Проверяем заголовок: если скачан webm/opus, перекодируем в AAC .m4a для полной совместимости с Telegram/iOS/Safari/Discord
+	finalTmp := tmpPath
+	head := make([]byte, 16)
+	if f, err := os.Open(tmpPath); err == nil {
+		n, _ := f.Read(head)
+		_ = f.Close()
+		if n > 0 && !isMP4OrMP3Header(head[:n]) {
+			aacTmp := filepath.Join(cacheDir, fmt.Sprintf("aac_%s_%d.m4a", cacheID, time.Now().UnixNano()))
+			ffCtx, ffCancel := context.WithTimeout(context.Background(), 35*time.Second)
+			ffCmd := exec.CommandContext(ffCtx, "ffmpeg",
+				"-y", "-v", "error",
+				"-i", tmpPath,
+				"-vn", "-c:a", "aac", "-b:a", "128k",
+				"-movflags", "+faststart",
+				aacTmp,
+			)
+			ffErr := ffCmd.Run()
+			ffCancel()
+			if ffErr == nil {
+				if fi, err := os.Stat(aacTmp); err == nil && fi.Size() > 5000 {
+					_ = os.Remove(tmpPath)
+					finalTmp = aacTmp
+				} else {
+					_ = os.Remove(aacTmp)
+				}
+			} else {
+				_ = os.Remove(aacTmp)
+			}
+		}
+	}
+
+	_ = os.Remove(localPath)
+	if err := os.Rename(finalTmp, localPath); err != nil {
+		localPath = finalTmp
+	}
+
+	resURL := "local:" + localPath
+	exp := time.Now().Add(336 * time.Hour)
+	streamCacheMu.Lock()
+	streamCache[cacheID] = streamCacheItem{url: resURL, expiresAt: exp}
+	streamCacheMu.Unlock()
+	db.SetCachedStreamURL(cacheID, resURL, exp.Unix())
+	db.MarkTrackLocalCached(cacheID, true)
+	go cleanupOldAudioCache()
+	return resURL, nil
+}
+
+// downloadYouTubeAudioViaMirrors скачивает точное аудио YouTube-ролика ytVideoID через пул зеркал
+// Invidious/Piped и сохраняет его в локальный кэш под ключом cacheID.
+func downloadYouTubeAudioViaMirrors(ytVideoID, cacheID string) (string, error) {
+	ytVideoID = strings.TrimSpace(ytVideoID)
+	cacheID = strings.TrimSpace(cacheID)
+	if ytVideoID == "" || cacheID == "" {
+		return "", fmt.Errorf("пустой идентификатор видео")
+	}
+
+	cacheDir := getAudioCacheDir()
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		return "", err
+	}
+
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 22*time.Second)
+	defer probeCancel()
+	probe, err := probeMirrorsFn(probeCtx, ytVideoID)
+	if err != nil {
+		return "", fmt.Errorf("mirror probe %s: %w", ytVideoID, err)
+	}
+	if probe == nil || strings.TrimSpace(probe.AudioURL) == "" {
+		return "", fmt.Errorf("зеркала не вернули аудиопоток для %s", ytVideoID)
+	}
+
+	tmpPath := filepath.Join(cacheDir, fmt.Sprintf("tmp_mirror_%s_%d.raw", cacheID, time.Now().UnixNano()))
+	defer removeTempArtifacts(tmpPath)
+
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 50*time.Second)
+	defer dlCancel()
+	if _, err := downloadStreamFn(dlCtx, probe.AudioURL, probe.AudioUserAgent, tmpPath, maxSingleAudioBytes); err != nil {
+		return "", fmt.Errorf("mirror download %s (%s): %w", ytVideoID, probe.Source, err)
+	}
+
+	resURL, err := finalizeCachedAudioFile(cacheID, tmpPath)
+	if err != nil {
+		return "", err
+	}
+	log.Printf("[Stream] YouTube mirror audio загружено для %s (yt=%s, source=%s)", cacheID, ytVideoID, probe.Source)
+	return resURL, nil
+}
+
+// fetchSoundCloudTrackMeta извлекает title и artist трека SoundCloud даже при наличии DRM-защиты (Go+),
+// чтобы можно было подобрать полную не-DRM версию на YouTube или альтернативную загрузку.
+func fetchSoundCloudTrackMeta(rawID string) (string, string) {
+	rawID = strings.TrimSpace(rawID)
+	if rawID == "" {
+		return "", ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	target := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID)
+	cmd := exec.CommandContext(ctx, ytdlpPath,
+		"--dump-single-json",
+		"--no-download",
+		"--ignore-no-formats-error",
+		"--no-warnings",
+		target,
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	_ = cmd.Run()
+	raw := bytes.TrimSpace(out.Bytes())
+	if len(raw) == 0 {
+		return "", ""
+	}
+	var meta struct {
+		Title    string `json:"title"`
+		Artist   string `json:"artist"`
+		Uploader string `json:"uploader"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return "", ""
+	}
+	artist := strings.TrimSpace(meta.Artist)
+	if artist == "" {
+		artist = strings.TrimSpace(meta.Uploader)
+	}
+	return strings.TrimSpace(meta.Title), artist
+}
+
+// fallbackSoundCloudTrack подбирает полную воспроизводимую версию трека SoundCloud (например, при Go+ DRM):
+// 1. Ищет оригинальный трек в YouTube Music / YouTube и скачивает аудио через зеркала Invidious/Piped.
+// 2. Если YouTube не сработал — ищет альтернативные не-DRM загрузки на SoundCloud (пропуская failed rawID и 30с превью).
+func fallbackSoundCloudTrack(videoID, failedRawID, titleHint, artistHint string) (string, error) {
+	if titleHint == "" || artistHint == "" {
+		scTitle, scArtist := fetchSCMetaFn(failedRawID)
+		if titleHint == "" {
+			titleHint = scTitle
+		}
+		if artistHint == "" {
+			artistHint = scArtist
+		}
+	}
+
+	queries := buildSoundCloudFallbackQueries(titleHint, artistHint, "", "")
+	if len(queries) == 0 {
+		return "", fmt.Errorf("не удалось определить название SoundCloud трека %s для fallback", videoID)
+	}
+
+	var lastErr error
+
+	// Шаг 1: YouTube Music / YouTube -> зеркала Invidious/Piped (для официальных Go+ DRM треков почти всегда есть оригинал на YouTube)
+	for i, q := range queries {
+		if i >= 2 {
+			break
+		}
+		ytTracks, err := searchYTMusicFn(q, 5)
+		if err != nil || len(ytTracks) == 0 {
+			ytTracks, _ = searchYTFallFn(q, 5)
+		}
+		tried := 0
+		for _, cand := range ytTracks {
+			candID := strings.TrimSpace(cand.VideoID)
+			if candID == "" {
+				candID = strings.TrimSpace(cand.ID)
+			}
+			if candID == "" || strings.HasPrefix(candID, "sc_") || strings.HasPrefix(candID, "vk_") {
+				continue
+			}
+			if cand.DurationSeconds > 0 && (cand.DurationSeconds < 35 || cand.DurationSeconds > 660) {
+				continue
+			}
+			tried++
+			if tried > 3 {
+				break
+			}
+			if resURL, mErr := downloadYouTubeAudioViaMirrors(candID, videoID); mErr == nil {
+				log.Printf("[Stream] SoundCloud->YouTube fallback успешен для %s (yt=%s, q=%q)", videoID, candID, q)
+				return resURL, nil
+			} else {
+				lastErr = mErr
+			}
+		}
+	}
+
+	// Шаг 2: Альтернативные не-DRM загрузки в SoundCloud (пропуская упавший failedRawID и превью)
+	for i, q := range queries {
+		if i >= 2 {
+			break
+		}
+		candidates, sErr := searchSCFn(q, 6)
+		if sErr != nil {
+			lastErr = sErr
+			continue
+		}
+		tried := 0
+		for _, cand := range candidates {
+			if cand.IsPreview {
+				continue
+			}
+			if cand.DurationSeconds > 0 && (cand.DurationSeconds < 35 || cand.DurationSeconds > 600) {
+				continue
+			}
+			candRawID := strings.TrimPrefix(strings.TrimSpace(cand.ID), "sc_")
+			if candRawID == "" || candRawID == failedRawID {
+				continue
+			}
+			tried++
+			if tried > 4 {
+				break
+			}
+			target := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", candRawID)
+			if scRes, dErr := downloadAudioFn(videoID, target); dErr == nil {
+				log.Printf("[Stream] SoundCloud alt-upload fallback успешен для %s (alt=sc_%s, q=%q)", videoID, candRawID, q)
+				return scRes, nil
+			} else {
+				lastErr = dErr
+			}
+		}
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("альтернативный источник для %s не найден", videoID)
+	}
+	return "", lastErr
+}
+
 func downloadAndCacheAudio(videoID, ytdlpTarget string) (string, error) {
 	return downloadAndCacheAudioWithOptions(videoID, ytdlpTarget, "", true)
 }
@@ -588,56 +854,7 @@ func downloadAndCacheAudioWithOptions(videoID, ytdlpTarget, forcedProxy string, 
 		}
 	}
 
-	if fi, err := os.Stat(tmpPath); err != nil || fi.Size() < 5000 {
-		removeTempArtifacts(tmpPath)
-		return "", fmt.Errorf("не удалось сохранить аудиопоток")
-	}
-
-	// Проверяем заголовок: если yt-dlp скачал webm/opus, перекодируем в AAC .m4a для полной совместимости с Telegram/iOS/Safari
-	finalTmp := tmpPath
-	head := make([]byte, 16)
-	if f, err := os.Open(tmpPath); err == nil {
-		n, _ := f.Read(head)
-		_ = f.Close()
-		if n > 0 && !isMP4OrMP3Header(head[:n]) {
-			aacTmp := filepath.Join(cacheDir, fmt.Sprintf("aac_%s_%d.m4a", videoID, time.Now().UnixNano()))
-			ffCtx, ffCancel := context.WithTimeout(context.Background(), 35*time.Second)
-			ffCmd := exec.CommandContext(ffCtx, "ffmpeg",
-				"-y", "-v", "error",
-				"-i", tmpPath,
-				"-vn", "-c:a", "aac", "-b:a", "128k",
-				"-movflags", "+faststart",
-				aacTmp,
-			)
-			ffErr := ffCmd.Run()
-			ffCancel()
-			if ffErr == nil {
-				if fi, err := os.Stat(aacTmp); err == nil && fi.Size() > 5000 {
-					_ = os.Remove(tmpPath)
-					finalTmp = aacTmp
-				} else {
-					_ = os.Remove(aacTmp)
-				}
-			} else {
-				_ = os.Remove(aacTmp)
-			}
-		}
-	}
-
-	_ = os.Remove(localPath)
-	if err := os.Rename(finalTmp, localPath); err != nil {
-		localPath = finalTmp
-	}
-
-	resURL := "local:" + localPath
-	exp := time.Now().Add(336 * time.Hour)
-	streamCacheMu.Lock()
-	streamCache[videoID] = streamCacheItem{url: resURL, expiresAt: exp}
-	streamCacheMu.Unlock()
-	db.SetCachedStreamURL(videoID, resURL, exp.Unix())
-	db.MarkTrackLocalCached(videoID, true)
-	go cleanupOldAudioCache()
-	return resURL, nil
+	return finalizeCachedAudioFile(videoID, tmpPath)
 }
 
 // GET /music/stream-url?video_id=...
