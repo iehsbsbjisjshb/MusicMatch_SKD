@@ -136,6 +136,9 @@ func TestExtractRequestedTrackCount(t *testing.T) {
 		want   int
 	}{
 		{"ШГШ. Дай мне плейлист из 5 треков", 5},
+		{"Дай 2 любых трека", 2},
+		{"Дай 3 случайных классных песни", 3},
+		{"give me 2 random tracks", 2},
 		{"3 песни для утра", 3},
 		{"собери 12 треков фонка", 12},
 		{"give me 7 tracks chill", 7},
@@ -146,6 +149,13 @@ func TestExtractRequestedTrackCount(t *testing.T) {
 		if got := extractRequestedTrackCount(tc.prompt); got != tc.want {
 			t.Errorf("extractRequestedTrackCount(%q) = %d, want %d", tc.prompt, got, tc.want)
 		}
+	}
+
+	if got := normalizeTrackTitleForDedup("Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)", "Daft Punk"); got != "get lucky" {
+		t.Errorf("unexpected normalized title: %q", got)
+	}
+	if got := normalizeTrackTitleForDedup("Get Lucky [Original Version] - Daft Punk", "Daft Punk"); got != "get lucky" {
+		t.Errorf("unexpected normalized title with artist suffix: %q", got)
 	}
 
 	if shouldRunDirectEntitySearch("Дай плелийст из амбишент музики сборник 50 треков") {

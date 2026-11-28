@@ -119,7 +119,33 @@ func parseAIPlaylistPlan(raw string) (aiPlaylistPlan, bool) {
 	return plan, true
 }
 
-var aiTrackCountRegex = regexp.MustCompile(`(?i)(?:^|\s|из\s+)(\d{1,3})\s*(?:трек(?:а|ов)?|пес(?:ня|ни|ен)|композиц(?:ия|ии|ий)|штук(?:и|а)?|tracks?|songs?)(?:\s|[.,!?]|$)`)
+var aiTrackCountRegex = regexp.MustCompile(`(?i)(?:^|\s|из\s+)(\d{1,3})\s*(?:[\p{L}-]+\s+){0,2}(?:трек(?:а|ов)?|пес(?:ня|ни|ен|ню|ек)?|композиц(?:ия|ии|ий)|штук(?:и|а)?|tracks?|songs?)(?:\s|[.,!?]|$)`)
+
+var (
+	aiDedupParensRegex = regexp.MustCompile(`\s*[\(\[\{][^)\]\}]*[\)\]\}]`)
+	aiDedupSpacesRegex = regexp.MustCompile(`\s+`)
+)
+
+// normalizeTrackTitleForDedup приводит название трека к базовой форме, чтобы отсеивать
+// дубликаты вроде "Get Lucky (Radio Edit)" и "Get Lucky [Original Version] - Daft Punk".
+func normalizeTrackTitleForDedup(title, artist string) string {
+	t := strings.ToLower(strings.TrimSpace(title))
+	if t == "" {
+		return ""
+	}
+	t = aiDedupParensRegex.ReplaceAllString(t, " ")
+	if a := strings.ToLower(strings.TrimSpace(artist)); a != "" {
+		if idx := strings.Index(t, " - "+a); idx > 0 {
+			t = t[:idx]
+		}
+		if strings.HasPrefix(t, a+" - ") {
+			t = strings.TrimPrefix(t, a+" - ")
+		}
+	}
+	t = strings.Trim(t, " -–—|•.,!?\"'")
+	t = aiDedupSpacesRegex.ReplaceAllString(t, " ")
+	return strings.TrimSpace(t)
+}
 
 func extractRequestedTrackCount(prompt string) int {
 	m := aiTrackCountRegex.FindStringSubmatch(prompt)
@@ -611,6 +637,7 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 
 	seenIDs := make(map[string]struct{})
 	seenKeys := make(map[string]struct{})
+	seenBaseTitles := make(map[string]struct{})
 	result := make([]models.Track, 0, count)
 
 	addTrack := func(t models.Track) bool {
@@ -629,7 +656,18 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 			if _, dup := seenKeys[titleKey]; dup {
 				return false
 			}
+		}
+		baseTitle := normalizeTrackTitleForDedup(t.Title, t.Artist)
+		if baseTitle != "" {
+			if _, dup := seenBaseTitles[baseTitle]; dup {
+				return false
+			}
+		}
+		if titleKey != "|" {
 			seenKeys[titleKey] = struct{}{}
+		}
+		if baseTitle != "" {
+			seenBaseTitles[baseTitle] = struct{}{}
 		}
 		seenIDs[idKey] = struct{}{}
 		result = append(result, t)
@@ -643,14 +681,29 @@ func MusicAIPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 		addTrack(t)
 	}
 
-	for round := 0; round < 4 && len(result) < count; round++ {
+	// Если план составил ИИ, каждый запрос в queries — это конкретный трек ("Артист - Название"),
+	// поэтому берём максимум 1 лучший уникальный трек на запрос, чтобы не плодить Radio Edit / каверы того же трека.
+	if aiPowered {
 		for _, b := range buckets {
-			if round >= len(b) {
-				continue
-			}
-			addTrack(b[round])
 			if len(result) >= count {
 				break
+			}
+			for _, cand := range b {
+				if addTrack(cand) {
+					break
+				}
+			}
+		}
+	} else {
+		for round := 0; round < 4 && len(result) < count; round++ {
+			for _, b := range buckets {
+				if round >= len(b) {
+					continue
+				}
+				addTrack(b[round])
+				if len(result) >= count {
+					break
+				}
 			}
 		}
 	}
