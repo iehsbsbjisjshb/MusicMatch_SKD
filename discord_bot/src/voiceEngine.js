@@ -361,7 +361,12 @@ export class VoiceEngine {
       const queue = this.getQueue(guildId);
       const nextTrack = queue.next();
       if (nextTrack) {
-        this._startCurrentTrack(session, { announce: true });
+        const reuseCardOnRepeat =
+          queue.loopMode !== 'off' && Boolean(session.lastPlayerMessage);
+        this._startCurrentTrack(session, { announce: !reuseCardOnRepeat });
+        if (reuseCardOnRepeat) {
+          this.refreshPlayerMessage(guildId);
+        }
       } else {
         this._startIdleTimer(session);
         this.refreshPlayerMessage(guildId);

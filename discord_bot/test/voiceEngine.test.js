@@ -320,3 +320,68 @@ test('VoiceEngine catches mid-stream ffmpeg non-zero close, manages single activ
 
   engine.destroyAll();
 });
+
+test('VoiceEngine reuses existing player card instead of spamming new messages on track/queue repeat', () => {
+  const spawned = [];
+  const engine = new VoiceEngine({
+    idleTimeoutMs: 60_000,
+    spawnFn: createFakeSpawn(spawned),
+  });
+  const { session, player } = attachTestSession(engine, 'g1', {
+    initialStatus: AudioPlayerStatus.Playing,
+  });
+
+  let announceCount = 0;
+  engine._sendNowPlayingToTextChannel = async () => {
+    announceCount += 1;
+  };
+
+  const edits = [];
+  const activeCard = {
+    id: 'card-1',
+    async edit(payload) {
+      edits.push(payload);
+    },
+  };
+  engine.registerPlayerMessage('g1', activeCard);
+
+  const q = engine.getQueue('g1');
+  q.enqueue({ videoId: 'rep1', title: 'Anime Edit', artist: 'An1mu', durationSeconds: 51 });
+  q.setLoop('track');
+
+  // Track finishes naturally 3 times while loopMode='track' -> must NOT send new messages, only edit existing card
+  for (let i = 0; i < 3; i += 1) {
+    player.state = { status: AudioPlayerStatus.Playing };
+    const prev = player.state;
+    player.state = { status: AudioPlayerStatus.Idle };
+    player.emit(AudioPlayerStatus.Idle, prev, player.state);
+  }
+
+  assert.equal(announceCount, 0);
+  assert.equal(edits.length, 3);
+  assert.equal(q.current.videoId, 'rep1');
+
+  // Queue loop with existing card also reuses card instead of spamming
+  q.enqueue({ videoId: 'rep2', title: 'Second Track', artist: 'Artist 2', durationSeconds: 60 });
+  q.setLoop('queue');
+  player.state = { status: AudioPlayerStatus.Playing };
+  const prevQ = player.state;
+  player.state = { status: AudioPlayerStatus.Idle };
+  player.emit(AudioPlayerStatus.Idle, prevQ, player.state);
+
+  assert.equal(announceCount, 0);
+  assert.equal(edits.length, 4);
+  assert.equal(q.current.videoId, 'rep2');
+
+  // When loopMode is 'off', advancing to next track still announces normally
+  q.setLoop('off');
+  q.enqueue({ videoId: 'next3', title: 'Third Track', artist: 'Artist 3', durationSeconds: 60 });
+  player.state = { status: AudioPlayerStatus.Playing };
+  const prevOff = player.state;
+  player.state = { status: AudioPlayerStatus.Idle };
+  player.emit(AudioPlayerStatus.Idle, prevOff, player.state);
+
+  assert.equal(announceCount, 1);
+
+  engine.destroyAll();
+});
