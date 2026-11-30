@@ -96,6 +96,26 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   final AudioPlayer _player = AudioPlayer();
   Timer? _listeningTimer;
   int _pendingListeningSeconds = 0;
+  int _playSeq = 0;
+
+  static Uri? _sanitizeHttpUri(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final lower = trimmed.toLowerCase();
+    if (!lower.startsWith('https://') && !lower.startsWith('http://')) {
+      return null;
+    }
+    return Uri.tryParse(trimmed);
+  }
+
+  static bool _isIgnorablePlaybackAbort(Object e) {
+    if (e is PlayerInterruptedException) return true;
+    final msg = e.toString().toLowerCase();
+    return msg.contains('aborterror') ||
+        msg.contains('loading interrupted') ||
+        msg.contains('fetching process for the media resource was aborted') ||
+        msg.contains('interrupted by a new load request');
+  }
 
   PlayerNotifier(this._ref, this._musicService)
       : super(
@@ -179,6 +199,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // Воспроизвести трек
   // -----------------------------------------------------------
   Future<void> play(Track track, {List<Track>? queue}) async {
+    final reqId = ++_playSeq;
     final effectiveQueue = queue ?? state.queue;
     _ref.read(playerPositionProvider.notifier).state = Duration.zero;
     state = state.copyWith(
@@ -186,6 +207,11 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       isLoading: true,
       queue: effectiveQueue,
     );
+
+    if (track.isLocal && kIsWeb) {
+      state = state.copyWith(isLoading: false);
+      return;
+    }
 
     final currentIndex = effectiveQueue.indexWhere((t) => t.id == track.id);
 
@@ -204,27 +230,46 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
         album: track.isLocal ? 'С телефона' : 'MusicMatch',
         title: track.title,
         artist: track.artist,
-        artUri: track.thumbnailUrl != null
-            ? Uri.tryParse(track.thumbnailUrl!)
-            : null,
+        artUri: _sanitizeHttpUri(track.thumbnailUrl),
       );
 
       final AudioSource source;
       if (track.isLocal && !kIsWeb && track.localPath != null) {
         source = AudioSource.file(track.localPath!, tag: mediaTag);
       } else {
+        final rawTrackId = track.youtubeId?.trim() ?? '';
+        if (rawTrackId.isEmpty ||
+            rawTrackId.toLowerCase().startsWith('file:') ||
+            rawTrackId.toLowerCase().startsWith('local:')) {
+          state = state.copyWith(isLoading: false);
+          return;
+        }
         final streamUrl = _musicService.getStreamProxyUrl(
-          track.youtubeId!,
+          rawTrackId,
           title: track.title,
           artist: track.artist,
         );
-        source = AudioSource.uri(Uri.parse(streamUrl), tag: mediaTag);
+        final streamUri = _sanitizeHttpUri(streamUrl);
+        if (streamUri == null) {
+          state = state.copyWith(isLoading: false);
+          return;
+        }
+        source = AudioSource.uri(streamUri, tag: mediaTag);
       }
 
-      final setUrlFuture = _player.setAudioSource(source);
-      // Немедленно переводим плеер в статус воспроизведения без ожидания
-      _player.play();
-      await setUrlFuture;
+      // Сначала дожидаемся setAudioSource, чтобы в браузере (just_audio_web)
+      // HTMLAudioElement.play() не конфликтовал с .load() и не бросал Uncaught AbortError.
+      await _player.setAudioSource(source);
+      if (reqId != _playSeq) return;
+
+      // Запускаем воспроизведение без блокировки и гасим AbortError при быстром переключении треков
+      unawaited(
+        _player.play().catchError((Object e) {
+          if (!_isIgnorablePlaybackAbort(e) && mounted && reqId == _playSeq) {
+            state = state.copyWith(isLoading: false);
+          }
+        }),
+      );
 
       // Прогреваем следующий трек в очереди уже ПОСЛЕ старта текущего, чтобы не отнимать слоты на сервере
       final prewarmNext = Hive.isBoxOpen('user_prefs')
@@ -243,7 +288,15 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
         }
       }
     } catch (e) {
-      state = state.copyWith(isLoading: false);
+      if (reqId != _playSeq || _isIgnorablePlaybackAbort(e)) {
+        if (reqId == _playSeq && mounted) {
+          state = state.copyWith(isLoading: false);
+        }
+        return;
+      }
+      if (mounted) {
+        state = state.copyWith(isLoading: false);
+      }
       rethrow;
     }
   }
@@ -252,10 +305,16 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   // Пауза / Воспроизведение
   // -----------------------------------------------------------
   Future<void> togglePlayPause() async {
-    if (_player.playing) {
-      await _player.pause();
-    } else {
-      await _player.play();
+    try {
+      if (_player.playing) {
+        await _player.pause();
+      } else {
+        await _player.play();
+      }
+    } catch (e) {
+      if (!_isIgnorablePlaybackAbort(e)) {
+        rethrow;
+      }
     }
   }
 

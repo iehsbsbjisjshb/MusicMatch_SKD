@@ -303,6 +303,13 @@ class AuthService {
     }
   }
 
+  static String _sanitizeMediaUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.toLowerCase().startsWith('file:')) return '';
+    return trimmed;
+  }
+
   AuthUser? getSaved() {
     final box = Hive.box('user_prefs');
     final token = box.get('token') as String?;
@@ -313,9 +320,9 @@ class AuthService {
       username: box.get('username') as String? ?? '',
       email: box.get('email') as String? ?? '',
       displayName: box.get('display_name') as String? ?? '',
-      avatarUrl: box.get('avatar_url') as String? ?? '',
+      avatarUrl: _sanitizeMediaUrl(box.get('avatar_url') as String? ?? ''),
       bio: box.get('bio') as String? ?? '',
-      bannerUrl: box.get('banner_url') as String? ?? '',
+      bannerUrl: _sanitizeMediaUrl(box.get('banner_url') as String? ?? ''),
       bannerGrad: (box.get('banner_grad') as int?) ?? 0,
     );
   }
@@ -343,15 +350,19 @@ class AuthService {
     final displayName = data.containsKey('display_name')
         ? (data['display_name']?.toString() ?? '')
         : (box.get('display_name') as String? ?? '');
-    final avatarUrl = data.containsKey('avatar_url')
-        ? (data['avatar_url']?.toString() ?? '')
-        : (box.get('avatar_url') as String? ?? '');
+    final avatarUrl = _sanitizeMediaUrl(
+      data.containsKey('avatar_url')
+          ? (data['avatar_url']?.toString() ?? '')
+          : (box.get('avatar_url') as String? ?? ''),
+    );
     final bio = data.containsKey('bio')
         ? (data['bio']?.toString() ?? '')
         : (box.get('bio') as String? ?? '');
-    final bannerUrl = data.containsKey('banner_url')
-        ? (data['banner_url']?.toString() ?? '')
-        : (box.get('banner_url') as String? ?? '');
+    final bannerUrl = _sanitizeMediaUrl(
+      data.containsKey('banner_url')
+          ? (data['banner_url']?.toString() ?? '')
+          : (box.get('banner_url') as String? ?? ''),
+    );
     final bannerGrad = data.containsKey('banner_grad')
         ? (int.tryParse(data['banner_grad']?.toString() ?? '') ?? 0)
         : ((box.get('banner_grad') as int?) ?? 0);

@@ -911,7 +911,9 @@ class _MiniArtwork extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
-        child: imageUrl != null && imageUrl!.isNotEmpty
+        child: imageUrl != null &&
+                (imageUrl!.startsWith('https://') ||
+                    imageUrl!.startsWith('http://'))
             ? CachedNetworkImage(
                 imageUrl: imageUrl!,
                 memCacheWidth: (size * 2).round(),

@@ -149,6 +149,9 @@ class ApiConfig {
 
   static String cleanUrl(String url) {
     var trimmed = url.trim();
+    if (trimmed.toLowerCase().startsWith('file:')) {
+      return '';
+    }
     while (trimmed.endsWith('/')) {
       trimmed = trimmed.substring(0, trimmed.length - 1);
     }
