@@ -38,6 +38,9 @@ func TestWebSocketCheckOrigin_AllowedAndRejected(t *testing.T) {
 		origin  string
 		allowed bool
 	}{
+		{"Whitelisted Custom Domain", "https://musicmatch.bond", true},
+		{"Whitelisted Custom Domain WWW", "https://www.musicmatch.bond", true},
+		{"Custom Domain Spoof Attempt", "https://musicmatch.bond.evil.com", false},
 		{"Whitelisted Frontend", "https://musicmatch.gribocekgrib810.workers.dev", true},
 		{"Localhost Port 8000", "http://localhost:8000", true},
 		{"Localhost Port 3000", "http://localhost:3000", true},
