@@ -187,17 +187,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       queue: effectiveQueue,
     );
 
-    // Сразу в фоне прогреваем следующий трек в очереди (если разрешено в настройках)
-    final prewarmNext = Hive.isBoxOpen('user_prefs')
-        ? (Hive.box('user_prefs').get('pref_prewarm_next', defaultValue: true) as bool)
-        : true;
     final currentIndex = effectiveQueue.indexWhere((t) => t.id == track.id);
-    if (prewarmNext && currentIndex >= 0 && currentIndex < effectiveQueue.length - 1) {
-      final nextTrack = effectiveQueue[currentIndex + 1];
-      if (nextTrack.youtubeId != null && nextTrack.youtubeId!.isNotEmpty) {
-        _musicService.prewarm(nextTrack.youtubeId!);
-      }
-    }
 
     // Если это последний трек в очереди и включено «Радио по треку» — заранее подкидываем похожие
     if (state.autoRadio &&
@@ -235,6 +225,23 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       // Немедленно переводим плеер в статус воспроизведения без ожидания
       _player.play();
       await setUrlFuture;
+
+      // Прогреваем следующий трек в очереди уже ПОСЛЕ старта текущего, чтобы не отнимать слоты на сервере
+      final prewarmNext = Hive.isBoxOpen('user_prefs')
+          ? (Hive.box('user_prefs').get('pref_prewarm_next', defaultValue: true) as bool)
+          : true;
+      if (prewarmNext && currentIndex >= 0 && currentIndex < effectiveQueue.length - 1) {
+        final nextTrack = effectiveQueue[currentIndex + 1];
+        if (!nextTrack.isLocal &&
+            nextTrack.youtubeId != null &&
+            nextTrack.youtubeId!.isNotEmpty) {
+          _musicService.prewarm(
+            nextTrack.youtubeId!,
+            title: nextTrack.title,
+            artist: nextTrack.artist,
+          );
+        }
+      }
     } catch (e) {
       state = state.copyWith(isLoading: false);
       rethrow;

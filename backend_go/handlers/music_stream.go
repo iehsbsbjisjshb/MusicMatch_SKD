@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -122,10 +123,25 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		c.wg.Done()
 	}()
 
-	// 4. SoundCloud треки (загружаем и кешируем локально для мгновенного стриминга и поддержки перемотки)
+	// 4. SoundCloud треки: сначала пробуем мгновенный прямой progressive URL (MP3/M4A),
+	// чтобы начать стриминг за 1-2с, а в фоне прогреваем локальный .m4a файл для будущих 0ms стартов.
 	if strings.HasPrefix(videoID, "sc_") {
 		rawID := strings.TrimPrefix(videoID, "sc_")
-		resURL, err := downloadAndCacheAudio(videoID, fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID))
+		scTarget := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID)
+		if directSC, scDirectErr := extractSoundCloudDirectFn(rawID); scDirectErr == nil && directSC != "" {
+			exp := time.Now().Add(2 * time.Hour)
+			streamCacheMu.Lock()
+			streamCache[videoID] = streamCacheItem{url: directSC, expiresAt: exp}
+			streamCacheMu.Unlock()
+			db.SetCachedStreamURL(videoID, directSC, exp.Unix())
+			go func(id, target string) {
+				_, _ = downloadAndCacheAudio(id, target)
+			}(videoID, scTarget)
+			c.val = directSC
+			return directSC, nil
+		}
+
+		resURL, err := downloadAndCacheAudio(videoID, scTarget)
 		if err != nil {
 			log.Printf("[Stream] SoundCloud %s напрямую не загрузился: %v — пробуем fallback", videoID, err)
 			if fbRes, fbErr := fallbackSoundCloudTrack(videoID, rawID, titleHint, artistHint); fbErr == nil {
@@ -141,12 +157,12 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		return resURL, nil
 	}
 
-	// 5. Если IP сервера временно заблокирован YouTube анти-ботом, не тратим 5 секунд на заведомо падающий yt-dlp YouTube,
-	// а сразу пробуем зеркала Invidious/Piped (точное аудио видео), затем SoundCloud-кэш
+	// 5. Если IP сервера временно заблокирован YouTube анти-ботом, не тратим время на заведомо падающий yt-dlp YouTube,
+	// а сразу пробуем мгновенный прямой поток с зеркал Invidious/Piped, затем SoundCloud-кэш
 	mirrorAttempted := false
 	if time.Now().Unix() < atomic.LoadInt64(&youtubeBotBlockedUntil) {
 		mirrorAttempted = true
-		if mirrorRes, mErr := downloadYouTubeAudioViaMirrors(videoID, videoID); mErr == nil {
+		if mirrorRes, mErr := resolveYouTubeMirrorDirectURL(videoID, videoID, nil); mErr == nil {
 			c.val = mirrorRes
 			return mirrorRes, nil
 		} else {
@@ -158,12 +174,27 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		}
 	}
 
+	// Параллельно с yt-dlp запускаем спекулятивный опрос зеркал (10с), чтобы при 403/bot-check не ждать ещё 12-22с
+	mirrorCtx, mirrorCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer mirrorCancel()
+	type specMirrorRes struct {
+		probe *ytMirrorProbeResult
+		err   error
+	}
+	specMirrorCh := make(chan specMirrorRes, 1)
+	if !mirrorAttempted {
+		go func() {
+			p, err := probeMirrorsFn(mirrorCtx, videoID)
+			specMirrorCh <- specMirrorRes{probe: p, err: err}
+		}()
+	}
+
 	// 6. Оптимизированный запуск yt-dlp (ограничен семафором для защиты CPU/RAM)
 	// Приоритет 1: Прокси БЕЗ куков (чтобы не было конфликта IP сессии "The page needs to be reloaded").
 	// Приоритет 2: Куки на стабильном IP сервера (если прокси не сработали или не заданы).
 	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
 	runYTDLPExtract := func(proxyURL, cookiesFile string) (string, string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 
 		select {
@@ -230,7 +261,7 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		var stderrStr string
 		directURL, stderrStr, runErr = runYTDLPExtract(usedProxy, "")
 		if runErr == nil && directURL != "" {
-			if probeDirectAudioURL(directURL) {
+			if probeDirectAudioURLFn(directURL) {
 				probeOK = true
 				reportProxySuccess(usedProxy)
 				break
@@ -263,7 +294,7 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		var stderrStr string
 		directURL, stderrStr, runErr = runYTDLPExtract("", cookiesFile)
 		if runErr == nil && directURL != "" {
-			if probeDirectAudioURL(directURL) {
+			if probeDirectAudioURLFn(directURL) {
 				probeOK = true
 			} else {
 				log.Printf("[Stream] googlevideo probe failed (403/unavailable) для %s (cookies)", videoID)
@@ -281,7 +312,7 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		var stderrStr string
 		directURL, stderrStr, runErr = runYTDLPExtract("", "")
 		if runErr == nil && directURL != "" {
-			probeOK = probeDirectAudioURL(directURL)
+			probeOK = probeDirectAudioURLFn(directURL)
 		} else {
 			log.Printf("[Stream] yt-dlp YouTube (direct) для %s: err=%v, stderr=%s", videoID, runErr, stderrStr)
 			if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") || strings.Contains(stderrStr, "reloaded") {
@@ -291,21 +322,30 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 	}
 
 	if !probeOK {
+		// Приоритетный быстрый фоллбэк: используем уже идущий параллельно опрос зеркал Invidious/Piped
+		// и стримим первый рабочий прямой поток сразу, без ожидания скачивания всего файла и ffmpeg
+		if !mirrorAttempted {
+			var preProbe *ytMirrorProbeResult
+			select {
+			case res := <-specMirrorCh:
+				if res.err == nil {
+					preProbe = res.probe
+				}
+			case <-mirrorCtx.Done():
+			}
+			if mirrorRes, mErr := resolveYouTubeMirrorDirectURL(videoID, videoID, preProbe); mErr == nil {
+				c.val = mirrorRes
+				return mirrorRes, nil
+			} else {
+				log.Printf("[Stream] YouTube mirror fallback для %s не удался: %v", videoID, mErr)
+			}
+		}
 		// Если YouTube дал прямую ссылку (без bot-check), но googlevideo отверг её по заголовкам,
 		// пробуем скачать аудио напрямую через yt-dlp (он сам дешифрует n-параметр и ставит нужный User-Agent)
 		if runErr == nil && directURL != "" {
 			if ytLocal, ytDlErr := downloadAndCacheAudio(videoID, videoURL); ytDlErr == nil {
 				c.val = ytLocal
 				return ytLocal, nil
-			}
-		}
-		// Приоритетный фоллбэк: скачиваем точное аудио YouTube-ролика через пул зеркал Invidious/Piped
-		if !mirrorAttempted {
-			if mirrorRes, mErr := downloadYouTubeAudioViaMirrors(videoID, videoID); mErr == nil {
-				c.val = mirrorRes
-				return mirrorRes, nil
-			} else {
-				log.Printf("[Stream] YouTube mirror fallback для %s не удался: %v", videoID, mErr)
 			}
 		}
 		if scRes, scErr := fallbackYouTubeToSoundCloud(videoID, titleHint, artistHint); scErr == nil {
@@ -349,7 +389,7 @@ func probeDirectAudioURL(directURL string) bool {
 	if strings.Contains(directURL, "mime=video") {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 
 	// Важно: тестируем именно обычный GET без Range (как при проксировании без Range и скачивании для Telegram),
@@ -540,14 +580,174 @@ func removeTempArtifacts(baseTmp string) {
 }
 
 var (
-	probeMirrorsFn   = probeYouTubeViaMirrors
-	downloadStreamFn = downloadStreamToFile
-	searchYTMusicFn  = searchYouTubeMusic
-	searchYTFallFn   = searchYouTubeFallback
-	searchSCFn       = searchSoundCloud
-	fetchSCMetaFn    = fetchSoundCloudTrackMeta
-	downloadAudioFn  = downloadAndCacheAudio
+	probeMirrorsFn            = probeYouTubeViaMirrors
+	downloadStreamFn          = downloadStreamToFile
+	searchYTMusicFn           = searchYouTubeMusic
+	searchYTFallFn            = searchYouTubeFallback
+	searchSCFn                = searchSoundCloud
+	fetchSCMetaFn             = fetchSoundCloudTrackMeta
+	downloadAudioFn           = downloadAndCacheAudio
+	probeDirectAudioURLFn     = probeDirectAudioURL
+	extractSoundCloudDirectFn = extractSoundCloudDirectURL
 )
+
+// extractSoundCloudDirectURL пытается быстро (<=7s) получить прямую progressive HTTP-ссылку
+// на аудиопоток SoundCloud (MP3/M4A, без HLS .m3u8), чтобы плеер стартовал сразу без ожидания
+// скачивания всего файла и перекодирования ffmpeg.
+func extractSoundCloudDirectURL(rawID string) (string, error) {
+	rawID = strings.TrimSpace(rawID)
+	if rawID == "" {
+		return "", fmt.Errorf("пустой rawID")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	defer cancel()
+
+	select {
+	case ytdlpSem <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("ytdlp queue timeout")
+	}
+	defer func() { <-ytdlpSem }()
+
+	target := fmt.Sprintf("https://api.soundcloud.com/tracks/%s", rawID)
+	cmd := exec.CommandContext(ctx, ytdlpPath,
+		"--no-playlist",
+		"--no-warnings",
+		"-f", "bestaudio[ext=mp3][protocol=https]/bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/bestaudio[protocol=http]",
+		"-g", target,
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) == 0 {
+		return "", fmt.Errorf("пустой ответ yt-dlp")
+	}
+	directURL := strings.TrimSpace(lines[0])
+	if directURL == "" || strings.Contains(strings.ToLower(directURL), ".m3u8") {
+		return "", fmt.Errorf("не progressive ссылка")
+	}
+	if !probeDirectAudioURLFn(directURL) {
+		return "", fmt.Errorf("прямая ссылка SoundCloud не прошла проверку")
+	}
+	return directURL, nil
+}
+
+// cacheMirrorCandidateAsync в фоне сохраняет рабочий аудиопоток зеркала на диск,
+// чтобы все последующие запуски этого трека отдавались за 0 мс.
+func cacheMirrorCandidateAsync(cacheID, candURL, userAgent string) {
+	if cacheID == "" || candURL == "" {
+		return
+	}
+	cacheDir := getAudioCacheDir()
+	localPath := filepath.Join(cacheDir, cacheID+".m4a")
+	if fi, err := os.Stat(localPath); err == nil && fi.Size() > 10000 {
+		return
+	}
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		return
+	}
+	tmpPath := filepath.Join(cacheDir, fmt.Sprintf("tmp_bg_mirror_%s_%d.raw", cacheID, time.Now().UnixNano()))
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer dlCancel()
+	if _, err := downloadStreamFn(dlCtx, candURL, userAgent, tmpPath, maxSingleAudioBytes); err != nil {
+		removeTempArtifacts(tmpPath)
+		return
+	}
+	if _, err := finalizeCachedAudioFile(cacheID, tmpPath); err != nil {
+		removeTempArtifacts(tmpPath)
+	}
+}
+
+// resolveYouTubeMirrorDirectURL находит первый рабочий прямой аудиопоток через пул зеркал Invidious/Piped
+// (параллельно проверяя до 4 кандидатов) и немедленно возвращает URL для мгновенного стриминга,
+// параллельно прогревая локальный дисковый кэш в фоне. Если прямые ссылки не прошли probe — откатывается
+// на полное скачивание downloadYouTubeAudioViaMirrors.
+func resolveYouTubeMirrorDirectURL(ytVideoID, cacheID string, preProbe *ytMirrorProbeResult) (string, error) {
+	ytVideoID = strings.TrimSpace(ytVideoID)
+	cacheID = strings.TrimSpace(cacheID)
+	if ytVideoID == "" || cacheID == "" {
+		return "", fmt.Errorf("пустой идентификатор видео")
+	}
+
+	probe := preProbe
+	if probe == nil {
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		p, err := probeMirrorsFn(probeCtx, ytVideoID)
+		probeCancel()
+		if err != nil {
+			return "", fmt.Errorf("mirror probe %s: %w", ytVideoID, err)
+		}
+		probe = p
+	}
+	if probe == nil {
+		return "", fmt.Errorf("зеркала не вернули ответ для %s", ytVideoID)
+	}
+
+	var candidateURLs []string
+	if u := strings.TrimSpace(probe.AudioURL); u != "" {
+		candidateURLs = append(candidateURLs, u)
+	}
+	for _, u := range probe.AltAudioURLs {
+		u = strings.TrimSpace(u)
+		if u != "" && u != probe.AudioURL {
+			candidateURLs = append(candidateURLs, u)
+		}
+	}
+	if len(candidateURLs) == 0 {
+		return "", fmt.Errorf("зеркала не вернули аудиопоток для %s", ytVideoID)
+	}
+	if len(candidateURLs) > 4 {
+		candidateURLs = candidateURLs[:4]
+	}
+
+	// Параллельно проверяем кандидатов и берём первого откликнувшегося
+	winnerCh := make(chan string, len(candidateURLs))
+	var wg sync.WaitGroup
+	for _, candURL := range candidateURLs {
+		wg.Add(1)
+		go func(u string) {
+			defer wg.Done()
+			if probeDirectAudioURLFn(u) {
+				select {
+				case winnerCh <- u:
+				default:
+				}
+			}
+		}(candURL)
+	}
+	doneCh := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(doneCh)
+	}()
+
+	var winner string
+	select {
+	case winner = <-winnerCh:
+	case <-doneCh:
+		select {
+		case winner = <-winnerCh:
+		default:
+		}
+	}
+
+	if winner != "" {
+		exp := time.Now().Add(2 * time.Hour)
+		streamCacheMu.Lock()
+		streamCache[cacheID] = streamCacheItem{url: winner, expiresAt: exp}
+		streamCacheMu.Unlock()
+		db.SetCachedStreamURL(cacheID, winner, exp.Unix())
+		go cacheMirrorCandidateAsync(cacheID, winner, probe.AudioUserAgent)
+		log.Printf("[Stream] Мгновенный mirror stream для %s (yt=%s, source=%s)", cacheID, ytVideoID, probe.Source)
+		return winner, nil
+	}
+
+	// Если прямые ссылки требуют особых заголовков/UA — откатываемся на полное скачивание
+	return downloadYouTubeAudioViaMirrors(ytVideoID, cacheID)
+}
 
 // finalizeCachedAudioFile проверяет скачанный временный аудиофайл, при необходимости
 // конвертирует webm/opus в AAC .m4a, перемещает в /app/data/audio_cache/<cacheID>.m4a
@@ -622,7 +822,7 @@ func downloadYouTubeAudioViaMirrors(ytVideoID, cacheID string) (string, error) {
 		return "", err
 	}
 
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), 22*time.Second)
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer probeCancel()
 	probe, err := probeMirrorsFn(probeCtx, ytVideoID)
 	if err != nil {
@@ -918,17 +1118,41 @@ func MusicStreamURLHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GET /music/prewarm?video_id=...
+// GET /music/prewarm?video_id=...&title=...&artist=...
 func MusicPrewarmHandler(w http.ResponseWriter, r *http.Request) {
-	videoID := r.URL.Query().Get("video_id")
+	videoID := strings.TrimSpace(r.URL.Query().Get("video_id"))
+	titleHint := strings.TrimSpace(r.URL.Query().Get("title"))
+	artistHint := strings.TrimSpace(r.URL.Query().Get("artist"))
+	queued := false
+
 	if videoID != "" && validVideoIDRegex.MatchString(videoID) {
-		go func(id string) {
-			_, _ = extractAudioURL(id)
-		}(videoID)
+		// Если трек уже есть в RAM или на диске — не тратим фоновые горутины
+		alreadyCached := false
+		diskPath := filepath.Join(getAudioCacheDir(), videoID+".m4a")
+		if fi, err := os.Stat(diskPath); err == nil && fi.Size() > 10000 {
+			alreadyCached = true
+		} else {
+			streamCacheMu.RLock()
+			if item, ok := streamCache[videoID]; ok && time.Now().Before(item.expiresAt) {
+				alreadyCached = true
+			}
+			streamCacheMu.RUnlock()
+		}
+		if !alreadyCached {
+			queued = true
+			go func(id, title, artist string) {
+				// Уступаем приоритет текущему живому воспроизведению пользователя
+				deadline := time.Now().Add(6 * time.Second)
+				for atomic.LoadInt32(&activeUserStreams) > 0 && time.Now().Before(deadline) {
+					time.Sleep(250 * time.Millisecond)
+				}
+				_, _ = extractAudioURLWithHint(id, title, artist)
+			}(videoID, titleHint, artistHint)
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]bool{"queued": true})
+	json.NewEncoder(w).Encode(map[string]bool{"queued": queued})
 }
 
 // GET /music/stream/{video_id}

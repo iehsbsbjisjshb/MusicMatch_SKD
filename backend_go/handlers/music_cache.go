@@ -133,7 +133,7 @@ var (
 	inflight   = make(map[string]*callGroup)
 
 	// Семафор для ограничения числа одновременных процессов yt-dlp (защита CPU/RAM)
-	ytdlpSem = make(chan struct{}, 3)
+	ytdlpSem = make(chan struct{}, 6)
 
 	// Кеш ленты рекомендаций и трендов в RAM с TTL 30 минут
 	homeFeedCache   = make(map[string]homeFeedCacheItem)

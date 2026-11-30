@@ -181,3 +181,89 @@ func TestFallbackSoundCloudTrack_SkipsFailedRawIDAndPreviews(t *testing.T) {
 		t.Fatalf("unexpected attempted targets: %v", attempted)
 	}
 }
+
+func TestResolveYouTubeMirrorDirectURL_StreamsFirstValidCandidateImmediately(t *testing.T) {
+	tmpDir := t.TempDir()
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatalf("chdir failed: %v", err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	origProbe := probeMirrorsFn
+	origDirectProbe := probeDirectAudioURLFn
+	origDL := downloadStreamFn
+	defer func() {
+		probeMirrorsFn = origProbe
+		probeDirectAudioURLFn = origDirectProbe
+		downloadStreamFn = origDL
+		streamCacheMu.Lock()
+		delete(streamCache, "fastMirr001")
+		streamCacheMu.Unlock()
+	}()
+
+	probeMirrorsFn = func(ctx context.Context, videoID string) (*ytMirrorProbeResult, error) {
+		return &ytMirrorProbeResult{
+			Source:   "invidious:https://mirror.test",
+			AudioURL: "https://mirror.test/dead.m4a",
+			AltAudioURLs: []string{
+				"https://mirror.test/fast-ok.m4a",
+			},
+		}, nil
+	}
+	probeDirectAudioURLFn = func(u string) bool {
+		return u == "https://mirror.test/fast-ok.m4a"
+	}
+	bgDownloadStarted := make(chan struct{}, 1)
+	downloadStreamFn = func(ctx context.Context, streamURL, userAgent, destPath string, maxBytes int64) (int64, error) {
+		select {
+		case bgDownloadStarted <- struct{}{}:
+		default:
+		}
+		data := makeFakeM4ABytes(12000)
+		if err := os.WriteFile(destPath, data, 0644); err != nil {
+			return 0, err
+		}
+		return int64(len(data)), nil
+	}
+
+	got, err := resolveYouTubeMirrorDirectURL("fastMirr001", "fastMirr001", nil)
+	if err != nil {
+		t.Fatalf("expected instant direct mirror URL, got err: %v", err)
+	}
+	if got != "https://mirror.test/fast-ok.m4a" {
+		t.Fatalf("expected fast-ok.m4a direct stream URL, got %q", got)
+	}
+}
+
+func TestExtractAudioURLWithHint_SoundCloudFastDirectStream(t *testing.T) {
+	tmpDir := t.TempDir()
+	origWD, _ := os.Getwd()
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatalf("chdir failed: %v", err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	origSCDirect := extractSoundCloudDirectFn
+	defer func() {
+		extractSoundCloudDirectFn = origSCDirect
+		streamCacheMu.Lock()
+		delete(streamCache, "sc_999888777")
+		streamCacheMu.Unlock()
+	}()
+
+	extractSoundCloudDirectFn = func(rawID string) (string, error) {
+		if rawID != "999888777" {
+			t.Fatalf("unexpected rawID: %s", rawID)
+		}
+		return "https://cf-media.sndcdn.com/fast.mp3", nil
+	}
+
+	got, err := extractAudioURLWithHint("sc_999888777", "Fast Track", "Artist")
+	if err != nil {
+		t.Fatalf("expected fast SoundCloud direct URL, got err: %v", err)
+	}
+	if got != "https://cf-media.sndcdn.com/fast.mp3" {
+		t.Fatalf("expected direct SoundCloud URL, got %q", got)
+	}
+}

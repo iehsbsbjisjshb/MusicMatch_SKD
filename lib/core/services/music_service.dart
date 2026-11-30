@@ -228,9 +228,13 @@ class MusicService {
   // -----------------------------------------------------------
   // Предварительный прогрев потока трека на бэкенде (для мгновенного старта)
   // -----------------------------------------------------------
-  void prewarm(String youtubeId) {
+  void prewarm(String youtubeId, {String? title, String? artist}) {
     if (youtubeId.trim().isEmpty) return;
-    _dio.get('/music/prewarm', queryParameters: {'video_id': youtubeId}).catchError((_) {
+    _dio.get('/music/prewarm', queryParameters: {
+      'video_id': youtubeId,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (artist != null && artist.trim().isNotEmpty) 'artist': artist.trim(),
+    }).catchError((_) {
       // Игнорируем сетевые ошибки фонового прогрева
       return Response(requestOptions: RequestOptions(path: ''));
     });
