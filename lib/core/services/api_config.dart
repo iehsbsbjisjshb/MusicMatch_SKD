@@ -85,6 +85,7 @@ class ApiUrlNotifier extends StateNotifier<String> {
 class ApiConfig {
   static const String defaultUrl = 'http://127.0.0.1:8000';
   static const String defaultRemoteUrl = 'https://api.musicmatch.bond';
+  static const String fallbackRemoteUrl = 'https://musicmatch-api-production.up.railway.app';
   static const String _envUrl = String.fromEnvironment('API_URL', defaultValue: '');
   static String? _discoveredRemoteUrl;
 
@@ -97,13 +98,16 @@ class ApiConfig {
     final host = Uri.base.host;
     if (host.isEmpty || host == 'localhost' || host == '127.0.0.1') return;
 
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 3),
+        receiveTimeout: const Duration(seconds: 3),
+      ),
+    );
+
+    String candidate = defaultRemoteUrl;
     try {
-      final resp = await Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 4),
-          receiveTimeout: const Duration(seconds: 4),
-        ),
-      ).get(
+      final resp = await dio.get(
         '${Uri.base.origin}/server_config.json?t=${DateTime.now().millisecondsSinceEpoch}',
       );
       final data = resp.data;
@@ -119,12 +123,28 @@ class ApiConfig {
       if (parsed != null && parsed['api_url'] is String) {
         final url = cleanUrl(parsed['api_url'] as String);
         if (url.isNotEmpty) {
-          _discoveredRemoteUrl = url;
+          candidate = url;
         }
       }
     } catch (_) {
-      // Остаемся на fallback URL
+      // Остаемся на candidate
     }
+
+    // Если кастомный домен API ещё не обновился в DNS у конкретного провайдера/пользователя,
+    // автоматически переключаемся на запасной Railway-адрес.
+    if (candidate != fallbackRemoteUrl) {
+      try {
+        final healthResp = await dio.get('$candidate/health');
+        if (healthResp.statusCode == 200) {
+          _discoveredRemoteUrl = candidate;
+          return;
+        }
+      } catch (_) {}
+      _discoveredRemoteUrl = fallbackRemoteUrl;
+      return;
+    }
+
+    _discoveredRemoteUrl = candidate;
   }
 
   static String cleanUrl(String url) {
