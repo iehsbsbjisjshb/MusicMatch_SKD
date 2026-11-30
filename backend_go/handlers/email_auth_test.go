@@ -140,21 +140,19 @@ func TestEmailVerificationAndPasswordResetFlow(t *testing.T) {
 		t.Fatalf("expected 200 with new password, got %d: %s", newLoginRec.Code, newLoginRec.Body.String())
 	}
 
-	// 9. Temporary bypass when Resend domain is not verified yet
+	// 9. Strict email enforcement: failed email send rolls back registration instead of bypassing
 	emailSenderOverride = func(toEmail, subject, htmlBody string) error {
-		return errResendDomainNotVerified
+		return errors.New("не удалось отправить письмо с кодом, попробуйте позже")
 	}
-	bypassReq := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"email":"otheruser@gmail.com","username":"bypassuser","password":"Password123!"}`))
-	bypassRec := httptest.NewRecorder()
-	RegisterHandler(bypassRec, bypassReq)
-	if bypassRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 with bypass, got %d: %s", bypassRec.Code, bypassRec.Body.String())
+	failReq := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"email":"otheruser@gmail.com","username":"strictuser","password":"Password123!"}`))
+	failRec := httptest.NewRecorder()
+	RegisterHandler(failRec, failReq)
+	if failRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when email delivery fails, got %d: %s", failRec.Code, failRec.Body.String())
 	}
-	var bypassResp models.AuthResponse
-	if err := json.Unmarshal(bypassRec.Body.Bytes(), &bypassResp); err != nil {
-		t.Fatalf("unmarshal bypassResp: %v", err)
-	}
-	if bypassResp.RequiresVerification || bypassResp.AccessToken == "" {
-		t.Fatalf("expected immediate JWT token when Resend domain is unverified, got %+v", bypassResp)
+	var cnt int
+	_ = db.DB.QueryRow("SELECT COUNT(*) FROM users WHERE username = 'strictuser'").Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected failed registration user to be rolled back, found %d", cnt)
 	}
 }

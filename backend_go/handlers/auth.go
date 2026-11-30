@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -202,28 +201,22 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 
 	if requiresVerification {
 		if err := createAndSendEmailCode(req.Email, emailPurposeVerify, req.Username); err != nil {
-			if errors.Is(err, errResendDomainNotVerified) {
-				// Временный пропуск, пока в Resend не подключён свой домен
-				_, _ = db.DB.Exec("UPDATE users SET email_verified = 1 WHERE id = ?", userID)
-			} else {
-				_, _ = db.DB.Exec("DELETE FROM users WHERE id = ?", userID)
-				sendJSONError(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-		} else {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			json.NewEncoder(w).Encode(models.AuthResponse{
-				AccessToken:          "",
-				TokenType:            "bearer",
-				UserID:               userID,
-				Username:             req.Username,
-				Email:                req.Email,
-				PublicKey:            req.PublicKey,
-				RequiresVerification: true,
-			})
+			_, _ = db.DB.Exec("DELETE FROM users WHERE id = ?", userID)
+			sendJSONError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(models.AuthResponse{
+			AccessToken:          "",
+			TokenType:            "bearer",
+			UserID:               userID,
+			Username:             req.Username,
+			Email:                req.Email,
+			PublicKey:            req.PublicKey,
+			RequiresVerification: true,
+		})
+		return
 	}
 
 	token, err := createToken(userID, req.Email)
