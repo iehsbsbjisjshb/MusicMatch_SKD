@@ -28,7 +28,7 @@ const (
 	maxTelegramAudioBytes     = 49 << 20 // 49 МБ (лимит Telegram Bot API — 50 МБ)
 	maxTelegramThumbInputByte = 2 << 20  // 2 МБ для скачивания исходной обложки
 	maxTelegramThumbBytes     = 200 << 10
-	defaultPublicAppURL       = "https://musicmatch.gribocekgrib810.workers.dev"
+	defaultPublicAppURL       = "https://musicmatch.bond"
 )
 
 type telegramTrackPayload struct {

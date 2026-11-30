@@ -1,5 +1,5 @@
-const DEFAULT_API_URL = 'https://musicmatch-api-production.up.railway.app';
-const DEFAULT_APP_URL = 'https://musicmatch.gribocekgrib810.workers.dev';
+const DEFAULT_API_URL = 'https://api.musicmatch.bond';
+const DEFAULT_APP_URL = 'https://musicmatch.bond';
 const DEFAULT_PORT = 8090;
 const BOT_INVITE_PERMISSIONS = '36785152';
 
