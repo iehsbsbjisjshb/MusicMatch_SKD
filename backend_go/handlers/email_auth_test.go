@@ -156,4 +156,30 @@ func TestEmailVerificationAndPasswordResetFlow(t *testing.T) {
 	if cnt != 0 {
 		t.Fatalf("expected failed registration user to be rolled back, found %d", cnt)
 	}
+
+	// 10. Unverified account (email_verified=0) must NOT block re-registration with same email & username
+	_, err := db.DB.Exec(
+		"INSERT INTO users (id, email, username, hashed_password, normalized_email, email_verified) VALUES ('unv-1', 'pending@gmail.com', 'pendinguser', 'hash', 'pending@gmail.com', 0)",
+	)
+	if err != nil {
+		t.Fatalf("insert unverified user failed: %v", err)
+	}
+	emailSenderOverride = func(toEmail, subject, htmlBody string) error {
+		return nil
+	}
+	reRegReq := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"email":"pending@gmail.com","username":"pendinguser","password":"Password123!"}`))
+	reRegRec := httptest.NewRecorder()
+	RegisterHandler(reRegRec, reRegReq)
+	if reRegRec.Code != http.StatusOK {
+		t.Fatalf("expected re-registration over unverified account to succeed, got %d: %s", reRegRec.Code, reRegRec.Body.String())
+	}
+
+	// Verified account still blocks duplicate registration
+	_, _ = db.DB.Exec("UPDATE users SET email_verified = 1 WHERE LOWER(email) = 'pending@gmail.com'")
+	dupReq := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"email":"pending@gmail.com","username":"othername99","password":"Password123!"}`))
+	dupRec := httptest.NewRecorder()
+	RegisterHandler(dupRec, dupReq)
+	if dupRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for verified duplicate email, got %d: %s", dupRec.Code, dupRec.Body.String())
+	}
 }

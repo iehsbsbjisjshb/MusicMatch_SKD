@@ -154,24 +154,33 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 4. Проверка уникальности email, нормализованного email (защита от Gmail dot/plus tricks) и username
+	// 4. Проверка уникальности email, нормализованного email (защита от Gmail dot/plus tricks) и username.
+	// Неподтверждённые аккаунты (email_verified = 0), не завершившие регистрацию, не должны блокировать повторную попытку.
 	var existingID string
+	var existingVerified int
 	err = db.DB.QueryRow(
-		"SELECT id FROM users WHERE normalized_email = ? OR LOWER(email) = LOWER(?) LIMIT 1",
+		"SELECT id, COALESCE(email_verified, 1) FROM users WHERE normalized_email = ? OR LOWER(email) = LOWER(?) LIMIT 1",
 		normEmail, req.Email,
-	).Scan(&existingID)
+	).Scan(&existingID, &existingVerified)
 	if err == nil {
-		sendJSONError(w, "Этот email адрес (или его алиас) уже зарегистрирован", http.StatusBadRequest)
-		return
+		if existingVerified != 0 {
+			sendJSONError(w, "Этот email адрес (или его алиас) уже зарегистрирован", http.StatusBadRequest)
+			return
+		}
+		_, _ = db.DB.Exec("DELETE FROM users WHERE id = ? AND COALESCE(email_verified, 1) = 0", existingID)
+		_, _ = db.DB.Exec("DELETE FROM email_verification_codes WHERE LOWER(email) = LOWER(?)", req.Email)
 	}
 
 	err = db.DB.QueryRow(
-		"SELECT id FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
+		"SELECT id, COALESCE(email_verified, 1) FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
 		req.Username,
-	).Scan(&existingID)
+	).Scan(&existingID, &existingVerified)
 	if err == nil {
-		sendJSONError(w, "Юзернейм @"+req.Username+" уже занят", http.StatusBadRequest)
-		return
+		if existingVerified != 0 {
+			sendJSONError(w, "Юзернейм @"+req.Username+" уже занят", http.StatusBadRequest)
+			return
+		}
+		_, _ = db.DB.Exec("DELETE FROM users WHERE id = ? AND COALESCE(email_verified, 1) = 0", existingID)
 	}
 
 	// 5. Хеширование пароля
