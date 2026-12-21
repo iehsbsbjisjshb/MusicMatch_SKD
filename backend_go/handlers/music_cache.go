@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -739,10 +742,25 @@ var (
 )
 
 type proxyHealthState struct {
-	dead            bool
+	dead            bool      // устарело: заменено на deadUntil (авто-восстановление)
+	deadUntil       time.Time // до этого момента прокси считается мёртвым, затем возвращается в ротацию
 	ytCooldownUntil time.Time
 	ytCooldownCount int
 	connFailCount   int
+}
+
+const (
+	proxyDeadBaseDur = 10 * time.Minute // базовый срок "смерти" прокси после серии сетевых сбоев
+	proxyDeadMaxDur  = 2 * time.Hour    // верхняя граница: прокси никогда не удаляется навсегда
+)
+
+// isDeadLocked проверяет флаг мёртвости с учётом авто-восстановления.
+// Вызывать только под proxyHealthMu (read или write).
+func (st *proxyHealthState) isDeadLocked(now time.Time) bool {
+	if st.dead && !st.deadUntil.IsZero() && now.After(st.deadUntil) {
+		return false
+	}
+	return st.dead
 }
 
 func maskProxyHost(raw string) string {
@@ -751,6 +769,27 @@ func maskProxyHost(raw string) string {
 		return raw
 	}
 	return u.Host
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func intPow2(n int) int {
+	if n < 0 {
+		n = 0
+	}
+	if n > 10 {
+		n = 10
+	}
+	v := 1
+	for i := 0; i < n; i++ {
+		v *= 2
+	}
+	return v
 }
 
 func parseProxyList(raw string) []string {
@@ -765,6 +804,7 @@ func parseProxyList(raw string) []string {
 			continue
 		}
 		if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") ||
+			strings.HasPrefix(p, "socks4://") || strings.HasPrefix(p, "socks4a://") ||
 			strings.HasPrefix(p, "socks5://") || strings.HasPrefix(p, "socks5h://") {
 			seen[p] = true
 			out = append(out, p)
@@ -792,9 +832,10 @@ func getStreamProxyList() []string {
 	}
 	proxyHealthMu.RLock()
 	defer proxyHealthMu.RUnlock()
+	now := time.Now()
 	active := make([]string, 0, len(all))
 	for _, p := range all {
-		if st := proxyHealthMap[p]; st != nil && st.dead {
+		if st := proxyHealthMap[p]; st != nil && st.isDeadLocked(now) {
 			continue
 		}
 		active = append(active, p)
@@ -827,7 +868,7 @@ func getProxyHealthCounts() (activeCount int, cooldownCount int, deadCount int) 
 	defer proxyHealthMu.RUnlock()
 	for _, p := range all {
 		st := proxyHealthMap[p]
-		if st != nil && st.dead {
+		if st != nil && st.isDeadLocked(now) {
 			deadCount++
 			continue
 		}
@@ -876,6 +917,9 @@ func reportProxySuccess(proxyURL string) {
 		st.connFailCount = 0
 		st.ytCooldownCount = 0
 		st.ytCooldownUntil = time.Time{}
+		// Успешное использование полностью снимает статус "мёртвого" (в т.ч. через админ-проверку)
+		st.dead = false
+		st.deadUntil = time.Time{}
 	}
 	proxyHealthMu.Unlock()
 }
@@ -916,7 +960,8 @@ func isDeadProxyError(stderr string, runErr error) bool {
 		"proxy authentication required",
 		"connection refused",
 		"no such host",
-		"socks",
+		// "socks" сам по себе не является признаком мёртвого прокси:
+		// yt-dlp пишет "SOCKSHTTPSConnectionPool..." и в обычных таймаутах/ошибках чтения
 		"remote error: tls",
 	}
 	for _, m := range markers {
@@ -927,6 +972,10 @@ func isDeadProxyError(stderr string, runErr error) bool {
 	return false
 }
 
+// evictDeadProxy помечает прокси временно мёртвым с экспоненциальным окном
+// авто-восстановления (10м -> 20м -> 40м ... максимум 2ч). Прокси НИКОГДА
+// не удаляется из конфигурации навсегда: после истечения окна он возвращается
+// в ротацию, а успешный запрос сбрасывает весь счётчик.
 func evictDeadProxy(proxyURL string, reason string) {
 	if proxyURL == "" {
 		return
@@ -937,40 +986,40 @@ func evictDeadProxy(proxyURL string, reason string) {
 		st = &proxyHealthState{}
 		proxyHealthMap[proxyURL] = st
 	}
-	if st.dead {
+	now := time.Now()
+	if st.isDeadLocked(now) {
 		proxyHealthMu.Unlock()
 		return
 	}
+	failures := st.connFailCount
+	if failures < 1 {
+		failures = 1
+	}
+	backoff := proxyDeadBaseDur * time.Duration(intPow2(minInt(failures-1, 5))) // 10м -> 20м -> ... cap proxyDeadMaxDur
+	if backoff > proxyDeadMaxDur {
+		backoff = proxyDeadMaxDur
+	}
 	st.dead = true
+	st.deadUntil = now.Add(backoff)
 	proxyHealthMu.Unlock()
 
-	log.Printf("[Proxy] Удалён нерабочий прокси %s (%s)", maskProxyHost(proxyURL), reason)
-
-	// Если список хранится в БД (admin_settings), автоматически вычищаем мёртвый прокси из сохранённого списка
-	if dbVal := db.GetAdminSetting("STREAM_PROXY_URL"); dbVal != "" {
-		all := parseProxyList(dbVal)
-		kept := make([]string, 0, len(all))
-		for _, p := range all {
-			if p != proxyURL {
-				kept = append(kept, p)
-			}
-		}
-		if len(kept) != len(all) {
-			_ = db.SetAdminSetting("STREAM_PROXY_URL", strings.Join(kept, "\n"))
-			refreshProxyTransportFromList(kept)
-		}
-	}
+	log.Printf("[Proxy] %s исключён из ротации на %v (%s)", maskProxyHost(proxyURL), backoff, reason)
 }
 
 func reportProxyConnectionFailure(proxyURL string, stderr string, runErr error) {
 	if proxyURL == "" {
 		return
 	}
-	// Моментально выкидываем при явной ошибке авторизации/недоступности прокси,
+	// Моментально исключаем при явной ошибке авторизации/недоступности прокси,
 	// либо после 2 подряд сетевых сбоев этого прокси
-	instant := strings.Contains(strings.ToLower(stderr), "407") ||
-		strings.Contains(strings.ToLower(stderr), "unable to connect to proxy") ||
-		strings.Contains(strings.ToLower(stderr), "no such host")
+	lower := strings.ToLower(stderr)
+	if runErr != nil {
+		lower += " " + strings.ToLower(runErr.Error())
+	}
+	instant := strings.Contains(lower, "407") ||
+		strings.Contains(lower, "unable to connect to proxy") ||
+		strings.Contains(lower, "no such host") ||
+		strings.Contains(lower, "tunnel connection failed")
 
 	proxyHealthMu.Lock()
 	st := proxyHealthMap[proxyURL]
@@ -985,6 +1034,48 @@ func reportProxyConnectionFailure(proxyURL string, stderr string, runErr error) 
 	if instant || fails >= 2 {
 		evictDeadProxy(proxyURL, "прокси не отвечает / ошибка подключения")
 	}
+}
+
+// CheckProxyReachable активно проверяет работоспособность прокси:
+// устанавливает TCP-соединение с ним и выполняет GET https://www.google.com/generate_204
+// (отдаёт 204 без тела — дешёвая проверка связности через данный прокси).
+// Реализовано на штатном net/http: http.Transport сам поддерживает схемы
+// http/https/socks5/socks5h в ProxyURL, поэтому внешние зависимости не нужны.
+func CheckProxyReachable(proxyURL string, timeout time.Duration) error {
+	u, err := url.Parse(proxyURL)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("некорректный URL прокси")
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return fmt.Errorf("неподдерживаемая схема прокси '%s' (для Go-транспорта используйте http/https/socks5/socks5h; socks4 работает только через yt-dlp)", u.Scheme)
+	}
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
+	tr := &http.Transport{
+		Proxy:             http.ProxyURL(u),
+		DisableKeepAlives: true,
+	}
+	defer tr.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.google.com/generate_204", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64))
+	// generate_204 отдаёт 204; некоторые прокси-цепочки могут вернуть 2xx/3xx — считаем это успехом
+	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+		return nil
+	}
+	return fmt.Errorf("прокси вернул HTTP %d", resp.StatusCode)
 }
 
 func refreshProxyTransportFromList(list []string) {
@@ -1007,16 +1098,33 @@ func refreshProxyTransportFromList(list []string) {
 		if h == "127.0.0.1" || h == "localhost" {
 			return nil, nil
 		}
+		// health-фильтр: не отправляем googlevideo-трафик через прокси, которые
+		// прямо сейчас считаются мёртвыми или находятся в YouTube-cooldown
+		available := make([]*url.URL, 0, len(parsed))
+		proxyHealthMu.RLock()
+		now := time.Now()
+		for _, pu := range parsed {
+			st := proxyHealthMap[pu.String()]
+			if st != nil && (st.isDeadLocked(now) || now.Before(st.ytCooldownUntil)) {
+				continue
+			}
+			available = append(available, pu)
+		}
+		proxyHealthMu.RUnlock()
+		if len(available) == 0 {
+			// все в cooldown — используем весь список, чтобы не уронить стрим
+			available = parsed
+		}
 		// Если YouTube googlevideo-ссылка привязана к конкретному IP (&ip=...), идём строго через этот же прокси
 		if urlIP := req.URL.Query().Get("ip"); urlIP != "" {
-			for _, pu := range parsed {
+			for _, pu := range available {
 				if pu.Hostname() == urlIP {
 					return pu, nil
 				}
 			}
 		}
 		idx := atomic.AddUint64(&streamProxyCursor, 1) - 1
-		return parsed[idx%uint64(len(parsed))], nil
+		return available[idx%uint64(len(available))], nil
 	}
 }
 
@@ -1029,6 +1137,45 @@ func applyStreamProxyTransport(rawProxy string) {
 
 	list := parseProxyList(rawProxy)
 	refreshProxyTransportFromList(list)
+
+	// Активная фоновая проверка свежесохранённых прокси: рабочие возвращаются/остаются
+	// в ротации, недоступные получают короткое окно восстановления вместо вечной эвикции.
+	if len(list) > 0 {
+		go validateProxiesAsync(list)
+	}
+}
+
+// validateProxiesAsync параллельно проверяет пул прокси через CheckProxyReachable.
+// Прокси, не выдержавшие проверку, помечаются временно мёртвыми на короткий срок
+// (3 минуты) — этого достаточно, чтобы вывести их из ротации сейчас, но вернуть
+// обратно автоматически, если проблема была транзитной.
+func validateProxiesAsync(list []string) {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, p := range list {
+		wg.Add(1)
+		go func(proxyURL string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := CheckProxyReachable(proxyURL, 8*time.Second); err != nil {
+				log.Printf("[Proxy] Проверка %s не пройдена: %v (исключён из ротации на 3м)", maskProxyHost(proxyURL), err)
+				proxyHealthMu.Lock()
+				st := proxyHealthMap[proxyURL]
+				if st == nil {
+					st = &proxyHealthState{}
+					proxyHealthMap[proxyURL] = st
+				}
+				st.dead = true
+				st.deadUntil = time.Now().Add(3 * time.Minute)
+				proxyHealthMu.Unlock()
+			} else {
+				reportProxySuccess(proxyURL)
+				log.Printf("[Proxy] Проверка %s пройдена, прокси в строю", maskProxyHost(proxyURL))
+			}
+		}(p)
+	}
+	wg.Wait()
 }
 
 var ytCookiesMu sync.Mutex
@@ -1092,14 +1239,17 @@ func refreshAllFeedsNow() {
 }
 
 func init() {
-	if rawProxy := getStreamProxyURL(); rawProxy != "" {
-		if u, err := url.Parse(rawProxy); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-			if tr, ok := audioProxyClient.Transport.(*http.Transport); ok {
-				tr.Proxy = http.ProxyURL(u)
-			}
-			log.Printf("[Music Stream] Потоковый HTTP-прокси включён (%s)", u.Host)
-		} else if u != nil && u.Host != "" {
-			log.Printf("[Music Stream] Прокси для yt-dlp включён (%s://%s)", u.Scheme, u.Host)
+	// Транспорт для googlevideo/зеркал настраиваем через общий пул прокси (ротация + health),
+	// иначе скачивание стрима по ссылке, полученной через прокси X, идёт с IP сервера и YouTube отдаёт 403.
+	if rawProxy := getRawStreamProxySetting(); rawProxy != "" {
+		list := parseProxyList(rawProxy)
+		if len(list) > 0 {
+			refreshProxyTransportFromList(list)
+			log.Printf("[Music Stream] Потоковый HTTP-транспорт использует %d прокси(ов) из конфигурации", len(list))
+		} else if u, err := url.Parse(strings.TrimSpace(rawProxy)); err == nil && u.Host != "" {
+			// Нераспознанный формат (например, "host:port" без схемы) — хотя бы логируем,
+			// yt-dlp такие значения не принимает (--proxy требует схемы)
+			log.Printf("[Music Stream] ВНИМАНИЕ: прокси '%s' задан без поддерживаемой схемы (http://|https://|socks5://|socks5h://|socks4://); добавьте схему, иначе он будет проигнорирован", maskProxyHost(rawProxy))
 		}
 	}
 
