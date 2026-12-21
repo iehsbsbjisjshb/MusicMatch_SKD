@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -193,8 +195,17 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 	// Приоритет 1: Прокси БЕЗ куков (чтобы не было конфликта IP сессии "The page needs to be reloaded").
 	// Приоритет 2: Куки на стабильном IP сервера (если прокси не сработали или не заданы).
 	videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
+	// Таймаут extract берём из YTDLP_TIMEOUT_SEC (по умолчанию 20с): через резидентные
+	// прокси (особенно SOCKS5 в РФ) отдача страницы YouTube часто занимает 10-15 секунд,
+	// прежние 8 секунд гарантированно убивали рабочие прокси по таймауту.
+	ytdlpExtractTimeout := 20 * time.Second
+	if v := strings.TrimSpace(os.Getenv("YTDLP_TIMEOUT_SEC")); v != "" {
+		if secs, convErr := strconv.Atoi(v); convErr == nil && secs >= 5 && secs <= 90 {
+			ytdlpExtractTimeout = time.Duration(secs) * time.Second
+		}
+	}
 	runYTDLPExtract := func(proxyURL, cookiesFile string) (string, string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), ytdlpExtractTimeout)
 		defer cancel()
 
 		select {
@@ -279,6 +290,13 @@ func extractAudioURLWithHint(videoID, titleHint, artistHint string) (string, err
 		log.Printf("[Stream] yt-dlp YouTube (прокси %s) для %s: err=%v, stderr=%s", maskProxyHost(usedProxy), videoID, runErr, stderrStr)
 		if isDeadProxyError(stderrStr, runErr) {
 			reportProxyConnectionFailure(usedProxy, stderrStr, runErr)
+			continue
+		}
+		// Контекст истёк или процесс убит — это НЕ доказательство смерти прокси
+		// (страница YouTube через резидентный прокси может грузиться дольше таймаута).
+		// Сажаем прокси в мягкий cooldown вместо жёсткой эвикции.
+		if runErr != nil && (errors.Is(runErr, context.DeadlineExceeded) || strings.Contains(strings.ToLower(runErr.Error()), "signal: killed")) {
+			reportProxyYouTubeLimited(usedProxy, "таймаут yt-dlp")
 			continue
 		}
 		if strings.Contains(stderrStr, "not a bot") || strings.Contains(stderrStr, "Sign in to confirm") || strings.Contains(stderrStr, "429") || strings.Contains(stderrStr, "reloaded") {
